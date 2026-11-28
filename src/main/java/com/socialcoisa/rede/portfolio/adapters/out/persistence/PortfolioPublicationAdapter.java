@@ -1,7 +1,9 @@
 package com.socialcoisa.rede.portfolio.adapters.out.persistence;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
@@ -34,13 +36,23 @@ class PortfolioPublicationAdapter implements PortfolioPublicationRepository {
 		if (live == null || live.isEmpty()) {
 			return Map.of();
 		}
+		// UMA consulta para a página inteira: os donos e as versões pedidas viajam juntos, e o
+		// agrupamento abaixo descarta qualquer linha que não seja o par pedido (dono A com versão
+		// que só o dono B usa). Com uma consulta por dono, a lista de até 50 páginas custava 50
+		// idas ao banco; com a lista de donos sem versão, carregava o histórico inteiro de cada um.
 		Map<String, Map<Integer, String>> byOwner = new HashMap<>();
-		// Uma consulta por dono, com a versão DELE: o par (dono, versão) é o que a página lê.
-		live.forEach((userId, version) -> jpaRepository.findPublishedVersion(userId, version)
-			.ifPresent(entity -> byOwner.computeIfAbsent(userId, owner -> new HashMap<>())
-				.put(version, entity.toDomain().html())));
+		for (PortfolioPublication publication : jpaRepository
+			.findPublished(live.keySet(), Set.copyOf(live.values())).stream()
+			.map(PortfolioPublicationJpaEntity::toDomain)
+			.toList()) {
+			if (live.get(publication.userId()) == publication.version()) {
+				byOwner.computeIfAbsent(publication.userId(), owner -> new HashMap<>())
+					.put(publication.version(), publication.html());
+			}
+		}
 		return byOwner;
 	}
+
 
 	@Override
 	public PortfolioPublication save(PortfolioPublication publication) {
