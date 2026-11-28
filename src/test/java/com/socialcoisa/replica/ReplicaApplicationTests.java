@@ -40,7 +40,10 @@ class ReplicaApplicationTests {
 				.containsExactlyInAnyOrder("/health", "/version", "/readyz", "/feed/posts/{postId}", "/feed/posts",
 					"/auth/me", "/auth/login", "/auth/logout", "/auth/refresh", "/auth/2fa/verify",
 					"/auth/config", "/auth/signup-challenge", "/auth/signup", "/auth/email/verify",
-					"/auth/email/resend", "/feed", "/notifications", "/notifications/unread-summary",
+					"/auth/email/resend", "/feed", "/feed/seen", "/notifications", "/notifications/unread-summary",
+					"/conversations", "/conversations/archived", "/conversations/search", "/conversations/unread-count",
+					"/conversations/{conversationId:conversation_[A-Za-z0-9_.-]+}", "/conversations/{conversationId:conversation_[A-Za-z0-9_.-]+}/messages",
+					"/conversations/hide", "/conversations/unhide",
 					"/notifications/{notificationId}/read", "/notifications/read-all", "/error", "/error");
 
 			int porta = ((ServletWebServerApplicationContext) contexto).getWebServer().getPort();

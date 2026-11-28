@@ -26,11 +26,12 @@ import org.springframework.boot.system.ApplicationHome;
 final class ContextoWorkload {
 
 	private static final int MAX_FRAME = 16384;
-	private static final int MAGIC = 0x454e4a31;
+	private static final int ENJ1 = 0x454e4a31;
+	private static final int ENJ2 = 0x454e4a32;
 	private static final long MARGEM_EXPIRACAO_MS = 250;
 
 	record Atribuicao(String versao, String revisao, long geracao, String no, String sessao, long expiraEm,
-			URI dados, String credencial) {
+			URI dados, String credencial, String chaveIngresso) {
 		@Override
 		public String toString() {
 			return "Atribuicao[versao=" + versao + ", geracao=" + geracao + "]";
@@ -98,15 +99,26 @@ final class ContextoWorkload {
 			mensagem = recebidos.toByteArray();
 		}
 		try (var entrada = new DataInputStream(new ByteArrayInputStream(mensagem))) {
-			if (entrada.readInt() != MAGIC || !entrada.readUTF().equals("enois-backend")) {
+			int protocolo = entrada.readInt();
+			if ((protocolo != ENJ1 && protocolo != ENJ2) || !entrada.readUTF().equals("enois-backend")) {
 				throw new IOException("Contexto de workload incompatível");
 			}
 			String versao = entrada.readUTF();
 			if (!artefato.equals(entrada.readUTF())) {
 				throw new IOException("Artefato Java incompatível");
 			}
-			var atribuicao = new Atribuicao(versao, entrada.readUTF(), entrada.readLong(), entrada.readUTF(),
-				entrada.readUTF(), entrada.readLong(), URI.create(entrada.readUTF()), entrada.readUTF());
+			String revisao = entrada.readUTF();
+			long geracao = entrada.readLong();
+			String no = entrada.readUTF();
+			String sessao = entrada.readUTF();
+			long expiraEm = entrada.readLong();
+			URI dados = URI.create(entrada.readUTF());
+			String credencial = entrada.readUTF();
+			String chaveIngresso = protocolo == ENJ2 ? entrada.readUTF() : credencial;
+			if (protocolo == ENJ2 && !chaveIngresso.matches("[0-9a-f]{64}")) {
+				throw new IOException("Chave de ingresso inválida");
+			}
+			var atribuicao = new Atribuicao(versao, revisao, geracao, no, sessao, expiraEm, dados, credencial, chaveIngresso);
 			if (entrada.available() != 0 || !versao.matches("[0-9]+\\.[0-9]+\\.[0-9]+") ||
 					atribuicao.geracao() < 1 || atribuicao.revisao().isBlank() || atribuicao.no().isBlank() ||
 					atribuicao.sessao().isBlank() || atribuicao.credencial().isBlank() ||

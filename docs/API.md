@@ -476,6 +476,10 @@ Responde `204` sem corpo. O marcador só anda para frente (um valor mais antigo 
 nunca passa do relógio do servidor (valor no futuro vira "agora"). Sem sessão: `401`. Sem `seenUntil`:
 `400 INVALID_SEEN_UNTIL`.
 
+Na implantação distribuída, as rotas `/api/feed/seen` e `/api/v1/feed/seen` passam pela réplica Java
+até o serviço privado de dados. O navegador com sessão em cookie envia `X-CSRF-Protection: 1`.
+O serviço de dados grava o marcador na mesma tabela usada pela leitura do feed.
+
 ### POST /api/feed/posts/{postId}/comments
 
 ```json

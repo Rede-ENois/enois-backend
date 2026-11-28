@@ -26,7 +26,8 @@ import com.socialcoisa.rede.shared.web.SessionCookies;
 class ApiReplicaController {
 
 	private static final int CORPO_MAXIMO = 1024 * 1024;
-	private static final Set<Integer> STATUS_PUBLICOS = Set.of(200, 201, 202, 400, 401, 403, 404, 409, 410, 413, 429);
+	private static final String CONVERSA = "/conversations/{conversationId:conversation_[A-Za-z0-9_.-]+}";
+	private static final Set<Integer> STATUS_PUBLICOS = Set.of(200, 201, 202, 204, 400, 401, 403, 404, 409, 410, 413, 429);
 	private static final int CORPO_SESSAO_MAXIMO = 16 * 1024;
 	private final ClienteDados dados;
 
@@ -139,7 +140,8 @@ class ApiReplicaController {
 		return indisponivel();
 	}
 
-	@GetMapping({"/feed", "/notifications", "/notifications/unread-summary"})
+	@GetMapping({"/feed", "/notifications", "/notifications/unread-summary", "/conversations",
+		"/conversations/archived", "/conversations/search", "/conversations/unread-count", CONVERSA, CONVERSA + "/messages"})
 	ResponseEntity<?> consultarColecao(@RequestHeader(value = "X-Session-Token", required = false) String token,
 			@CookieValue(value = SessionCookies.SESSION, required = false) String cookie,
 			HttpServletRequest requisicao) {
@@ -174,6 +176,35 @@ class ApiReplicaController {
 		return indisponivel();
 	}
 
+	@PostMapping({"/feed/seen", "/conversations/hide", "/conversations/unhide"})
+	ResponseEntity<?> comandarColecao(@RequestHeader(value = "X-Session-Token", required = false) String token,
+			@RequestHeader(value = "Idempotency-Key", required = false) String chave,
+			@RequestHeader(value = "X-CSRF-Protection", required = false) String csrf,
+			@CookieValue(value = SessionCookies.SESSION, required = false) String cookie,
+			@CookieValue(value = SessionCookies.REFRESH, required = false) String refresh,
+			HttpServletRequest requisicao) {
+		if (csrfRecusado(token, cookie, refresh, csrf)) {
+			return erroCsrf();
+		}
+		try {
+			String caminho = requisicao.getServletPath();
+			boolean marcador = caminho.equals("/feed/seen");
+			int limite = marcador ? CORPO_SESSAO_MAXIMO : CORPO_MAXIMO;
+			byte[] corpo = requisicao.getInputStream().readNBytes(limite + 1);
+			if (corpo.length > limite) {
+				String mensagem = marcador ? "Marcador do feed excede o limite de tamanho." : "Comando excede o limite de tamanho.";
+				return ResponseEntity.status(413).cacheControl(CacheControl.noStore())
+					.body(new ErrorResponse("PAYLOAD_TOO_LARGE", mensagem, Instant.now()));
+			}
+			return respostaPublica(dados.comandarColecao(caminho, corpo, StringUtils.hasText(token) ? token : cookie, chave));
+		} catch (InterruptedException falha) {
+			Thread.currentThread().interrupt();
+		} catch (IOException | IllegalArgumentException ignorada) {
+			// O comando depende da autoridade de dados.
+		}
+		return indisponivel();
+	}
+
 	private static ResponseEntity<?> respostaPublica(HttpResponse<byte[]> resposta) {
 		return respostaPublica(resposta, false);
 	}
@@ -189,8 +220,7 @@ class ApiReplicaController {
 				resposta.headers().allValues(HttpHeaders.SET_COOKIE)
 					.forEach(valor -> publica.header(HttpHeaders.SET_COOKIE, valor));
 			}
-			return publica
-				.contentType(MediaType.APPLICATION_JSON).body(resposta.body());
+			return codigo == 204 ? publica.build() : publica.contentType(MediaType.APPLICATION_JSON).body(resposta.body());
 		}
 		return indisponivel();
 	}

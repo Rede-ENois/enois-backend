@@ -86,7 +86,11 @@ class DadosApplicationTests {
 					"/internal/data/v1/browser/{operacao:login|refresh|logout|verify}",
 					"/internal/data/v1/browser/config", "/internal/data/v1/browser/signup-challenge",
 					"/internal/data/v1/browser/signup", "/internal/data/v1/browser/email/verify",
-					"/internal/data/v1/browser/email/resend", "/internal/data/v1/feed",
+					"/internal/data/v1/browser/email/resend", "/internal/data/v1/feed", "/internal/data/v1/feed/seen",
+					"/internal/data/v1/conversations", "/internal/data/v1/conversations/archived", "/internal/data/v1/conversations/search",
+					"/internal/data/v1/conversations/unread-count", "/internal/data/v1/conversations/{conversationId:conversation_[A-Za-z0-9_.-]+}",
+					"/internal/data/v1/conversations/{conversationId:conversation_[A-Za-z0-9_.-]+}/messages",
+					"/internal/data/v1/conversations/hide", "/internal/data/v1/conversations/unhide",
 					"/internal/data/v1/notifications", "/internal/data/v1/notifications/unread-summary",
 					"/internal/data/v1/notifications/{notificationId}/read", "/internal/data/v1/notifications/read-all",
 					"/error", "/error");
@@ -106,6 +110,13 @@ class DadosApplicationTests {
 				assertThat(semSessao.statusCode()).isEqualTo(401);
 				assertThat(semSessao.headers().firstValue("X-Enois-Data-Protocol")).contains("1");
 			}
+			var marcador = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + porta + "/internal/data/v1/feed/seen"))
+				.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{}"));
+			assertThat(cliente.send(marcador.build(), HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+			var semSessao = cliente.send(marcador.header("Authorization", "Bearer " + grant).build(),
+				HttpResponse.BodyHandlers.discarding());
+			assertThat(semSessao.statusCode()).isEqualTo(401);
+			assertThat(semSessao.headers().firstValue("X-Enois-Data-Protocol")).contains("1");
 			for (String recusado : new String[] {
 					grant(CHAVE, "outro-app", "data", 1, agora + 10000),
 					grant(CHAVE, "enois-backend", "tasks", 1, agora + 10000),

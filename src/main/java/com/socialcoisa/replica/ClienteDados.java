@@ -70,6 +70,15 @@ final class ClienteDados implements AutoCloseable {
 		return consultar(atribuicao, pedido, sessao, 3500);
 	}
 
+	HttpResponse<byte[]> comandarColecao(String caminho, byte[] corpo, String sessao, String chave)
+			throws IOException, InterruptedException {
+		var atribuicao = contexto.atual();
+		var pedido = HttpRequest.newBuilder(atribuicao.dados().resolve("/internal/data/v1" + caminho))
+			.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(corpo));
+		cabecalho(pedido, "Idempotency-Key", chave);
+		return consultar(atribuicao, pedido, sessao, 3500);
+	}
+
 	HttpResponse<byte[]> publicar(byte[] corpo, String sessao, String chave) throws IOException, InterruptedException {
 		var atribuicao = contexto.atual();
 		var pedido = HttpRequest.newBuilder(atribuicao.dados().resolve("/internal/data/v1/posts"))
@@ -100,7 +109,7 @@ final class ClienteDados implements AutoCloseable {
 
 	private static HttpRequest.Builder pedidoNavegador(ContextoWorkload.Atribuicao atribuicao, String operacao,
 			String dispositivo, String ip, String prova) throws IOException {
-		validarIngresso(atribuicao.credencial(), ip, prova);
+		validarIngresso(atribuicao.chaveIngresso(), ip, prova);
 		var pedido = HttpRequest.newBuilder(atribuicao.dados().resolve("/internal/data/v1/browser/" + operacao))
 			.header("X-Enois-Client-IP", ip);
 		cabecalho(pedido, "X-Device-Fingerprint", dispositivo);
@@ -113,12 +122,12 @@ final class ClienteDados implements AutoCloseable {
 		}
 	}
 
-	private static void validarIngresso(String grant, String ip, String prova) throws IOException {
+	private static void validarIngresso(String chave, String ip, String prova) throws IOException {
 		if (ip != null && ip.length() <= 45 && prova != null && prova.length() == 64) {
 			try {
 				var mac = javax.crypto.Mac.getInstance("HmacSHA256");
 				var utf8 = java.nio.charset.StandardCharsets.UTF_8;
-				mac.init(new javax.crypto.spec.SecretKeySpec(grant.getBytes(utf8), "HmacSHA256"));
+				mac.init(new javax.crypto.spec.SecretKeySpec(chave.getBytes(utf8), "HmacSHA256"));
 				byte[] esperado = mac.doFinal(("j6-ingress\n" + ip).getBytes(utf8));
 				if (java.security.MessageDigest.isEqual(esperado, java.util.HexFormat.of().parseHex(prova))) {
 					return;
