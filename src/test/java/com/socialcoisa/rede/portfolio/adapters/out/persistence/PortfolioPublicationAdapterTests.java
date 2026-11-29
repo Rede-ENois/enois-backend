@@ -21,6 +21,9 @@ class PortfolioPublicationAdapterTests {
 	@Autowired
 	private PortfolioPublicationAdapter adapter;
 
+	@Autowired
+	private SpringDataPortfolioPublicationJpaRepository jpaPublications;
+
 	@Test
 	void soTrazAsVersoesPedidasDoDonoPedido() {
 		var owner = "pf_pub_so_no_ar";
@@ -37,10 +40,12 @@ class PortfolioPublicationAdapterTests {
 	}
 
 	/**
-	 * O caso que separa "par (dono, versão)" de "produto cartesiano": dois donos com versões
-	 * diferentes na mesma chamada. Filtrando donos e versões como dois conjuntos soltos, a consulta
-	 * devolvia a × {1, 3} ∪ b × {1, 3} (quatro linhas) e esta asserção falhava — a leitura até
-	 * descartava as extras, mas o banco lia o html delas.
+	 * Dois donos com versões diferentes na mesma chamada: cada um traz só a sua.
+	 *
+	 * <p>O mapa certo é necessário mas não basta — o filtro em memória também o produz. O que este
+	 * teste mede é o CUSTO: a consulta devolve o produto cartesiano (a × {1,3} ∪ b × {1,3}) e o
+	 * adaptador descarta as extras. O custo aceito é <b>uma coluna</b> por linha extra, o `html`; a
+	 * contagem de linhas lidas é coberta em {@code publishedHtmlLeSoOHtmlDasVersoesPedidas}.</p>
 	 */
 	@Test
 	void doisDonosComVersoesDiferentesTrazemSoOParPedido() {
@@ -52,6 +57,46 @@ class PortfolioPublicationAdapterTests {
 		assertThat(html).containsOnlyKeys("pf_pub_a", "pf_pub_b");
 		assertThat(html.get("pf_pub_a")).containsOnlyKeys(1);
 		assertThat(html.get("pf_pub_b")).containsOnlyKeys(3);
+	}
+
+	/**
+	 * O que a consulta LEVA do banco: só a coluna {@code html}.
+	 *
+	 * <p>A linha tem duas colunas {@code longtext} — {@code html} e {@code blocks} —, e o catálogo
+	 * nunca lê o {@code blocks} por este caminho. A entidade trazia as duas de cada linha; a
+	 * projeção devolve três posições ({@code dono, versão, html}), e o {@code blocks} fica fora do
+	 * {@code SELECT}.</p>
+	 *
+	 * <p>O cenário é o que provoca o produto cartesiano: cada dono tem as DUAS versões pedidas, e
+	 * com dois conjuntos soltos ({@code userId in (…) and version in (…)}) o banco devolve as quatro
+	 * combinações. O adaptador descarta dois pares — o custo aceito é <b>uma</b> coluna por linha
+	 * extra, em vez das duas que a entidade lia.</p>
+	 */
+	@Test
+	void publishedHtmlLeSoOHtmlDasVersoesPedidas() {
+		save("pf_pub_col_a", 1);
+		save("pf_pub_col_a", 3);
+		save("pf_pub_col_c", 3);
+		save("pf_pub_col_c", 1);
+
+		var linhas = jpaPublications.findPublishedHtml(
+			java.util.Set.of("pf_pub_col_a", "pf_pub_col_c"), java.util.Set.of(1, 3));
+
+		assertThat(linhas).as("donos × versões: o adaptador descarta o que não é o par").hasSize(4);
+		assertThat(linhas).allSatisfy(linha -> {
+			assertThat(linha).hasSize(3);
+			assertThat(linha[2]).as("a terceira coluna é o html; o blocks não vem")
+				.isInstanceOf(String.class)
+				.asString().startsWith("<h1>Versao ");
+		});
+		// E o adapter entrega só o par de cada página.
+		assertThat(adapter.publishedHtml(new java.util.LinkedHashMap<>(
+			java.util.Map.of("pf_pub_col_a", 1, "pf_pub_col_c", 3))))
+			.containsOnlyKeys("pf_pub_col_a", "pf_pub_col_c")
+			.satisfies(mapa -> {
+				assertThat(mapa.get("pf_pub_col_a")).containsOnlyKeys(1);
+				assertThat(mapa.get("pf_pub_col_c")).containsOnlyKeys(3);
+			});
 	}
 
 	@Test
