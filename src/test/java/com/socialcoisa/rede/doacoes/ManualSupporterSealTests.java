@@ -222,5 +222,15 @@ class ManualSupporterSealTests {
 		mockMvc.perform(get("/doacoes/resumo"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.confirmed").value(antes));
+
+		// O MESMO fato na tela do doador: o extrato está vazio e o contador do selo tem de dizer zero.
+		// Antes, `sealState` contava a linha manual e a tela mostrava "0 doações" ao lado de
+		// "1 doação confirmada" — dois números discordantes do mesmo endpoint.
+		mockMvc.perform(get("/doacoes/minhas").header("X-Session-Token", pessoa.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.selo.apoiador").value(true))
+			.andExpect(jsonPath("$.selo.confirmedCount").value(0))
+			.andExpect(jsonPath("$.selo.lastConfirmedAt").value(""))
+			.andExpect(jsonPath("$.doacoes.length()").value(0));
 	}
 }
