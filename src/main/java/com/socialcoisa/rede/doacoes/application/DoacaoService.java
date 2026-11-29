@@ -174,6 +174,15 @@ public class DoacaoService {
 	}
 
 	/**
+	 * Doações de dinheiro confirmadas — sem a linha de selo manual, que é {@code CONFIRMADA} com
+	 * valor zero. É o número do resumo público, cuja chave diz "doações confirmadas".
+	 */
+	public long countConfirmedMoney() {
+		return doacoes.countByStatus(DoacaoStatus.CONFIRMADA) - doacoes.countByStatusAndOrigem(
+			DoacaoStatus.CONFIRMADA, DoacaoStatus.Origem.MANUAL);
+	}
+
+	/**
 	 * Confere o extrato Pix da conta: cada entrada reconhecida confirma a doação aberta de mesmo
 	 * valor (e mesma data, quando o extrato traz). {@code dryRun} devolve o que faria sem gravar.
 	 */
@@ -304,12 +313,22 @@ public class DoacaoService {
 		return doacoes.save(Doacao.manualSeal(userId, clock.instant(), adminId));
 	}
 
-	/** O estado do selo para a tela da pessoa: apoiador e quantas doações confirmadas. */
+	/**
+	 * O estado do selo para a tela da pessoa: se é apoiadora, quantas <b>doações</b> confirmadas e
+	 * quando foi a última.
+	 *
+	 * <p>O selo vale com qualquer confirmação, inclusive a registrada à mão pela administração —
+	 * mas a CONTAGEM é só de dinheiro. Contar a linha {@code MANUAL} faria a tela mostrar extrato
+	 * vazio com "1 doação confirmada", a promessa que {@link Doacao#manualSeal} faz e não cumpre se
+	 * o terceiro consumidor do mesmo fato ficar de fora. É o mesmo filtro do extrato e do resumo.</p>
+	 */
 	public Map<String, Object> sealState(String userId) {
-		List<Doacao> confirmadas = doacoes.byUser(userId).stream()
+		List<Doacao> todas = doacoes.byUser(userId).stream()
 			.filter(d -> d.status() == DoacaoStatus.CONFIRMADA).toList();
+		List<Doacao> confirmadas = todas.stream()
+			.filter(d -> d.origem() != DoacaoStatus.Origem.MANUAL).toList();
 		return Map.of(
-			"apoiador", !confirmadas.isEmpty(),
+			"apoiador", !todas.isEmpty(),
 			"confirmedCount", confirmadas.size(),
 			"lastConfirmedAt", confirmadas.isEmpty() ? "" : confirmadas.get(0).confirmedAt().toString());
 	}
