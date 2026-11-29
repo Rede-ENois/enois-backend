@@ -35,12 +35,13 @@ class PortfolioPublicationAdapter implements PortfolioPublicationRepository {
 		if (userIds.isEmpty() || versions.isEmpty()) {
 			return Map.of();
 		}
+		// Só o `html` sai do banco: a linha também tem `blocks` (outro `longtext`), que o catálogo
+		// não lê por este caminho. O banco devolve donos × versões; o filtro abaixo descarta o que
+		// não é o par de cada página, ao custo de uma coluna por linha extra.
 		Map<String, Map<Integer, String>> byOwner = new HashMap<>();
-		for (PortfolioPublication publication : jpaRepository.findPublished(userIds, versions).stream()
-			.map(PortfolioPublicationJpaEntity::toDomain)
-			.toList()) {
-			byOwner.computeIfAbsent(publication.userId(), owner -> new HashMap<>())
-				.put(publication.version(), publication.html());
+		for (Object[] linha : jpaRepository.findPublishedHtml(userIds, versions)) {
+			byOwner.computeIfAbsent((String) linha[0], owner -> new HashMap<>())
+				.put(((Number) linha[1]).intValue(), (String) linha[2]);
 		}
 		return byOwner;
 	}
