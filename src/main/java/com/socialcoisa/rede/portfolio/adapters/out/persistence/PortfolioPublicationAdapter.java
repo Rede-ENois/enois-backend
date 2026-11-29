@@ -36,14 +36,9 @@ class PortfolioPublicationAdapter implements PortfolioPublicationRepository {
 		if (live == null || live.isEmpty()) {
 			return Map.of();
 		}
-		// UMA consulta para a página inteira, e só a coluna que este caminho usa (`html`): a linha
-		// traz também `blocks` (outro `longtext`), que o catálogo nunca lê daqui. Com uma consulta
-		// por dono, a lista de até 50 páginas custava 50 idas ao banco; com os donos sem versão,
-		// carregava o histórico inteiro de cada um.
-		//
-		// O banco devolve donos × versões (produto cartesiano), e o agrupamento abaixo descarta o
-		// que não é o par pedido (dono A com versão que só o dono B usa). O custo residual está
-		// declarado aqui de propósito: é uma coluna por linha extra, não duas.
+		// Uma consulta para a página inteira, só a coluna `html` e sem o histórico: o banco devolve
+		// donos × versões (produto cartesiano) e o filtro abaixo descarta o que não é o par de cada
+		// página — o custo residual é uma coluna por linha extra, e está declarado na consulta.
 		Map<String, Map<Integer, String>> byOwner = new HashMap<>();
 		for (Object[] linha : jpaRepository.findPublishedHtml(live.keySet(), Set.copyOf(live.values()))) {
 			String userId = (String) linha[0];
@@ -54,7 +49,6 @@ class PortfolioPublicationAdapter implements PortfolioPublicationRepository {
 		}
 		return byOwner;
 	}
-
 
 	@Override
 	public PortfolioPublication save(PortfolioPublication publication) {
