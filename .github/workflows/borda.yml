@@ -1,6 +1,3 @@
-# Descartável: a produção do enois.ia.br hoje NÃO passa pelo node1 — o traefik (node2) manda o host
-# para 13.140.233.23:8106, que é outro servidor e responde com o app certo. O 504 vem do traefik.
-# Aqui: quem é o node1, quem é o .23, e o log do traefik no momento da falha (exec em node2/prod).
 name: sonda-borda
 
 on:
@@ -16,37 +13,9 @@ jobs:
     runs-on: [self-hosted, enois, docker-prod4]
     timeout-minutes: 20
     steps:
-      - name: 🔍 Log do traefik + identidade dos dois servidores
+      - uses: actions/checkout@v4
+      - name: Sonda
         env:
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
-        run: |
-          set +e
-          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
-          API="${PORTAINER_BASE_URL}/api/endpoints/7/docker"
-          ID=$(curl -sS --max-time 20 "${AUTH[@]}" "${API}/containers/enois-traefik/json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Id"])')
-          echo "== log do traefik (acessos e erros, 40 linhas)"
-          python3 - <<'PY' > /tmp/e.json
-          import json
-          json.dump({"AttachStdout": True, "AttachStderr": True, "Cmd": ["sh", "-c", "ls /var/log /logs /data 2>/dev/null | head; (cat /var/log/traefik.log /logs/traefik.log /data/traefik.log 2>/dev/null | tail -40); true"]}, open("/dev/stdout", "w"))
-          PY
-          curl -sS --max-time 20 "${AUTH[@]}" -H "Content-Type: application/json" -d @/tmp/e.json "${API}/containers/${ID}/exec" > /tmp/x.json
-          EX=$(python3 -c 'import json; print(json.load(open("/tmp/x.json")).get("Id",""))')
-          curl -sS --max-time 40 -N "${AUTH[@]}" -H "Content-Type: application/json" -d '{"Detach":false,"Tty":false}' "${API}/exec/${EX}/start" | tr -d '\000' | tr -c '[:print:]\n' ' ' | head -c 4000
-          echo
-          echo "== o node2 (endpoint 11) tem curl?"
-          API2="${PORTAINER_BASE_URL}/api/endpoints/11/docker"
-          for c in enois-prod-backend enois-grafana enois-prometheus enois-alloy enois-tempo enois-loki; do
-            ID2=$(curl -sS --max-time 20 "${AUTH[@]}" "${API2}/containers/${c}/json" | python3 -c 'import json,sys
-try: print(json.load(sys.stdin)["Id"])
-except Exception: pass')
-            [ -z "$ID2" ] && continue
-            python3 - <<'PY' > /tmp/e2.json
-          import json
-          json.dump({"AttachStdout": True, "AttachStderr": True, "Cmd": ["sh", "-c", "command -v curl wget nc busybox 2>/dev/null | head -3"]}, open("/dev/stdout", "w"))
-          PY
-            curl -sS --max-time 20 "${AUTH[@]}" -H "Content-Type: application/json" -d @/tmp/e2.json "${API2}/containers/${ID2}/exec" > /tmp/x2.json
-            EX2=$(python3 -c 'import json; print(json.load(open("/tmp/x2.json")).get("Id",""))')
-            echo "-- $c: $(curl -sS --max-time 20 -N "${AUTH[@]}" -H "Content-Type: application/json" -d '{"Detach":false,"Tty":false}' "${API2}/exec/${EX2}/start" | tr -d '\000' | tr -c '[:print:]\n' ' ' | head -c 120)"
-          done
-          exit 0
+        run: sh scripts/sonda.sh
