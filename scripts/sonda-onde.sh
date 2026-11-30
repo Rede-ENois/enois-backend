@@ -1,7 +1,14 @@
 #!/bin/sh
-for u in http://13.140.233.23:8106/ http://13.140.233.23:8106/promovidos http://31.220.102.169:8106/; do
-  curl -sS -m 12 -o /tmp/r -w "  $u -> %{http_code} em %{time_total}s, %{size_download} bytes\n" "$u" 2>&1 | tail -1
-done
-head -c 120 /tmp/r; echo
-for p in 443 80 22 8106; do timeout 5 bash -c "echo > /dev/tcp/31.220.102.169/$p" 2>/dev/null && echo "  31.220.102.169:$p aberto" || echo "  31.220.102.169:$p fechado"; done
-getent ahostsv4 enois.ia.br | head -2
+AUTH_H1="X-API-Key: ${PORTAINER_API_KEY}"
+B="${PORTAINER_BASE_URL}"
+auth() { curl -sS --max-time 20 -H "$AUTH_H1" -H "Referer: ${B}" "$@"; }
+API="${B}/api/endpoints/7/docker"
+auth "${API}/containers/enois-traefik/json" > /tmp/t.json
+CID=$(python3 -c 'import json; print(json.load(open("/tmp/t.json"))["Id"])')
+CMD='ls /var/log /logs /data 2>/dev/null; for f in /var/log/traefik.log /logs/traefik.log /data/traefik.log /var/log/access.log /logs/access.log; do [ -f $f ] && { echo "--- $f"; tail -25 $f; }; done; wget -q -T 6 -O /dev/null http://13.140.233.23:8106/ && echo ".23-ok-do-traefik" || echo ".23-FALHOU-do-traefik"'
+json=$(printf '%s' "$CMD" | python3 -c 'import json,sys; print(json.dumps({"AttachStdout":True,"AttachStderr":True,"Cmd":["sh","-c",sys.stdin.read()]}))')
+auth -H "Content-Type: application/json" -d "$json" "${API}/containers/${CID}/exec" > /tmp/x.json
+ex=$(python3 -c 'import json; print(json.load(open("/tmp/x.json")).get("Id",""))')
+echo "exec=$ex"
+curl -sS --max-time 60 -H "$AUTH_H1" -H "Referer: ${B}" -H "Content-Type: application/json" -d '{"Detach":false,"Tty":false}' "${API}/exec/${ex}/start" | tr -d '\000' | tr -c '[:print:]\n' ' ' | head -c 5000
+echo
