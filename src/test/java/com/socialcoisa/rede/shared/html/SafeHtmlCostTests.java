@@ -131,9 +131,11 @@ class SafeHtmlCostTests {
 
 	@Test
 	void cssAcimaDoTetoERecusadoComMensagem() {
+		// A folha precisa passar do teto do CSS sem passar do teto do documento: o arquivo de estilo
+		// mora dentro do HTML da pagina, que e maior que o do perfil.
 		String payload = "<style>" + repetir("a", 64_010) + "</style><p>ok</p>";
 		try {
-			SafeHtml.sanitizeProfileHtml(payload);
+			SafeHtml.sanitizePageHtml(payload);
 			assertThat(false).as("deveria recusar CSS acima do teto").isTrue();
 		}
 		catch (ApiException recusa) {

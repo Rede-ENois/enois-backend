@@ -227,9 +227,22 @@ class SafeHtmlTests {
 		// faixa intermediaria, sem excecao por conta.
 		assertThat(SafeHtml.sanitizePageHtml("<p>" + "a".repeat(SafeHtml.MAX_PAGE_HTML - 10) + "</p>"))
 			.isNotNull();
-		assertThatThrownBy(() -> SafeHtml.sanitizePageHtml("<p>" + "a".repeat(SafeHtml.MAX_PAGE_HTML) + "</p>"))
+		assertThatThrownBy(() -> SafeHtml.sanitizePageHtml("a".repeat(SafeHtml.MAX_PAGE_HTML + 1)))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining(String.valueOf(SafeHtml.MAX_PAGE_HTML));
+	}
+
+	@Test
+	void rejectsPlainTextAboveTheLimitEvenWhenSanitizingWouldShrinkIt() {
+		// Texto puro nao tem markup para a limpeza remover: o teto vale sobre o colado, nao sobre
+		// o resultado. Antes disto, 200 mil letras passavam e o teto anunciado era o do limite de CPU.
+		String puro = "a".repeat(SafeHtml.MAX_PORTFOLIO_HTML + 1);
+		assertThatThrownBy(() -> SafeHtml.sanitizePortfolioHtml(puro))
+			.isInstanceOf(ApiException.class)
+			.hasMessageContaining("HTML do portfólio")
+			.hasMessageContaining("no maximo " + SafeHtml.MAX_PORTFOLIO_HTML);
+		assertThat(SafeHtml.sanitizePortfolioHtml("a".repeat(SafeHtml.MAX_PORTFOLIO_HTML)))
+			.hasSize(SafeHtml.MAX_PORTFOLIO_HTML);
 	}
 
 	/**
