@@ -1,4 +1,5 @@
-# Descartável: qual IP entrega o mesmo 301/504 do enois.ia.br no 443 da block 31.220.102?
+# Descartável: a hospedagem tem um "edge" que responde enois.ia.br (301 no 80, TLS no 443) para
+# todos os clientes. Descobre qual IP é o edge saindo do próprio servidor e como ele chega no app.
 name: sonda-borda
 
 on:
@@ -14,18 +15,30 @@ jobs:
     runs-on: [self-hosted, enois, docker-prod4]
     timeout-minutes: 20
     steps:
-      - name: 🔍 Quem faz o 301 do enois.ia.br na block
+      - name: 🔍 O edge da hospedagem e o app
         run: |
           set +e
-          worker() {
-            ip="$1"
-            out=$(timeout 45 curl -sS -o /dev/null -w "301:%{redirect_url}" -m 15 --resolve enois.ia.br:80:$ip http://enois.ia.br/ 2>/dev/null)
-            case "$out" in
-              *"https://enois.ia.br"*)
-                echo "$ip: $out"
-                ;;
-            esac
-          }
-          export -f worker
-          seq 1 254 | xargs -P 64 -I{} bash -c "worker 31.220.102.{}" 2>/dev/null
+          echo "== de onde eu saio"
+          for s in https://api.ipify.org https://ifconfig.me/ip; do ip=$(curl -sS -m 8 $s 2>/dev/null); [ -n "$ip" ] && { echo "saída: $ip ($s)"; break; }; done
+          curl -sS -m 8 -o /dev/null -w 'ifconfig.co -> %{remote_ip}\n' https://ifconfig.co 2>/dev/null
+          echo "== CIDRs da rede local (nossos servidores atrás do NAT)"
+          ip -4 addr show 2>/dev/null | grep -E "inet " | head -6
+          echo "== o edge responde a enois.ia.br? candidatos da nossa rede + gateway local"
+          for ip in 31.220.102.169 154.12.230.97 13.140.233.23; do
+            r=$(timeout 20 curl -sS -o /dev/null -w "%{http_code}" -m 10 --resolve enois.ia.br:80:$ip http://enois.ia.br/ 2>/dev/null)
+            echo "$ip:80 -> $r"
+          done
+          echo "== como o edge chega no app: as portas do node1 que a borda usa"
+          for p in 8106 3100 80 443 9000; do r=$(timeout 8 curl -sS -o /dev/null -w "%{http_code}" -m 6 http://31.220.102.169:$p/ 2>/dev/null); echo "  31.220.102.169:$p -> ${r:-sem resposta}"; done
+          echo "== o app do node1 visto por dentro do próprio container"
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          API="${PORTAINER_BASE_URL}/api/endpoints/10/docker"
+          ID=$(curl -sS --max-time 20 "${AUTH[@]}" "${API}/containers/enois-prod-frontend/json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Id"])')
+          curl -sS --max-time 20 "${AUTH[@]}" -H "Content-Type: application/json" -d '{"AttachStdout":true,"AttachStderr":true,"Cmd":["wget","-q","-S","-T","8","-O","/dev/null","http://127.0.0.1:3000/"]}' "${API}/containers/${ID}/exec" > /tmp/e.json
+          EX=$(python3 -c 'import json; print(json.load(open("/tmp/e.json")).get("Id",""))')
+          curl -sS --max-time 30 -N "${AUTH[@]}" -H "Content-Type: application/json" -d '{"Detach":false,"Tty":false}' "${API}/exec/${EX}/start" | tr -d '\000' | tr -c '[:print:]\n' ' ' | head -c 120
+          echo
           exit 0
+        env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
