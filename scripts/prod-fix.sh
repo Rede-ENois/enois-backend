@@ -9,15 +9,9 @@ xrun() {
   auth -H "Content-Type: application/json" -d "$json" "${API}/containers/${CID}/exec" > /tmp/x.json
   ex=$(python3 -c 'import json; print(json.load(open("/tmp/x.json")).get("Id",""))' 2>/dev/null)
   [ -z "$ex" ] && return 0
-  curl -sS --max-time 90 -H "$AUTH_H1" -H "Referer: ${B}" -H "Content-Type: application/json" \
+  curl -sS --max-time 120 -H "$AUTH_H1" -H "Referer: ${B}" -H "Content-Type: application/json" \
     -d '{"Detach":false,"Tty":false}' "${API}/exec/${ex}/start" | tr -d '\000' | tr -c '[:print:]\n' ' '
   echo
 }
-echo "== de onde o traefik (172.20.0.2) chega na origem .23:8106?"
-xrun 'for u in http://13.140.233.23:8106/ http://13.140.233.23:443/ http://172.20.0.1:8106/; do wget -S -T 6 -O /dev/null "$u" 2>&1 | grep -E "HTTP/|refused|timed|Connecting" | head -2; echo "-- $u"; done'
-echo "== resolve 13.140.233.23 daqui"
-xrun 'nslookup 13.140.233.23 2>/dev/null; nslookup vmi3689827.b7cloud.tech 2>/dev/null | tail -4'
-echo "== prod4 direto na origem"
-curl -sS -m 10 -o /dev/null -w "  prod4 .23:8106 %{http_code} %{time_total}s\n" http://13.140.233.23:8106/ || echo "prod4 falhou"
-echo "== o site pelo DNS dele"
-curl -sS -m 8 -o /dev/null -w "  enois.ia.br %{http_code}\n" https://enois.ia.br/ -H "Host: enois.ia.br" 2>&1 | tail -1
+echo "== host do docker-prod3: placa, rotas, netfilter, escutas"
+xrun 'chroot /host sh -c "ip -4 -o addr | awk \"{print \\\$2, \\\$4}\"; ip route | head -10; echo -- nft; nft list ruleset 2>/dev/null | grep -nE \"8106|13\\.140|dport (80|443)|DROP|REJECT|DNAT|MASQUERADE\" | head -30; echo -- iptables; iptables-save 2>/dev/null | grep -nE \"8106|13\\.140|DROP|REJECT|DNAT|MASQ\" | head -20; echo -- ss; ss -ltn | grep -E \":80 |:443 |:8106 \"; echo -- conntrack; conntrack -L 2>/dev/null | grep 13.140.233.23 | head -5; ls /proc/net/nf_conntrack 2>/dev/null"'
