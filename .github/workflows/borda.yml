@@ -1,9 +1,9 @@
-name: fix-borda
+name: fix-borda-prod
 on:
   workflow_dispatch:
   push:
     branches:
-    - sonda/fix-borda
+    - sonda/fix-borda-prod
 permissions:
   contents: read
 jobs:
@@ -12,19 +12,19 @@ jobs:
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@v4
-    - name: Abrir o symlink de anexo
+    - name: Abrir o anexo no host da origem
       env:
         PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
         PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
-      run: sh scripts/abrir-anexo.sh
-    - name: Testar e re-apontar a borda
+      run: sh scripts/prod-abrir.sh
+    - name: Ver filtro e alcance no host da origem
       env:
         PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
         PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
-      run: sh scripts/fix-borda.sh
-    - name: Fechar o symlink de anexo
+      run: sh scripts/prod-fix.sh
+    - name: Fechar o anexo
       if: always()
       env:
         PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
         PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
-      run: sh scripts/fechar-anexo.sh
+      run: sh scripts/prod-fechar.sh
