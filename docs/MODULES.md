@@ -1713,7 +1713,7 @@ Não avisa o autor nem identidades bloqueadas nos dois sentidos; revalida public
 na entrega. Recusa, edição e restauração não geram novo lançamento. Contrato e limites em
 [`DIGEST.md`](DIGEST.md#novos-projetos-da-comunidade).
 
-O HTML dos projetos passa pelo `SafeHtml` e tem teto de 200.000 caracteres depois da limpeza.
+O HTML dos projetos passa pelo `SafeHtml` e tem teto de 200.000 caracteres no documento colado (e depois da limpeza).
 A coluna `user_projects.html` é `LONGTEXT` com charset `utf8mb4`, inclusive em bancos legados:
 a V287 aplica essa conversão em uma versão nova, sem depender da alteração histórica da V117.
 Conteúdo existente e nulidade são preservados; ids e referências não mudam. Não há alteração
@@ -1763,6 +1763,10 @@ Arquivos: `V1ApiController`, `V1AliasFilter`.
 
 Blogs com assinatura: posts por usuário, página pública, assinantes e newsletter por e-mail no
 publish.
+
+Teto de conteúdo: HTML (tema e post) e markdown do post têm o mesmo limite, 200.000 caracteres —
+o mesmo do post de página e da página do portfólio. O teto vale sobre o documento colado, não sobre
+o que sobra depois da limpeza.
 
 | Rota | Descrição |
 |---|---|

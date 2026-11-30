@@ -62,8 +62,12 @@ public final class SafeHtml {
 	 */
 	public static final int MAX_PROJECT_HTML = 200_000;
 
-	/** Teto do HTML de blog (tema do cantinho ou post em HTML): o mesmo do resto, sem excecao. */
-	public static final int MAX_BLOG_HTML = 20_000;
+	/**
+	 * Teto do HTML de blog (tema do cantinho ou post em HTML). Era 20k enquanto o portfólio e o post
+	 * de página já aceitavam 200k: o mesmo SVG que passava no portfólio era recusado no blog. Agora é
+	 * o mesmo número do resto. A coluna é longtext.
+	 */
+	public static final int MAX_BLOG_HTML = 200_000;
 
 	/**
 	 * Teto do HTML do portfólio. É uma página inteira de apresentação, aberta em uma tela própria
@@ -228,6 +232,13 @@ public final class SafeHtml {
 			throw new ApiException(400, tooLongCode, label + " e grande demais.");
 		}
 
+		// O teto vale sobre o documento colado inteiro, nao so sobre o que sobra depois da limpeza:
+		// sem esta checagem, "a".repeat(teto) passava porque a limpeza transforma tudo em texto curto,
+		// e cada superficie tinha um numero efetivo diferente do anunciado.
+		if (raw.length() > maxLength) {
+			throw new ApiException(400, tooLongCode,
+				label + " deve ter no maximo " + maxLength + " caracteres.");
+		}
 		StyleDocument document = splitStyles(raw);
 		String css = sanitizeCss(document.css());
 		// O <style> sai do markup antes da limpeza e volta sanitizado, no formato que o front espera.
