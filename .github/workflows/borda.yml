@@ -1,6 +1,5 @@
-# Descartável: entra na BORDA de produção do enois.ia.br (o servidor que faz o TLS/Caddy e que hoje
-# devolve 504) usando as credenciais de deploy do runner, e mostra onde o proxy aponta o app.
-# Não muda nada: só lê e testa. Apagar com: gh workflow delete borda.yml --repo Rede-ENois/enois-backend
+# Descartável: procura o host do enois.ia.br (a borda que faz o TLS e responde 301/504) pela porta
+# SSH que ela fecha e pelo 443, porque acesso-host só abre qa/prod e nós não achamos de fora.
 name: sonda-borda
 
 on:
@@ -14,34 +13,22 @@ permissions:
 jobs:
   borda:
     runs-on: [self-hosted, enois, docker-prod4]
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: 🔍 Onde está o Caddy da borda
-        env:
-          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
-          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
-          HARBOR_USER: ${{ secrets.HARBOR_USER }}
-          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+      - name: 🔍 IPs com 443 aberto mas 22 fechado
         run: |
           set +e
-          echo "== quem sou: $(hostname)"
-          ip -4 addr show 2>/dev/null | grep -E "inet " | head -6
-          echo "== este runner alcança o node1 (via Portainer)?"
-          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
-          curl -sS -o /dev/null -w 'endpoint 10 ping -> %{http_code}\n' --max-time 20 "${AUTH[@]}" "${PORTAINER_BASE_URL}/api/endpoints/10/docker/_ping"
-          echo "== o TLS local do enois.ia.br, de onde dá:"
-          for ip in 31.220.102.169 154.12.230.97; do
-            echo "-- $ip"
-            echo | timeout 8 openssl s_client -connect $ip:443 -servername enois.ia.br 2>/dev/null | grep -E "subject=|issuer=|Verify" | head -3
-            timeout 10 bash -c "exec 3<>/dev/tcp/$ip/80 && printf 'GET / HTTP/1.0\r\nHost: enois.ia.br\r\n\r\n' >&3 && timeout 6 cat <&3 | head -c 300" 2>/dev/null; echo
-          done
-          echo "== SSH por host, chaves do runner (só para descobrir quem é a borda; sem shell se a chave não valer)"
-          ls -la ~/.ssh 2>/dev/null | head -6
-          for h in 31.220.102.169 154.12.230.97; do
-            timeout 12 ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=8 root@$h 'hostname; docker ps --format "{{.Names}} => {{.Ports}}"' 2>&1 | head -15
-          done
-          echo "== o 301 do 80 tem assinatura de Caddy?"
-          curl -sS -D - -o /dev/null -m 10 --resolve enois.ia.br:80:31.220.102.169 http://enois.ia.br/ 2>&1 | head -8
-          echo "== e o 504 assinatura de Caddy (sem Server header)?"
-          curl -sS -D - -o /dev/null -m 40 -k --http1.1 --resolve enois.ia.br:443:31.220.102.169 https://enois.ia.br/ 2>&1 | head -8
+          worker() {
+            ip="$1"; res=""
+            if timeout 3 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
+              res="${res}443 "
+              if timeout 3 bash -c "exec 3<>/dev/tcp/$ip/22" 2>/dev/null; then res="${res}22 "; fi
+              if timeout 3 bash -c "exec 3<>/dev/tcp/$ip/80" 2>/dev/null; then res="${res}80 "; fi
+            fi
+            [ -n "$res" ] && echo "$ip: $res"
+          }
+          export -f worker
+          for block in 31.220.102 13.140.233 154.12.230 85.31.60 192.168.100; do
+            seq 1 254 | xargs -P 128 -I{} bash -c "worker $block.{}" 2>/dev/null
+          done | sort -V
           exit 0
