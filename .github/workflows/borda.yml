@@ -1,5 +1,4 @@
-# Descartável: procura o host do enois.ia.br (a borda que faz o TLS e responde 301/504) pela porta
-# SSH que ela fecha e pelo 443, porque acesso-host só abre qa/prod e nós não achamos de fora.
+# Descartável: qual IP entrega o mesmo 301/504 do enois.ia.br no 443 da block 31.220.102?
 name: sonda-borda
 
 on:
@@ -15,20 +14,18 @@ jobs:
     runs-on: [self-hosted, enois, docker-prod4]
     timeout-minutes: 20
     steps:
-      - name: 🔍 IPs com 443 aberto mas 22 fechado
+      - name: 🔍 Quem faz o 301 do enois.ia.br na block
         run: |
           set +e
           worker() {
-            ip="$1"; res=""
-            if timeout 3 bash -c "exec 3<>/dev/tcp/$ip/443" 2>/dev/null; then
-              res="${res}443 "
-              if timeout 3 bash -c "exec 3<>/dev/tcp/$ip/22" 2>/dev/null; then res="${res}22 "; fi
-              if timeout 3 bash -c "exec 3<>/dev/tcp/$ip/80" 2>/dev/null; then res="${res}80 "; fi
-            fi
-            [ -n "$res" ] && echo "$ip: $res"
+            ip="$1"
+            out=$(timeout 45 curl -sS -o /dev/null -w "301:%{redirect_url}" -m 15 --resolve enois.ia.br:80:$ip http://enois.ia.br/ 2>/dev/null)
+            case "$out" in
+              *"https://enois.ia.br"*)
+                echo "$ip: $out"
+                ;;
+            esac
           }
           export -f worker
-          for block in 31.220.102 13.140.233 154.12.230 85.31.60 192.168.100; do
-            seq 1 254 | xargs -P 128 -I{} bash -c "worker $block.{}" 2>/dev/null
-          done | sort -V
+          seq 1 254 | xargs -P 64 -I{} bash -c "worker 31.220.102.{}" 2>/dev/null
           exit 0
