@@ -27,6 +27,11 @@ on:
         description: "Comando a executar no host (como root). Aceita múltiplas linhas."
         required: true
         type: string
+      container_alvo:
+        description: "Rodar DENTRO de um container do host (as portas 127.0.0.1 dele), não no host"
+        required: false
+        type: string
+        default: ""
       sigiloso:
         description: "Não mostrar a saída no log (use quando o comando lê .env, token ou dado pessoal)"
         required: false
@@ -179,8 +184,8 @@ jobs:
               "AttachStdout": True,
               "AttachStderr": True,
               "Tty": False,
-              "Env": ["COMANDO=%s" % os.environ["COMANDO"]],
-              "Cmd": ["/bin/sh", "-c", 'exec chroot /host /bin/sh -c "$COMANDO"'],
+              "Env": ["COMANDO=%s" % os.environ["COMANDO"], "ALVO_CONTAINER=%s" % os.environ.get("ALVO_CONTAINER", "")],
+              "Cmd": ["/bin/sh", "-c", "if [ -n \"$ALVO_CONTAINER\" ]; then PID=$(docker inspect -f \"{{.State.Pid}}\" \"$ALVO_CONTAINER\"); [ -z \"$PID\" ] || [ \"$PID\" = \"0\" ] && { echo \"container $ALVO_CONTAINER nao esta rodando\"; exit 1; }; exec nsenter -t \"$PID\" -n /bin/sh -c \"$COMANDO\"; fi; exec /bin/sh -c \"$COMANDO\""],
           }, open(sys.argv[1], "w"))
           PY
 
@@ -200,7 +205,7 @@ jobs:
           echo "imagem=$IMAGEM"
 
           echo "==> Criando $NOME"
-          IMAGEM="$IMAGEM" python3 "$RUNNER_TEMP/aux/container.py" "$RUNNER_TEMP/aux/container.json"
+          IMAGEM="$IMAGEM" ALVO_CONTAINER="${{ inputs.container_alvo }}" python3 "$RUNNER_TEMP/aux/container.py" "$RUNNER_TEMP/aux/container.json"
           CRIADO="$RUNNER_TEMP/aux/criado.json"
           CODIGO=$(curl -sS -o "$CRIADO" -w '%{http_code}' --max-time 60 "${HDR[@]}" \
             -H "Content-Type: application/json" \
