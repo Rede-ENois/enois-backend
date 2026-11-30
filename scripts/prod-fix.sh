@@ -13,11 +13,10 @@ xrun() {
     -d '{"Detach":false,"Tty":false}' "${API}/exec/${ex}/start" | tr -d '\000' | tr -c '[:print:]\n' ' '
   echo
 }
-echo "== 1) politica de encaminhamento do kernel (rp_filter, rp, ip_forward)"
-xrun 'chroot /host sh -c "for f in ip_forward all/rp_filter all/forwarding eth0/rp_filter; do echo \$f=\$(cat /proc/sys/net/ipv4/conf/\$f 2>/dev/null || cat /proc/sys/net/ipv4/\$f 2>/dev/null); done"'
-echo "== 2) rotas para 13.140.233.23 e para fora"
-xrun 'chroot /host sh -c "ip route get 13.140.233.23; ip route get 1.1.1.1"'
-echo "== 3) TCP do host para .23 nas portas 8106 443 80 22 (sem ferramenta)"
-xrun 'for p in 8106 443 80 22; do (wget -q -T 4 -S -O /dev/null http://13.140.233.23:$p/ 2>&1 | head -1); echo "  p=$p"; done'
-echo "== 4) a borda por UDP/443 (HTTP3)"
-xrun 'wget -q -T 8 --no-check-certificate -O /dev/null http://13.140.233.23:8106/ && echo ok || echo falhou'
+echo "== quem e 172.20.0.1 (gw do prod3): MAC e vizinhos"
+xrun 'chroot /host sh -c "ip neigh show 172.20.0.1; ip link show eth0 | head -1; cat /sys/class/net/eth0/address; cat /sys/class/net/eth0/mtu"'
+echo "== comparar com outro vizinho que funciona (127.0.0.11 ->? e 1.1.1.1:443)"
+xrun 'wget -q -T 5 -S -O /dev/null https://1.1.1.1/ 2>&1 | head -2; echo; wget -q -T 5 -S -O /dev/null http://google.com/ 2>&1 | head -2'
+echo "== saida da prod4 para 31.220.102.169 (borda do site)"
+curl -sS -m 10 -o /dev/null -w "  prod4 -> 31.220.102.169:443 %{http_code} %{time_total}s\n" -k https://31.220.102.169/ -H "Host: enois.ia.br" 2>&1 | tail -1
+curl -sS -m 10 -o /dev/null -w "  prod4 -> 31.220.102.169:80 %{http_code} %{time_total}s\n" http://31.220.102.169/ -H "Host: enois.ia.br" 2>&1 | tail -1
