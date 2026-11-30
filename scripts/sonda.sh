@@ -1,2 +1,3 @@
 #!/bin/sh
-sh /scripts/sonda-onde.sh
+cd "$(dirname "$0")" || exit 1
+sh ./sonda-onde.sh
