@@ -1,5 +1,5 @@
-# Descartável: onde o enois-traefik (endpoint 7, prod) manda o enois.ia.br e por que dá 504.
-# Só LEITURA: rotas, serviços, endereços e o log recente do traefik.
+# Descartável: do runner de deploy, tudo o que o traefik de produção usa (as rotas, o backends em
+# 524 e em 13.140.233.25) — para saber com o que o 13.140.233.23:8106 corresponde hoje.
 name: sonda-borda
 
 on:
@@ -15,35 +15,26 @@ jobs:
     runs-on: [self-hosted, enois, docker-prod4]
     timeout-minutes: 20
     steps:
-      - name: 🔍 Rotas do traefik de produção
-        env:
-          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
-          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+      - name: 🔍 O 13.140.233.23 e os vizinhos vistos daqui
         run: |
           set +e
-          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
-          API="${PORTAINER_BASE_URL}/api/endpoints/7/docker"
-          ID=$(curl -sS --max-time 20 "${AUTH[@]}" "${API}/containers/enois-traefik/json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Id"])')
-          echo "container $ID"
-          run_in() {
-            desc="$1"; shift
-            python3 - "$@" > /tmp/e.json <<'PY'
-          import json, sys
-          json.dump({"AttachStdout": True, "AttachStderr": True, "Cmd": sys.argv[1:]}, open("/tmp/e.json.tmp", "w"))
-          PY
-            python3 - "$@" <<'PY' > /tmp/e.json
-          import json, sys
-          json.dump({"AttachStdout": True, "AttachStderr": True, "Cmd": list(sys.argv[1:])}, sys.stdout)
-          PY
-            curl -sS --max-time 20 "${AUTH[@]}" -H "Content-Type: application/json" -d @/tmp/e.json "${API}/containers/${ID}/exec" > /tmp/x.json
-            EX=$(python3 -c 'import json; print(json.load(open("/tmp/x.json")).get("Id",""))')
-            [ -z "$EX" ] && { echo "   (sem exec)"; return; }
-            echo "---- $desc"
-            curl -sS --max-time 40 -N "${AUTH[@]}" -H "Content-Type: application/json" -d '{"Detach":false,"Tty":false}' "${API}/exec/${EX}/start" | tr -d '\000' | tr -c '[:print:]\n' ' ' | head -c 3000
-            echo
+          for alvo in 13.140.233.23:8106 13.140.233.25:8081 13.140.233.25:3000; do
+            ip=${alvo%:*}; p=${alvo#*:}
+            r=$(timeout 8 curl -sS -o /dev/null -w "%{http_code}" -m 6 http://$ip:$p/ 2>/dev/null)
+            echo "$alvo -> ${r:-sem resposta}"
+          done
+          echo "== 13.140.233.23: tem 22 aberto? quem é (hostname que ele serve no 443)"
+          timeout 4 bash -c "exec 3<>/dev/tcp/13.140.233.23/22" 2>/dev/null && echo "  22 aberto" || echo "  22 fechado"
+          echo | timeout 8 openssl s_client -connect 13.140.233.23:443 -servername enois.ia.br 2>/dev/null | grep -E "subject=|issuer=" | head -2
+          echo "== o mesmo IP para enois.ia.br responde 301? (ele é a borda?)"
+          curl -sS -o /dev/null -w '13.140.233.23:80 (enois) -> %{http_code} %{redirect_url}\n' -m 8 --resolve enois.ia.br:80:13.140.233.23 http://enois.ia.br/
+          curl -sS -o /dev/null -w '13.140.233.23:443 (enois) -> %{http_code}\n' -m 30 --resolve enois.ia.br:443:13.140.233.23 -k https://enois.ia.br/
+          echo "== os 524 da faixa (que é o 13.140.233.x) fazem o mesmo 301 para enois.ia.br?"
+          worker() {
+            ip="$1"
+            out=$(timeout 20 curl -sS -o /dev/null -w "%{redirect_url}" -m 8 --resolve enois.ia.br:80:$ip http://enois.ia.br/ 2>/dev/null)
+            case "$out" in *"https://enois.ia.br"*) echo "$ip: $out";; esac
           }
-          run_in "arquivos" ls -la /etc/traefik /etc/traefik/dynamic /data 2>/dev/null | head -20
-          run_in "rotas enois" sh -c 'grep -rIl enois /etc/traefik /data 2>/dev/null | head -10'
-          run_in "conteudo enois" sh -c 'grep -rInE "enois.ia.br|8106|3000|nodepo|node2|31.220|154.12|13.140|url|address" /etc/traefik /data 2>/dev/null | head -60'
-          run_in "log recente" sh -c 'ls /var/log/traefik* /logs 2>/dev/null; tail -n 25 /var/log/traefik/traefik.log 2>/dev/null; tail -n 25 /logs/traefik.log 2>/dev/null'
+          export -f worker
+          seq 1 254 | xargs -P 64 -I{} bash -c "worker 13.140.233.{}" 2>/dev/null | head -20
           exit 0
