@@ -22,6 +22,7 @@ on:
         options:
           - qa
           - prod
+          - front
       comando:
         description: "Comando a executar no host (como root). Aceita múltiplas linhas."
         required: true
@@ -69,6 +70,14 @@ jobs:
               EP=11
               echo "endpoint=${EP}"                >> "$GITHUB_OUTPUT"
               echo "rotulo=enois-node2 (produção)"      >> "$GITHUB_OUTPUT"
+              ;;
+            front)
+              # enois-node1: o host do FRONT de produção (stack 352). Ficava sem alvo aqui, então
+              # uma queda do front público não tinha como ser medida pelo repositório — o `prod`
+              # (endpoint 11, enois-node2) é o do backend.
+              EP=10
+              echo "endpoint=${EP}"                     >> "$GITHUB_OUTPUT"
+              echo "rotulo=enois-node1 (front produção)" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "::error::alvo desconhecido: ${ALVO}"
