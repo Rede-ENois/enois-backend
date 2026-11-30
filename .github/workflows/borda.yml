@@ -1,21 +1,29 @@
-name: sonda-borda
-
+name: fix-borda
 on:
   workflow_dispatch:
   push:
-    branches: [sonda/borda-proxy]
-
+    branches:
+    - sonda/fix-borda
 permissions:
   contents: read
-
 jobs:
   borda:
     runs-on: [self-hosted, enois, docker-prod4]
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - name: Sonda
-        env:
-          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
-          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
-        run: sh scripts/sonda.sh
+    - name: Abrir o symlink de anexo
+      env:
+        PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+        PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+      run: sh "$GITHUB_WORKSPACE/scripts/abrir-anexo.sh"
+    - name: Testar e re-apontar a borda
+      env:
+        PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+        PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+      run: sh "$GITHUB_WORKSPACE/scripts/fix-borda.sh"
+    - name: Fechar o symlink de anexo
+      if: always()
+      env:
+        PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+        PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+      run: sh "$GITHUB_WORKSPACE/scripts/fechar-anexo.sh"
