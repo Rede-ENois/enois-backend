@@ -22,6 +22,7 @@ on:
         options:
           - qa
           - prod
+          - prod-front
       comando:
         description: "Comando a executar no host (como root). Aceita múltiplas linhas."
         required: true
@@ -69,6 +70,11 @@ jobs:
               EP=11
               echo "endpoint=${EP}"                >> "$GITHUB_OUTPUT"
               echo "rotulo=enois-node2 (produção)"      >> "$GITHUB_OUTPUT"
+              ;;
+            prod-front)
+              EP=10
+              echo "endpoint=${EP}"                >> "$GITHUB_OUTPUT"
+              echo "rotulo=enois-node1 (produção/front)" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "::error::alvo desconhecido: ${ALVO}"
