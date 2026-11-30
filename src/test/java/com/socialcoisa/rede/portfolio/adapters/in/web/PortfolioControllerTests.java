@@ -20,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.socialcoisa.rede.shared.html.SafeHtml;
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
 import com.socialcoisa.rede.shared.web.TestAuthHelper.AuthSession;
 
@@ -139,6 +140,34 @@ class PortfolioControllerTests {
 
 		mockMvc.perform(get("/me/portfolio").header("X-Session-Token", owner.token()))
 			.andExpect(jsonPath("$.html").doesNotExist());
+	}
+
+	/**
+	 * O rascunho grava o HTML inteiro, sem cortar. Um documento de 25 mil caracteres (SVG colado,
+	 * CSS longo) passa inteiro; acima do teto a recusa e explicita, com o codigo, e o rascunho
+	 * anterior continua como estava. Nada provava isso antes: a gravacao nao pode cortar calada.
+	 */
+	@Test
+	void rascunhoGravaDocumentoLongoSemCortar() throws Exception {
+		AuthSession owner = auth.authenticate("pf_dono_longo");
+		String longo = "<style>.c{fill:#123456;stroke:#abcdef}</style>"
+			+ "<svg viewBox=\"0 0 10 10\">" + "<path d=\"M0 0 L10 10\"/>".repeat(1_300) + "</svg>";
+		assertThat(longo.length()).isGreaterThan(20_000).isLessThan(SafeHtml.MAX_PORTFOLIO_HTML);
+
+		MvcResult saved = saveDraft(owner, longo);
+		String html = objectMapper.readTree(saved.getResponse().getContentAsString()).path("html").asText();
+		assertThat(html).hasSizeGreaterThan(20_000).contains("M0 0 L10 10").contains(".c{fill:#123456");
+
+		String acimaDoTeto = "<p>" + "a".repeat(SafeHtml.MAX_PORTFOLIO_HTML) + "</p>";
+		mockMvc.perform(put("/me/portfolio/draft")
+			.header("X-Session-Token", owner.token())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(objectMapper.writeValueAsString(Map.of("html", acimaDoTeto))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("PORTFOLIO_HTML_TOO_LONG"));
+
+		mockMvc.perform(get("/me/portfolio").header("X-Session-Token", owner.token()))
+			.andExpect(jsonPath("$.html").value(org.hamcrest.Matchers.containsString("M0 0 L10 10")));
 	}
 
 	@Test
