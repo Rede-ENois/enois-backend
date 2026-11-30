@@ -1,5 +1,6 @@
-# Descartável: do runner de deploy, tudo o que o traefik de produção usa (as rotas, o backends em
-# 524 e em 13.140.233.25) — para saber com o que o 13.140.233.23:8106 corresponde hoje.
+# Descartável: o caminho REAL do enois.ia.br em produção. O traefik (node2, endpoint 11) manda o
+# host para http://13.140.233.23:8106; precisa saber o que está no 13.140.233.23, quem fala com o
+# node1 (o único lugar com o front de verdade) e quem responde ali no 8106.
 name: sonda-borda
 
 on:
@@ -15,26 +16,29 @@ jobs:
     runs-on: [self-hosted, enois, docker-prod4]
     timeout-minutes: 20
     steps:
-      - name: 🔍 O 13.140.233.23 e os vizinhos vistos daqui
+      - name: 🔍 Quem está no 13.140.233.23 e quem chega no node1
+        env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
         run: |
           set +e
-          for alvo in 13.140.233.23:8106 13.140.233.25:8081 13.140.233.25:3000; do
-            ip=${alvo%:*}; p=${alvo#*:}
-            r=$(timeout 8 curl -sS -o /dev/null -w "%{http_code}" -m 6 http://$ip:$p/ 2>/dev/null)
-            echo "$alvo -> ${r:-sem resposta}"
+          echo "== o 8106 do .23 é o front certo? (título da página)"
+          curl -sS -m 8 http://13.140.233.23:8106/ 2>/dev/null | grep -oE "<title>[^<]{0,80}</title>|NÃO ENCONTRADO|nao encontrado|Not Found" | head -3
+          echo "== quem abre o 8106 do node1 (31.220.102.169) de uma amostra de vizinhos?"
+          for src in 13.140.233.23 13.140.233.25; do
+            r=$(timeout 10 curl -sS -o /dev/null -w "%{http_code}" -m 6 http://31.220.102.169:8106/ 2>/dev/null); echo "  daqui -> $r"
           done
-          echo "== 13.140.233.23: tem 22 aberto? quem é (hostname que ele serve no 443)"
-          timeout 4 bash -c "exec 3<>/dev/tcp/13.140.233.23/22" 2>/dev/null && echo "  22 aberto" || echo "  22 fechado"
-          echo | timeout 8 openssl s_client -connect 13.140.233.23:443 -servername enois.ia.br 2>/dev/null | grep -E "subject=|issuer=" | head -2
-          echo "== o mesmo IP para enois.ia.br responde 301? (ele é a borda?)"
-          curl -sS -o /dev/null -w '13.140.233.23:80 (enois) -> %{http_code} %{redirect_url}\n' -m 8 --resolve enois.ia.br:80:13.140.233.23 http://enois.ia.br/
-          curl -sS -o /dev/null -w '13.140.233.23:443 (enois) -> %{http_code}\n' -m 30 --resolve enois.ia.br:443:13.140.233.23 -k https://enois.ia.br/
-          echo "== os 524 da faixa (que é o 13.140.233.x) fazem o mesmo 301 para enois.ia.br?"
-          worker() {
-            ip="$1"
-            out=$(timeout 20 curl -sS -o /dev/null -w "%{redirect_url}" -m 8 --resolve enois.ia.br:80:$ip http://enois.ia.br/ 2>/dev/null)
-            case "$out" in *"https://enois.ia.br"*) echo "$ip: $out";; esac
-          }
-          export -f worker
-          seq 1 254 | xargs -P 64 -I{} bash -c "worker 13.140.233.{}" 2>/dev/null | head -20
+          echo "== o IP da borda para o node1 (fora) é 31.220.102.169; o node1 consegue falar com 13.140.233.23:8106? (probe inverso via Portainer exec)"
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          API="${PORTAINER_BASE_URL}/api/endpoints/10/docker"
+          ID=$(curl -sS --max-time 20 "${AUTH[@]}" "${API}/containers/enois-prod-frontend/json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["Id"])')
+          python3 - <<'PY' > /tmp/e.json
+          import json
+          json.dump({"AttachStdout": True, "AttachStderr": True, "Cmd": ["sh", "-c", "/usr/bin/python3 -c 'import socket;s=socket.create_connection((\"13.140.233.23\",8106),5);print(\"node1 -> 13.140.233.23:8106 OK\");s.close()' 2>&1 || echo 'node1 sem python; tentando /dev/tcp via wget'; wget -q -S -T 6 -O /dev/null http://13.140.233.23:8106/ 2>&1 | head -2"]}, open("/dev/stdout", "w"))
+          PY
+          curl -sS --max-time 20 "${AUTH[@]}" -H "Content-Type: application/json" -d @/tmp/e.json "${API}/containers/${ID}/exec" > /tmp/x.json
+          EX=$(python3 -c 'import json; print(json.load(open("/tmp/x.json")).get("Id",""))')
+          curl -sS --max-time 40 -N "${AUTH[@]}" -H "Content-Type: application/json" -d '{"Detach":false,"Tty":false}' "${API}/exec/${EX}/start" | tr -d '\000' | tr -c '[:print:]\n' ' ' | head -c 600
+          echo
+          echo "== o node1 pelo lado de dentro consegue ver o 8106 do .23? e o .23:8106 desta máquina é qual serviço?"
           exit 0
