@@ -18,7 +18,7 @@ on:
         description: "Host onde o comando roda"
         required: true
         type: string
-        default: qa
+        default: "8"
       comando:
         description: "Comando a executar no host (como root). Aceita múltiplas linhas."
         required: true
