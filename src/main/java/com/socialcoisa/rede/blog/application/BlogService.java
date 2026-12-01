@@ -54,8 +54,11 @@ public class BlogService {
 
 	/** Teto de mídias por post (vlog): fotos e vídeos do autor, pela checagem de sempre. */
 	private static final int MAX_POST_MEDIA = 8;
-	/** Teto do corpo em markdown: o mesmo do HTML — um limite so, para todo mundo. */
-	private static final int MAX_MARKDOWN = 20_000;
+	/**
+	 * Teto do corpo em markdown: o mesmo do HTML ({@link SafeHtml#MAX_BLOG_HTML}) — um limite so,
+	 * para todo mundo, e o mesmo 200k do post de pagina e do portfolio.
+	 */
+	private static final int MAX_MARKDOWN = SafeHtml.MAX_BLOG_HTML;
 	private static final int POSTS_PAGE = 50;
 
 	private final BlogRepository blogs;

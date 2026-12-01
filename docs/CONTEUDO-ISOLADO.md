@@ -38,8 +38,8 @@ Dois lados, um contrato simples:
 | Capa/banner do perfil | `ProfileService:303` | `banner-html-frame.tsx` | perfil público |
 | Capa de comunidade | `CommunityService:89` | `comunidades.$communityId.tsx:390` | listagem de comunidades |
 | Banner de grupo | `GroupService:88` | — (usado no DS) | — |
-| Tema do blog | `BlogService:144` → `requireBlogHtml` (20.000) | `blog.$username.tsx:105` | página do blog |
-| Post do blog | `BlogService:279` → `requireBlogHtml` | `blog.$username_.$postId.tsx:209` | página do post |
+| Tema do blog | `BlogService:144` → `requireBlogHtml` (200.000) | `blog.$username.tsx:105` | página do blog |
+| Post do blog | `BlogService:279` → `requireBlogHtml` (200.000; markdown tem o mesmo teto) | `blog.$username_.$postId.tsx:209` | página do post |
 | Card de projeto | `ProjectsService:131` → `sanitizeProjectHtml` (200.000) | perfil (`projects-manager`) | perfil público |
 | Aviso administrativo | `NoticeService:66` → `requirePageHtml` | `admin-notice.tsx:52,108` | app inteiro |
 | Bio importada do GitHub | `MarkdownBioRenderer:50` → `requireProfileHtml` | mesma da bio | — |
