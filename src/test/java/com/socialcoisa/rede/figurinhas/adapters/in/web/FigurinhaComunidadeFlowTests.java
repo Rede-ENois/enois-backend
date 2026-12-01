@@ -185,6 +185,20 @@ class FigurinhaComunidadeFlowTests {
 		assertThat(imagem.getWidth()).isEqualTo(32);
 	}
 
+	@Test
+	void recusaDoStorageMantemOCodigoDoEnvioEmVezDeVirarErroGenerico() throws Exception {
+		TestAuthHelper.AuthSession autor = auth.authenticate("figs3falha1");
+		org.mockito.Mockito.doThrow(new IllegalStateException("AccessDenied"))
+			.when(storage)
+			.write(anyString(), anyString(), anyLong(), org.mockito.ArgumentMatchers.any());
+		byte[] imagem = png(32, 32);
+		String mediaId = declarar(autor, "image/png", imagem.length);
+		mockMvc.perform(enviarBytes(mediaId, imagem, autor))
+			.andExpect(status().isBadGateway())
+			.andExpect(jsonPath("$.code").value("FIGURINHAS_ENVIO_FALHOU"));
+		org.mockito.Mockito.reset(storage);
+	}
+
 	// ------------------------------------------------------------------ conferência do arquivo
 
 	@Test
