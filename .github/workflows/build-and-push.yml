@@ -1057,14 +1057,17 @@ jobs:
           # fixa entre deploys; regenerar invalida o pino TOFU de todo no ja cadastrado.
           REDE_NETWORK_CONFIG_SIGNING_KEY: ${{ secrets.PROD_REDE_NETWORK_CONFIG_SIGNING_KEY }}
           REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: ${{ secrets.PROD_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY }}
-          # Verificação de identidade (Didit) em PRODUÇÃO: par próprio, separado do sandbox da QA
-          # por prefixo (como VAPID_*/DB_*/EPAPO). O webhook só é aceito quando o segredo confere,
-          # então o segredo de prod tem de ser o mesmo cadastrado no console da Didit.
-          PROD_DIDIT_API_KEY: ${{ secrets.PROD_DIDIT_API_KEY }}
-          PROD_DIDIT_WORKFLOW_ID: ${{ vars.PROD_DIDIT_WORKFLOW_ID }}
-          PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.PROD_DIDIT_WEBHOOK_SECRET }}
+          # Verificação de identidade (Didit) em PRODUÇÃO. Decisão do projeto: a Didit é a MESMA
+          # conta da QA — mesma API key, mesmo workflow e mesmo segredo de webhook. Isso é aceitável
+          # porque o webhook de prod (`/webhooks/didit`) confere o segredo e não cruza sessão entre
+          # hosts: cada sessão só é relida no ambiente onde foi criada. O WEBHOOK no console da
+          # Didit continua apontando para a QA enquanto o de prod não for trocado lá.
+          PROD_DIDIT_API_KEY: ${{ secrets.QA_DIDIT_SANDBOX_API_KEY }}
+          PROD_DIDIT_WORKFLOW_ID: ${{ secrets.QA_DIDIT_WORKFLOW_ID }}
+          PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.QA_DIDIT_WEBHOOK_SECRET }}
+          # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta. Vazios
+          # caem no padrão do application.properties (25 verificações / US$ 10,00).
           PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: ${{ vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT }}
-          PROD_DIDIT_MONTHLY_BUDGET_USD: ${{ vars.PROD_DIDIT_MONTHLY_BUDGET_USD }}
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
@@ -1213,7 +1216,6 @@ jobs:
                 DIDIT_WORKFLOW_ID: "${PROD_DIDIT_WORKFLOW_ID}"
                 DIDIT_WEBHOOK_SECRET: "${PROD_DIDIT_WEBHOOK_SECRET}"
                 DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT}"
-                DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD}"
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"
