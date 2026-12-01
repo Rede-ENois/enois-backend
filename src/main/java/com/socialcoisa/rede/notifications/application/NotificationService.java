@@ -13,6 +13,7 @@ import com.socialcoisa.rede.notifications.application.port.out.NotificationRepos
 import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationModule;
 import com.socialcoisa.rede.notifications.domain.NotificationPlace;
+import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 import com.socialcoisa.rede.shared.web.ApiException;
 
 @Service
@@ -184,11 +185,11 @@ public class NotificationService {
 	/**
 	 * Lista com os nao lidos primeiro, na ordem de chegada, e depois os lidos (issue #1147): o sino
 	 * conta os nao lidos do resumo, e eles ficavam atras dos lidos mais recentes nas paginas.
-	 * {@code offset} e quantas linhas desta mesma ordem o cliente ja recebeu.
+	 * {@code cursor} e o ultimo aviso que o cliente ja recebeu (nulo na primeira pagina).
 	 */
-	public List<Notification> listUnreadFirst(String userId, long offset,
+	public List<Notification> listUnreadFirst(String userId, UnreadFirstCursor cursor,
 			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit) {
-		return repository.findUnreadFirstByUserId(userId, offset, context, limit);
+		return repository.findUnreadFirstByUserId(userId, cursor, context, limit);
 	}
 
 	/**

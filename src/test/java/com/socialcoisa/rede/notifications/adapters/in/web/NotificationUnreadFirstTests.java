@@ -6,15 +6,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -31,8 +35,9 @@ import com.socialcoisa.rede.shared.web.TestAuthHelper;
  * da primeira pagina, e o sino ficava parado em 1 para sempre.
  *
  * <p>Com {@code unreadFirst=true} a lista entrega primeiro os nao lidos, na ordem de chegada, e
- * depois os lidos; o cursor desse modo e a posicao na ordem, entao a pagina seguinte nao repete nem
- * pula linha na troca de grupo. Sem o parametro, a ordem e a de sempre.</p>
+ * depois os lidos; o cursor desse modo guarda a secao, o instante e o id do ultimo aviso lido do
+ * banco, entao a pagina seguinte nao repete nem pula linha na troca de grupo, nem quando um aviso e
+ * lido ou chega entre uma pagina e outra. Sem o parametro, a ordem e a de sempre.</p>
  *
  * <p>A base H2 e compartilhada com as outras classes, entao cada cenario so afirma sobre as proprias
  * linhas: os ids levam um sufixo aleatorio e a leitura filtra por ele.</p>
@@ -113,8 +118,8 @@ class NotificationUnreadFirstTests {
 	}
 
 	/**
-	 * O cursor do modo novo e a posicao na ordem: pagina a pagina, como o front faz, nenhuma linha do
-	 * cenario se repete, a troca de grupo nao pula os lidos e o ultimo lido e entregue.
+	 * O cursor do modo novo guarda o ultimo aviso lido do banco: pagina a pagina, como o front faz,
+	 * nenhuma linha do cenario se repete, a troca de grupo nao pula os lidos e o ultimo lido e entregue.
 	 */
 	@Test
 	void theCursorWalksThroughBothGroupsWithoutRepeatingOrSkipping() throws Exception {
@@ -163,8 +168,8 @@ class NotificationUnreadFirstTests {
 	}
 
 	/**
-	 * O ator bloqueado sai da pagina; a posicao do cursor anda pelo tamanho lido, entao a linha
-	 * seguinte nao e repetida nem pulada.
+	 * O ator bloqueado sai da pagina; o cursor sai da ultima linha lida do banco, antes do filtro,
+	 * entao a linha seguinte nao e repetida nem pulada.
 	 */
 	@Test
 	void blockedActorStaysOutOfBothModes() throws Exception {
@@ -176,8 +181,8 @@ class NotificationUnreadFirstTests {
 				.header("Idempotency-Key", "uf-block-" + System.nanoTime()))
 			.andExpect(status().isCreated());
 		// Os tres avisos do bloqueado sao os mais recentes: com pagina de 1, as tres primeiras linhas
-		// sao descartadas pelo filtro, entao duas paginas saem vazias — e cada uma traz o cursor da
-		// posicao seguinte.
+		// sao descartadas pelo filtro, entao duas paginas saem vazias — e cada uma traz o cursor do
+		// aviso descartado, para a pagina seguinte continuar dali.
 		for (int i = 0; i < 3; i++) {
 			insertFrom(session.userId(), "ufb_blocked_" + i, "NEW_REACTION", blocked.userId(), false,
 				base.plusSeconds(10 - i));
@@ -202,7 +207,8 @@ class NotificationUnreadFirstTests {
 			assertThat(page.get("items").toString()).doesNotContain("ufb_blocked_");
 			if (page.get("items").isEmpty()) {
 				empty++;
-				assertThat(page.get("nextCursor").isNull()).as("pagina vazia do filtro continua a posicao")
+				assertThat(page.get("nextCursor").isNull())
+					.as("pagina vazia do filtro traz o cursor do aviso descartado")
 					.isFalse();
 			}
 			seen.addAll(mine(page, "ufb_"));
@@ -224,16 +230,85 @@ class NotificationUnreadFirstTests {
 			.andExpect(status().isBadRequest());
 	}
 
-	/** No modo dos nao lidos o cursor e a posicao: posicao negativa e lixo nao viram pagina 1. */
+	/**
+	 * O cursor de posição antigo ({@code o:4}), que um cliente ainda pode ter guardado, e um cursor por
+	 * seção com uma seção que a lista não tem (2) viram 400, nunca a primeira página nem a dos lidos. O
+	 * codec aceita qualquer número de seção; quem recusa a 2 é o modo dos não lidos.
+	 */
 	@Test
-	void rejectsACursorThatIsNotAPosition() throws Exception {
+	void rejectsAnOldOrUnknownCursor() throws Exception {
 		var session = auth.authenticate("notif_unread_cursor_param");
-		for (String cursor : new String[] { "o:-1", "o:abc" }) {
+		String unknownSection = "s:" + Base64.getUrlEncoder().withoutPadding()
+			.encodeToString("2|2030-01-01T12:00:00Z|ufk8_x".getBytes(StandardCharsets.UTF_8));
+		for (String cursor : new String[] { "o:4", unknownSection }) {
 			mockMvc.perform(get("/notifications").param("unreadFirst", "true").param("cursor", cursor)
 					.header("X-Session-Token", session.token()))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
 		}
+	}
+
+	/**
+	 * Ler um não lido já entregue tira ele do grupo dos não lidos; a página seguinte continua de onde
+	 * parou e não pula o próximo não lido. A é o primeiro aviso entregue; D é o último, a própria
+	 * linha que o cursor da página 2 aponta.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ufk1_A", "ufk1_D" })
+	void readingAnUnreadFromAnEarlierPageDoesNotSkipTheNextOne(String readLabel) throws Exception {
+		var session = auth.authenticate("notif_unread_key_" + readLabel.substring(5).toLowerCase());
+		Instant base = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+		String[] labels = { "ufk1_A", "ufk1_B", "ufk1_C", "ufk1_D", "ufk1_E" };
+		for (int i = 0; i < labels.length; i++) {
+			insert(session.userId(), labels[i], "NEW_REACTION", false, base.minusSeconds(100 + i));
+		}
+		JsonNode first = page(session.token(), 2, "SOCIAL", null, true);
+		JsonNode second = page(session.token(), 2, "SOCIAL", next(first), true);
+
+		markRead(session.token(), idOf(readLabel, first, second));
+		List<Notice> rest = walk(session.token(), 2, "SOCIAL", next(second), "ufk1_");
+
+		assertThat(rest).containsExactly(Notice.unread("ufk1_E"), Notice.read(readLabel));
+	}
+
+	/**
+	 * Um aviso novo que chega entre uma página e outra não repete o que já foi entregue. N é mais
+	 * recente que tudo, então entra antes de A na ordem; ele não aparece nesta paginação porque já
+	 * ficou para trás do cursor, e o cliente o vê ao recarregar a primeira página.
+	 */
+	@Test
+	void aNoticeArrivingBetweenPagesDoesNotRepeatTheDeliveredOnes() throws Exception {
+		var session = auth.authenticate("notif_unread_key_new");
+		Instant base = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+		String[] labels = { "ufk3_A", "ufk3_B", "ufk3_C", "ufk3_D", "ufk3_E" };
+		for (int i = 0; i < labels.length; i++) {
+			insert(session.userId(), labels[i], "NEW_REACTION", false, base.minusSeconds(100 + i));
+		}
+		JsonNode first = page(session.token(), 2, "SOCIAL", null, true);
+
+		insert(session.userId(), "ufk3_N", "NEW_REACTION", false, base.minusSeconds(50));
+		List<Notice> rest = walk(session.token(), 2, "SOCIAL", next(first), "ufk3_");
+
+		assertThat(rest).containsExactly(Notice.unread("ufk3_C"), Notice.unread("ufk3_D"), Notice.unread("ufk3_E"));
+	}
+
+	/**
+	 * A coluna guarda segundos, então avisos do mesmo segundo são comuns. Com três empatados e páginas
+	 * de dois, a primeira página termina no meio do empate e a segunda precisa trazer o terceiro. A
+	 * ordem dentro do empate segue o id, que tem sufixo aleatório, por isso não importa.
+	 */
+	@Test
+	void noticesFromTheSameSecondAreNotSkippedAtThePageEdge() throws Exception {
+		var session = auth.authenticate("notif_unread_key_tie");
+		Instant sameSecond = Instant.now().truncatedTo(ChronoUnit.SECONDS).minusSeconds(100);
+		for (String label : new String[] { "ufk5_A", "ufk5_B", "ufk5_C" }) {
+			insert(session.userId(), label, "NEW_REACTION", false, sameSecond);
+		}
+
+		List<Notice> all = walk(session.token(), 2, "SOCIAL", null, "ufk5_");
+
+		assertThat(all).containsExactlyInAnyOrder(Notice.unread("ufk5_A"), Notice.unread("ufk5_B"),
+			Notice.unread("ufk5_C"));
 	}
 
 	private JsonNode page(String token, int limit, String context, String cursor, Boolean unreadFirst)
@@ -264,6 +339,67 @@ class NotificationUnreadFirstTests {
 			}
 		});
 		return ids;
+	}
+
+	/** Um aviso da resposta reduzido ao que o teste confere: o id do cenário sem o sufixo e se veio lido. */
+	private record Notice(String label, boolean read) {
+
+		static Notice unread(String label) {
+			return new Notice(label, false);
+		}
+
+		static Notice read(String label) {
+			return new Notice(label, true);
+		}
+	}
+
+	/** Os avisos do cenário na ordem da página. */
+	private static List<Notice> noticesOf(JsonNode page, String prefix) {
+		List<Notice> notices = new ArrayList<>();
+		page.get("items").forEach(item -> {
+			String id = item.get("id").asString();
+			if (id.startsWith(prefix)) {
+				notices.add(new Notice(id.substring(0, id.lastIndexOf('_')), item.get("read").asBoolean()));
+			}
+		});
+		return notices;
+	}
+
+	/** O id gravado (com o sufixo) do aviso do cenário que alguma das páginas entregou. */
+	private static String idOf(String label, JsonNode... pages) {
+		for (JsonNode page : pages) {
+			for (JsonNode item : page.get("items")) {
+				String id = item.get("id").asString();
+				if (id.startsWith(label + "_")) {
+					return id;
+				}
+			}
+		}
+		throw new AssertionError("nenhuma página trouxe " + label);
+	}
+
+	/** Pagina no modo dos não lidos a partir de {@code cursor} (nulo = do começo) até o fim; teto de 10 páginas. */
+	private List<Notice> walk(String token, int limit, String context, String cursor, String prefix)
+			throws Exception {
+		List<Notice> seen = new ArrayList<>();
+		int pages = 0;
+		do {
+			JsonNode page = page(token, limit, context, cursor, true);
+			seen.addAll(noticesOf(page, prefix));
+			cursor = next(page);
+		}
+		while (cursor != null && ++pages < 10);
+		return seen;
+	}
+
+	private static String next(JsonNode page) {
+		return page.get("nextCursor").isNull() ? null : page.get("nextCursor").asString();
+	}
+
+	private void markRead(String token, String id) throws Exception {
+		mockMvc.perform(post("/notifications/" + id + "/read").header("X-Session-Token", token)
+				.header("Idempotency-Key", "ufk-read-" + UUID.randomUUID()))
+			.andExpect(status().isOk());
 	}
 
 	private void insert(String userId, String id, String kind, boolean read, Instant createdAt) {

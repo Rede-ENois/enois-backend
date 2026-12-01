@@ -61,6 +61,8 @@ import com.socialcoisa.rede.shared.web.ApiException;
 @Service
 public class FigurinhasComunidadeService {
 
+	private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(FigurinhasComunidadeService.class);
+
 	/** Teto de figurinhas ativas por conta: é um catálogo comunitário, não um álbum pessoal. */
 	public static final int MAX_ATIVAS_POR_AUTOR = 50;
 
@@ -165,6 +167,10 @@ public class FigurinhasComunidadeService {
 			storage.write(asset.objectKey(), asset.mimeType(), bytes.length, new java.io.ByteArrayInputStream(bytes));
 		}
 		catch (RuntimeException falha) {
+			// O motivo fica no log do container: sem ele o 502 não diz se foi credencial, bucket
+			// ou rede — e a tela repete "tente de novo" para um erro que não passa sozinho.
+			LOG.error("figurinha_storage_write_failed key={} mime={} bytes={} cause={}", asset.objectKey(),
+				asset.mimeType(), bytes.length, falha.getClass().getName(), falha);
 			throw new ApiException(502, "FIGURINHAS_ENVIO_FALHOU",
 				"Não foi possível salvar a imagem agora. Tente novamente em instantes.", falha);
 		}

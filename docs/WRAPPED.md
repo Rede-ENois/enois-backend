@@ -14,7 +14,8 @@ experiência curta — nunca uma retrospectiva inventada.
 
 ## Intervalo do ano
 
-`WrappedAno`: histórico de **01/01 00:00 a 25/12 23:59:59.999**, em **`America/Sao_Paulo`**, o
+`WrappedAno`: histórico de **01/01 00:00 a 31/12 23:59:59.999** (contagem cheia — decisão da dona em
+01/12/2026), em **`America/Sao_Paulo`**, o
 fuso oficial da aplicação (decisão dos mantenedores: o horário oficial é o de São Paulo, o mesmo
 das demais rotinas de calendário). A janela de exibição vai de **01/12 00:00 a 01/01 00:00** do ano
 seguinte, também nesse fuso (PR #1191).
@@ -34,6 +35,18 @@ seguinte, também nesse fuso (PR #1191).
 | Credibilidade | `users.reputation` | coluna materializada pelo job do ranking |
 
 Conteúdo removido/quarentenado não entra: o SQL filtra `status = ACTIVE` (e `deleted_at is null`).
+
+Como o resultado é congelado no `DONE` (não é recalculado), quem gerar a retrospectiva ainda em
+dezembro vê o que já foi vivido; quem gerar depois do ano veria o ano inteiro. A `algoritmo_versao`
+gravada na fila é registrada para auditoria — não há recomputação automática por versão.
+
+## Gráficos
+
+Além das contagens, a retrospectiva carrega duas séries prontas para a view:
+`porMesDaConta` (12 meses com total, publicações, comentários, recebidas e feitas — tudo o que a
+conta fez **e** recebeu) e `anoAtivo` (365/366 dias com quantos fatos houve em cada um, o mapa de
+calor do calendário). O `ritmo.porMes` existente soma só os fatos da própria conta; o mês da conta
+é a visão completa.
 
 ## Reconhecimento de padrões (determinístico, local)
 

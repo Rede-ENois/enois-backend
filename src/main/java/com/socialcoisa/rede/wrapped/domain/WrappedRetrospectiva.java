@@ -26,5 +26,7 @@ public record WrappedRetrospectiva(
 		WrappedPerfil perfil,
 		WrappedImpacto impacto,
 		List<WrappedComunidade> comunidades,
-		WrappedEncerramento encerramento) {
+		WrappedEncerramento encerramento,
+		List<WrappedMes> porMesDaConta,
+		WrappedAnoAtivo anoAtivo) {
 }

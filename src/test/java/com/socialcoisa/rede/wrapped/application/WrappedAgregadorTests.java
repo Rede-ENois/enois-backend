@@ -63,13 +63,14 @@ class WrappedAgregadorTests {
 	@Test
 	void soContaOsFatosDaContaEDoAno() {
 		Instant dentro = Instant.parse("2026-05-10T15:00:00Z");
+		// Fora do ano: 01/01 00:00 local do ano seguinte (a virada), mesmo depois do intervalo da leitura.
+		Instant foraDoAno = WrappedAno.de(2026).fim();
 
 		WrappedRetrospectiva r = agregar(List.of(
 				publicacao("p1", dentro, "programação em java"),
 				comentario("p2", "user_outro", dentro.plusSeconds(60)),
 				reacaoFeita("p2", "user_outro", dentro.plusSeconds(120)),
-				// Fora do ano: não pode entrar (o fim é 26/12 00:00 local = 03:00Z do dia 26).
-				publicacao("p3", Instant.parse("2026-12-27T12:00:00Z"), "fora do ano")));
+				publicacao("p3", foraDoAno, "na virada, já é o ano seguinte")));
 
 		assertThat(r.metricas().publicacoes()).isEqualTo(1);
 		assertThat(r.metricas().comentariosProprios()).isZero();
@@ -78,17 +79,37 @@ class WrappedAgregadorTests {
 	}
 
 	@Test
-	void eventoDaVesperaDoAnoNovoNaoEntraNoAnoAnterior() {
-		// 25/12 23:59 local = 2026-12-26T02:59Z: ainda dentro do ano.
-		Instant ultimoMinuto = Instant.parse("2026-12-26T02:59:00Z");
-		// 26/12 00:00 local = 2026-12-26T03:00Z: já é do processamento, fora do histórico do ano.
-		Instant virada = Instant.parse("2026-12-26T03:00:00Z");
+	void aContagemVaiAteOUltimoMinutoDe31DeDezembro() {
+		// 31/12 23:59 local = 2027-01-01T02:59Z: ainda dentro do ano (contagem cheia).
+		Instant ultimoMinuto = Instant.parse("2027-01-01T02:59:00Z");
+		// 01/01 00:00 local do ano seguinte = 2027-01-01T03:00Z: já é do outro ano.
+		Instant virada = Instant.parse("2027-01-01T03:00:00Z");
 
 		WrappedRetrospectiva r = agregar(List.of(
 				publicacao("p-antes", ultimoMinuto, "antes da virada"),
 				publicacao("p-virada", virada, "na virada")));
 
 		assertThat(r.metricas().publicacoes()).isEqualTo(1);
+	}
+
+	@Test
+	void porMesDaContaSomaFeitasERecebidasEDiasViramMapaDoAno() {
+		// Março: uma publicação e uma reação recebida nela (as duas contam no mês da conta).
+		Instant marco = Instant.parse("2026-03-10T15:00:00Z");
+		WrappedRetrospectiva r = agregar(List.of(
+				publicacao("p1", marco, "programação em java"),
+				reacaoRecebida("p1", "user_lea", marco.plusSeconds(600)),
+				publicacao("p2", Instant.parse("2026-07-01T15:00:00Z"), "jardinagem")));
+
+		var mar = r.porMesDaConta().get(2);
+		assertThat(mar.total()).isEqualTo(2);
+		assertThat(mar.publicacoes()).isEqualTo(1);
+		assertThat(mar.recebidas()).isEqualTo(1);
+		assertThat(r.porMesDaConta()).hasSize(12);
+		assertThat(r.anoAtivo().porDia()).hasSize(365);
+		assertThat(r.anoAtivo().diasAtivos()).isEqualTo(2);
+		assertThat(r.anoAtivo().porDia().get(java.time.LocalDate.of(2026, 3, 10).getDayOfYear() - 1))
+				.isEqualTo(2);
 	}
 
 	@Test
