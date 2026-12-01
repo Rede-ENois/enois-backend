@@ -40,21 +40,26 @@ class WrappedFilaJpaAdapter implements WrappedFilaRepository {
 	@Transactional
 	public boolean inserirPedida(String userId, int ano, Instant agora) {
 		// O pedido pode chegar antes da madrugada construir a fila: a prioridade é a credibilidade
-		// do momento, como na fila, e o insert condicional nunca casa duas vezes.
+		// do momento, como na fila, e o insert condicional nunca casa duas vezes. O primeiro pedido
+		// entra justo na PRIMEIRA_POSICAO e cada seguinte entra antes dele (pedido na frente do pedido).
 		Integer prioridade = contas.credibilidade(userId);
 		if (prioridade == null) {
 			return false;
 		}
-		jpa.inserirPendente(userId, ano, WrappedFilaRepository.PRIMEIRA_POSICAO, prioridade,
-				WrappedAgregador.VERSAO_ALGORITMO, agora);
-		jpa.subirPedida(userId, ano, WrappedFilaRepository.PRIMEIRA_POSICAO, agora);
+		long menor = jpa.menorPosicao(ano);
+		long posicao = menor < WrappedFilaRepository.PRIMEIRA_POSICAO ? menor - 1 : WrappedFilaRepository.PRIMEIRA_POSICAO;
+		jpa.inserirPendente(userId, ano, posicao, prioridade, WrappedAgregador.VERSAO_ALGORITMO, agora);
+		jpa.subirPedida(userId, ano, posicao, agora);
+		// A linha pode ser de antes da fila e outra instância pode ter recebido um pedido no meio:
+		// a segunda passada leva a conta para a posição que ninguém alcançou.
+		jpa.confirmarPedida(userId, ano, posicao, agora);
 		return true;
 	}
 
 	@Override
 	@Transactional
-	public int promoverPedidas(int ano) {
-		return jpa.promoverPedidas(ano, WrappedFilaRepository.PRIMEIRA_POSICAO);
+	public int promoverPedidas(int ano, Instant agora) {
+		return jpa.promoverPedidas(ano, WrappedFilaRepository.PRIMEIRA_POSICAO, agora);
 	}
 
 	@Override

@@ -63,13 +63,14 @@ class WrappedAgregadorTests {
 	@Test
 	void soContaOsFatosDaContaEDoAno() {
 		Instant dentro = Instant.parse("2026-05-10T15:00:00Z");
+		// Fora do ano: 01/01 00:00 local do ano seguinte (a virada), mesmo depois do intervalo da leitura.
+		Instant foraDoAno = WrappedAno.de(2026).fim();
 
 		WrappedRetrospectiva r = agregar(List.of(
 				publicacao("p1", dentro, "programação em java"),
 				comentario("p2", "user_outro", dentro.plusSeconds(60)),
 				reacaoFeita("p2", "user_outro", dentro.plusSeconds(120)),
-				// Fora do ano: não pode entrar (o fim é 01/01 00:00 local do ano seguinte = 03:00Z).
-				publicacao("p3", Instant.parse("2026-12-27T12:00:00Z"), "fora do ano")));
+				publicacao("p3", foraDoAno, "na virada, já é o ano seguinte")));
 
 		assertThat(r.metricas().publicacoes()).isEqualTo(1);
 		assertThat(r.metricas().comentariosProprios()).isZero();

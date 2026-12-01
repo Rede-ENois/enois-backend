@@ -38,11 +38,21 @@ interface SpringDataWrappedJpaRepository extends Repository<WrappedRetrospectiva
 	int inserirPendente(@Param("userId") String userId, @Param("ano") int ano, @Param("posicao") long posicao,
 			@Param("prioridade") int prioridade, @Param("versao") int versao, @Param("agora") Instant agora);
 
-	/** Produtor que já estava pedindo (antes da fila existir ou numa execução anterior): sobe. */
+	/**
+	 * Produtor que já estava pedindo (antes da fila existir ou numa execução anterior): sobe.
+	 * A posição andou quando o UPDATE casou; quem entra agora é quem recebe o resultado daqui.
+	 */
 	@Modifying
 	@Query("update WrappedRetrospectivaJpaEntity w set w.posicao = :posicao, w.updatedAt = :agora"
 			+ " where w.userId = :userId and w.ano = :ano and w.estado = 'PENDING' and w.posicao > :posicao")
 	int subirPedida(@Param("userId") String userId, @Param("ano") int ano, @Param("posicao") long posicao,
+			@Param("agora") Instant agora);
+
+	/** Segunda passada do pedido: ninguém que ainda não subiu ficou antes desta posição. */
+	@Modifying
+	@Query("update WrappedRetrospectivaJpaEntity w set w.posicao = :posicao, w.updatedAt = :agora"
+			+ " where w.userId = :userId and w.ano = :ano and w.estado = 'PENDING' and w.posicao > :posicao")
+	int confirmarPedida(@Param("userId") String userId, @Param("ano") int ano, @Param("posicao") long posicao,
 			@Param("agora") Instant agora);
 
 	/**
@@ -53,10 +63,13 @@ interface SpringDataWrappedJpaRepository extends Repository<WrappedRetrospectiva
 	@Query("update WrappedRetrospectivaJpaEntity w set w.estado = 'PENDING', w.claimExpiraEm = null,"
 			+ " w.posicao = :posicao, w.updatedAt = :agora where w.ano = :ano and w.estado = 'PROCESSING'"
 			+ " and w.claimExpiraEm < :agora and w.posicao = :posicao")
-	int promoverPedidas(@Param("ano") int ano, @Param("posicao") long posicao);
+	int promoverPedidas(@Param("ano") int ano, @Param("posicao") long posicao, @Param("agora") Instant agora);
 
 	@Query("select max(w.posicao) from WrappedRetrospectivaJpaEntity w where w.ano = :ano")
 	Long ultimaPosicao(@Param("ano") int ano);
+
+	@Query("select min(w.posicao) from WrappedRetrospectivaJpaEntity w where w.ano = :ano")
+	Long menorPosicao(@Param("ano") int ano);
 
 	/** A próxima conta da fila, na ordem de prioridade (posição já reflete a credibilidade). */
 	@Query("select w.userId from WrappedRetrospectivaJpaEntity w"

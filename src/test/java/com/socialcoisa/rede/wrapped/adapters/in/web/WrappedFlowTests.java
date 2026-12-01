@@ -183,14 +183,20 @@ class WrappedFlowTests {
 	void pedidaAoClicarVaiNaFrenteDaFilaConstruida() throws Exception {
 		var vida = autenticar();
 		var nova = autenticar();
+		// A credibilidade entra na fila na hora em que ela é construída (a leitura e o pedido usam a
+		// coluna materializada, atualizada à noite), então a ordem da fila é fixada antes.
 		TestDatabase.updateReputation(vida.userId(), 900);
-		TestDatabase.updateReputation(nova.userId(), 10);
-		construtor.construir(ANO, Instant.now());
-		// A leitura da conta nova acontece depois da fila: ela entra como pedida, na frente.
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
+		// A leitura da conta nova acontece depois da fila: ela entra como pedida, na frente. E o
+		// pedido na frente do pedido: quem clicou depois vem primeiro.
+		var outra = autenticar();
 		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", nova.token()))
 				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
+		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", outra.token()))
+				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
 		var ordem = fila.proximas(ANO, 5000);
-		assertThat(ordem).contains(vida.userId(), nova.userId());
+		assertThat(ordem).contains(vida.userId(), nova.userId(), outra.userId());
+		assertThat(ordem.indexOf(outra.userId())).isLessThan(ordem.indexOf(nova.userId()));
 		assertThat(ordem.indexOf(nova.userId())).isLessThan(ordem.indexOf(vida.userId()));
 	}
 
@@ -200,7 +206,7 @@ class WrappedFlowTests {
 		var baixa = autenticar();
 		TestDatabase.updateReputation(alta.userId(), 900);
 		TestDatabase.updateReputation(baixa.userId(), 10);
-		construtor.construir(ANO, Instant.now());
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
 
 		var ordem = fila.proximas(ANO, 5000);
 		assertThat(ordem).contains(alta.userId(), baixa.userId());
@@ -224,7 +230,7 @@ class WrappedFlowTests {
 	@Test
 	void reservaVencidaVoltaParaAFila() throws Exception {
 		var sessao = autenticar();
-		construtor.construir(ANO, Instant.now());
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
 
 		Instant agora = Instant.now();
 		assertThat(fila.reservar(sessao.userId(), ANO, agora.minusSeconds(120), agora.minusSeconds(60))).isTrue();
@@ -234,7 +240,7 @@ class WrappedFlowTests {
 	}
 
 	private void processar(String... userIds) {
-		construtor.construir(ANO, Instant.now());
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
 		List<String> alvo = List.of(userIds);
 		int guarda = 0;
 		while (aguardando(alvo) && guarda++ < 5000) {

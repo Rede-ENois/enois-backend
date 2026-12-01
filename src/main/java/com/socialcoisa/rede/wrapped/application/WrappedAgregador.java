@@ -17,12 +17,14 @@ import com.socialcoisa.rede.wrapped.application.port.out.WrappedComunidadesRepos
 import com.socialcoisa.rede.wrapped.application.port.out.WrappedEvento;
 import com.socialcoisa.rede.wrapped.application.port.out.WrappedEvento.Tipo;
 import com.socialcoisa.rede.wrapped.domain.WrappedAno;
+import com.socialcoisa.rede.wrapped.domain.WrappedAnoAtivo;
 import com.socialcoisa.rede.wrapped.domain.WrappedAssunto;
 import com.socialcoisa.rede.wrapped.domain.WrappedComportamento;
 import com.socialcoisa.rede.wrapped.domain.WrappedComunidade;
 import com.socialcoisa.rede.wrapped.domain.WrappedEncerramento;
 import com.socialcoisa.rede.wrapped.domain.WrappedImpacto;
 import com.socialcoisa.rede.wrapped.domain.WrappedInteracao;
+import com.socialcoisa.rede.wrapped.domain.WrappedMes;
 import com.socialcoisa.rede.wrapped.domain.WrappedMetricas;
 import com.socialcoisa.rede.wrapped.domain.WrappedPerfil;
 import com.socialcoisa.rede.wrapped.domain.WrappedPerfil.Caracteristica;
