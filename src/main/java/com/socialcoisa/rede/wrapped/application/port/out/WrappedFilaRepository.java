@@ -23,14 +23,15 @@ public interface WrappedFilaRepository {
 			Instant agora);
 
 	/**
-	 * Põe na frente uma conta pedida pela leitura: entra como PENDING na posição
-	 * {@link #PRIMEIRA_POSICAO} (antes de toda a fila construída) e, se já estava pendente, sobe para
-	 * lá. Processada ({@code PROCESSING}) e concluída não mexem: nenhuma reserva é roubada.
+	 * Põe na frente uma conta pedida pela leitura: entra como PENDING antes de toda a fila
+	 * construída, e cada pedido novo entra antes do anterior (o mais recente é o primeiro); se já
+	 * estava pendente, sobe também. Processada ({@code PROCESSING}) e concluída não mexem: nenhuma
+	 * reserva é roubada.
 	 */
 	boolean inserirPedida(String userId, int ano, Instant agora);
 
 	/** Põe PENDING na posição da reserva vencida: quem foi pedido processa antes da fila inteira. */
-	int promoverPedidas(int ano);
+	int promoverPedidas(int ano, Instant agora);
 
 	/** A maior posição do ano (0 quando o ano ainda não tem fila); o novo lote entra depois dela. */
 	long ultimaPosicao(int ano);

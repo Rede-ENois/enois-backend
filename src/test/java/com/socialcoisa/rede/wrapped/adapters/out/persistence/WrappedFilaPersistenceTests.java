@@ -55,9 +55,10 @@ class WrappedFilaPersistenceTests {
 		String depois = "user_fila_depois_" + System.nanoTime();
 		fila.inserirPendente(depois, ANO, 0, 0, 1, AGORA);
 		assertThat(fila.reservar(user, ANO, AGORA, AGORA.minusSeconds(60))).isTrue();
-		// A reserva venceu: o pedido não volta para o FIM da fila, volta para a frente dela.
-		fila.promoverPedidas(ANO);
+		// A reserva venceu: o worker devolve a reserva e o pedido não vai para o FIM da fila, volta
+		// para a frente dela.
 		assertThat(recuperar(ANO)).isGreaterThanOrEqualTo(1);
+		fila.promoverPedidas(ANO, AGORA);
 		assertThat(fila.proximas(ANO, 100)).first().isEqualTo(user);
 	}
 
