@@ -33,6 +33,8 @@ public class IdentityReleaseService {
 
 	private static final Logger LOG = LoggerFactory.getLogger(IdentityReleaseService.class);
 	private static final int MAX_AUDIT_ROUNDS = 50;
+	/** O teto diário vira à meia-noite do fuso da plataforma, o mesmo do resto das rotinas. */
+	private static final java.time.ZoneId ZONE = java.time.ZoneId.of("America/Sao_Paulo");
 
 	private final ReleaseRepository releases;
 	private final DiditVerificationGrantRepository grants;
@@ -101,7 +103,17 @@ public class IdentityReleaseService {
 			return persist(now, policy, 0, List.of(), ReleaseRoundState.PAUSED,
 				"Rodada nao executada: capacidade do ciclo esgotada.");
 		}
-		int batch = Math.min(policy.usersPerRound(), usable);
+		// Teto DIÁRIO: o mensal para a cobrança no agregado, mas uma rodada grande consumiria metade
+		// do mês num dia. A dose diária (30, combinado) mantém a liberação do mais confiável para o
+		// menos confiável e o gasto previsível. 0 = sem teto diário.
+		int hoje = releases.grantedSince(inicioDoDia(now));
+		int cabeHoje = policy.dailyLimit() <= 0 ? Integer.MAX_VALUE : Math.max(0, policy.dailyLimit() - hoje);
+		if (cabeHoje <= 0) {
+			return persist(now, policy, 0, List.of(), ReleaseRoundState.PAUSED,
+				"Rodada nao executada: teto diario de " + policy.dailyLimit()
+					+ " convites atingido; a proxima rodada e depois da meia-noite.");
+		}
+		int batch = Math.min(Math.min(policy.usersPerRound(), cabeHoje), usable);
 		int eligible = releases.candidates(policy.minReputation(), batch + 1).size();
 		List<ReleaseRepository.Candidate> chosen = releases.candidates(policy.minReputation(), batch);
 		if (chosen.isEmpty()) {
@@ -152,8 +164,7 @@ public class IdentityReleaseService {
 		if (policy.nextRoundAt() != null && policy.nextRoundAt().isAfter(now)) {
 			return null;
 		}
-		releases.savePolicy(new ReleasePolicy(policy.usersPerRound(), policy.intervalMinutes(),
-			policy.minReputation(), policy.reservedQuotaPercent(), policy.maxSimultaneous(), false,
+		releases.savePolicy(policy.withNextRoundAt(
 			now.plus(java.time.Duration.ofMinutes(policy.intervalMinutes()))));
 		return runRound(null);
 	}
@@ -186,6 +197,10 @@ public class IdentityReleaseService {
 
 	private int reserved(ReleasePolicy policy) {
 		return (int) Math.ceil(capacity.budgetLimitCount() * policy.reservedQuotaPercent() / 100.0);
+	}
+
+	private static Instant inicioDoDia(Instant now) {
+		return java.time.LocalDate.ofInstant(now, ZONE).atStartOfDay(ZONE).toInstant();
 	}
 
 	private ReleaseRound persist(Instant now, ReleasePolicy policy, int eligible,
