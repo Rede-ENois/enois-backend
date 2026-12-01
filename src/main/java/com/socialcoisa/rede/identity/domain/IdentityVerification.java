@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.identity.domain;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 
@@ -15,7 +16,10 @@ public class IdentityVerification {
 	private static final Set<String> ALLOWED = Set.of(
 		"NOT_VERIFIED>PENDING", "PENDING>VERIFIED", "PENDING>REJECTED", "PENDING>EXPIRED", "PENDING>ERROR",
 		"PENDING>REVOKED", "VERIFIED>EXPIRED", "VERIFIED>REVOKED", "REJECTED>PENDING", "EXPIRED>PENDING",
-		"ERROR>PENDING", "REVOKED>PENDING");
+		"ERROR>PENDING", "REVOKED>PENDING", "EXPIRED>NOT_VERIFIED");
+
+	/** Prazo de uma verificacao iniciada: sem desfecho neste periodo, ela e cancelada. */
+	public static final Duration PRAZO = Duration.ofHours(24);
 
 	private final String id;
 	private final String userId;
@@ -77,6 +81,19 @@ public class IdentityVerification {
 	public boolean isValidAt(Instant now) {
 		return state == IdentityVerificationStatus.VERIFIED
 			&& (expiresAt == null || expiresAt.isAfter(now));
+	}
+
+	/** Tentativa iniciada que ficou sem desfecho alem do prazo (24h completas ja cancelam). */
+	public boolean pendingBeyondWindow(Instant now) {
+		return state == IdentityVerificationStatus.PENDING && pendingSince().plus(PRAZO).compareTo(now) <= 0;
+	}
+
+	/**
+	 * De quando vale o prazo da tentativa aberta. Tentativa de sessao antiga nao tem
+	 * {@code startedAt}: para ela vale a ultima atualizacao.
+	 */
+	public Instant pendingSince() {
+		return startedAt != null ? startedAt : updatedAt;
 	}
 
 	public String id() { return id; }

@@ -13,7 +13,6 @@ import com.socialcoisa.rede.profile.application.port.out.ProfileExtensionReposit
 import com.socialcoisa.rede.profile.application.port.out.RecommendationRepository;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.domain.ReputationGarden;
-import com.socialcoisa.rede.profile.domain.UserProfile;
 
 /**
  * Credibilidade do usuário — modelo de COMPONENTES (auditoria antifraude de 19/10/2026).
@@ -35,8 +34,9 @@ import com.socialcoisa.rede.profile.domain.UserProfile;
  *       revertida por recurso não existe.</li>
  * </ul>
  *
- * <p>Conta verificada (e-mail OU segundo fator) continua sendo o requisito de identidade: sem
- * ela a credibilidade é zero. Identidade não é confiança — é pré-condição.</p>
+ * <p>A pontuação não depende da verificação de identidade: a conta que não confirmou o e-mail é
+ * barrada nas ações que exigem verificação (`EMAIL_NOT_VERIFIED`), mas a nota dela é a mesma de
+ * quando confirmar — nada do histórico vira zero.</p>
  *
  * <p>The same pass also yields the profile garden ({@link ReputationGarden}): one stage per component
  * and a health level from the penalty. The garden is computed for every account, verified or not.</p>
@@ -89,11 +89,10 @@ public class ReputationService {
 		int reciprocal = recommendationRepository.countReciprocal(userId);
 		long months = profile.map(user -> monthsSince(user.createdAt())).orElse(0L);
 
-		boolean identityVerified = profile.map(UserProfile::identityVerified).orElse(false);
 		return score(new Inputs(connections, followers, experiences, educations, certifications, uniqueEngagers,
 			communities, events, mentoring, confirmedFacts, recommendations, reciprocal, months,
 			jobAbandonPenalties.countByUser(userId), noteCredibility.countDeniedByUser(userId),
-			noteCredibility.countApprovedByUser(userId), identityVerified));
+			noteCredibility.countApprovedByUser(userId)));
 	}
 
 	/**
@@ -136,8 +135,7 @@ public class ReputationService {
 				mentoring.getOrDefault(id, 0), confirmedFacts.getOrDefault(id, 0),
 				recommendations.getOrDefault(id, 0), reciprocal.getOrDefault(id, 0),
 				monthsSince(seed.createdAt()), jobAbandons.getOrDefault(id, 0),
-				deniedNotes.getOrDefault(id, 0), approvedNotes.getOrDefault(id, 0),
-				seed.identityVerified())).reputation());
+				deniedNotes.getOrDefault(id, 0), approvedNotes.getOrDefault(id, 0))).reputation());
 		}
 		return reputations;
 	}
@@ -146,7 +144,7 @@ public class ReputationService {
 	private record Inputs(int connections, int followers, int experiences, int educations, int certifications,
 			int uniqueEngagers, int communities, int events, int mentoring, int confirmedFacts,
 			int recommendations, int reciprocal, long months, int jobAbandons, int deniedNotes,
-			int approvedNotes, boolean identityVerified) {
+			int approvedNotes) {
 	}
 
 	/** A fórmula da credibilidade — fonte única do caminho individual e do caminho em lote. */
@@ -201,8 +199,7 @@ public class ReputationService {
 		int capped = Math.max(0, Math.min(MAX_REPUTATION, raw));
 
 		ReputationGarden garden = ReputationGarden.of(trajectory, relations, contribution, consistency, penalty);
-		return new Counts(in.connections(), in.followers(), in.identityVerified() ? capped : 0,
-			in.identityVerified(), garden);
+		return new Counts(in.connections(), in.followers(), capped, garden);
 	}
 
 	public int reputationOf(String userId) {
@@ -216,7 +213,6 @@ public class ReputationService {
 		return Math.max(0, Duration.between(createdAt, clock.instant()).toDays() / 30);
 	}
 
-	public record Counts(int connections, int followers, int reputation, boolean identityVerified,
-			ReputationGarden garden) {
+	public record Counts(int connections, int followers, int reputation, ReputationGarden garden) {
 	}
 }

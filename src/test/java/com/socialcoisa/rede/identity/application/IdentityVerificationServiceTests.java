@@ -156,6 +156,30 @@ class IdentityVerificationServiceTests {
 			.satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo("INVALID_IDENTITY_TRANSITION"));
 	}
 
+	@Test
+	void tentativaSemDesfechoEmVinteEQuatroHorasECanceladaNaLeitura() {
+		IdentityVerificationService service = serviceWith(new FakeProvider());
+		Instant inicio = clock.instant().minus(IdentityVerification.PRAZO).minusSeconds(1);
+		repo.save(IdentityVerification.notVerified("verif-vencida", USER, inicio)
+			.transitionTo(IdentityVerificationStatus.PENDING, "fake-test-provider", "attempt-x", inicio));
+
+		IdentityVerification depois = service.current(USER);
+
+		assertThat(depois.state()).isEqualTo(IdentityVerificationStatus.NOT_VERIFIED);
+		assertThat(service.statusOf(USER)).isEqualTo(IdentityVerificationStatus.NOT_VERIFIED);
+		assertThat(service.isVerified(USER)).isFalse();
+	}
+
+	@Test
+	void tentativaDentroDoPrazoContinuaAberta() {
+		IdentityVerificationService service = serviceWith(new FakeProvider());
+		Instant inicio = clock.instant().minus(IdentityVerification.PRAZO).plusSeconds(60);
+		repo.save(IdentityVerification.notVerified("verif-nova", USER, inicio)
+			.transitionTo(IdentityVerificationStatus.PENDING, "fake-test-provider", "attempt-x", inicio));
+
+		assertThat(service.statusOf(USER)).isEqualTo(IdentityVerificationStatus.PENDING);
+	}
+
 	// --- dublês ---
 
 	static class InMemoryRepo implements IdentityVerificationRepository {
@@ -179,6 +203,10 @@ class IdentityVerificationServiceTests {
 		}
 		@Override public java.util.Set<String> verifiedAmong(java.util.Collection<String> userIds) {
 			return java.util.Set.of();
+		}
+		@Override public java.util.List<String> pendingStartedBefore(Instant since) {
+			return stored != null && stored.state().name().equals("PENDING") && stored.startedAt() != null
+				&& stored.startedAt().isBefore(since) ? java.util.List.of(stored.userId()) : java.util.List.of();
 		}
 	}
 

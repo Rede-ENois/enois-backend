@@ -24,6 +24,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.socialcoisa.rede.identity.domain.IdentityVerification;
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
 
 import tools.jackson.databind.JsonNode;
@@ -66,6 +67,9 @@ class DiditCapacityAndReleaseTests {
 
 	@Autowired
 	private JdbcTemplate jdbc;
+
+	@Autowired
+	private com.socialcoisa.rede.identity.application.IdentityPendingCleanupWorker pendingCleanup;
 
 	@Autowired
 	private com.socialcoisa.rede.identity.application.DiditCapacityService capacity;
@@ -172,6 +176,26 @@ class DiditCapacityAndReleaseTests {
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("IDENTITY_CAPACITY_EXHAUSTED"));
 		limparSessoesSimuladas(antes);
+	}
+
+	@Test
+	void tentativaSemDesfechoEmVinteEQuatroHorasECanceladaNaProximaLeitura() throws Exception {
+		TestAuthHelper.AuthSession session = auth("limites-vencida");
+		String userId = session.userId();
+		java.sql.Timestamp inicio = java.sql.Timestamp.from(Instant.now().minus(IdentityVerification.PRAZO)
+			.minusSeconds(60));
+		jdbc.update("""
+			insert into identity_verifications (id, user_id, provider, state, attempt_id, started_at, updated_at)
+			values (?, ?, 'didit', 'PENDING', ?, ?, ?)
+			""", "verif-vencida-" + userId, userId, "session-vencida", inicio, inicio);
+
+		mockMvc.perform(get("/identity").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.state").value("NOT_VERIFIED"))
+			.andExpect(jsonPath("$.verified").value(false));
+
+		// O trabalho de limpeza acha a linha pelo banco (a mesma consulta, no MySQL do teste).
+		assertThat(pendingCleanup.purge()).isZero();
 	}
 
 	@Test
