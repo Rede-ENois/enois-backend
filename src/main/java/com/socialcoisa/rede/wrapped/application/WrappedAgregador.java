@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -45,7 +46,7 @@ import com.socialcoisa.rede.wrapped.domain.WrappedTreta;
  */
 public final class WrappedAgregador {
 
-	public static final int VERSAO_ALGORITMO = 1;
+	public static final int VERSAO_ALGORITMO = 2;
 
 	private static final int LIMITE_ASSUNTOS = 5;
 	private static final int LIMITE_PUBLICACOES = 3;
@@ -86,11 +87,45 @@ public final class WrappedAgregador {
 		WrappedPerfil perfil = perfil(metricas, publicados);
 		WrappedImpacto impacto = impacto(eventos, metricas, comunidadesDaConta);
 		WrappedEncerramento encerramento = encerramento(publicados, perfil, metricas);
+		// Atividade por mês da conta (feitas e recebidas, tudo junto) e o mapa de dias do ano.
+		int[] mesDaConta = new int[12];
+		int[] publicacoesDoMes = new int[12];
+		int[] comentariosDoMes = new int[12];
+		int[] recebidasDoMes = new int[12];
+		int[] feitasDoMes = new int[12];
+		// O mapa é o calendário inteiro (366 posições no ano bissexto), com zero nos dias sem nada.
+		int[] porDia = new int[ano.ano() % 4 == 0 && (ano.ano() % 100 != 0 || ano.ano() % 400 == 0)
+				? 366 : 365];
+		for (WrappedEvento e : eventos) {
+			int mes = e.momentoLocal().getMonthValue() - 1;
+			mesDaConta[mes]++;
+			boolean recebida = RECEBIDAS.contains(e.tipo());
+			if (recebida) {
+				recebidasDoMes[mes]++;
+			}
+			else if (e.tipo() == Tipo.PUBLICACAO || e.tipo() == Tipo.COMENTARIO_PROPRIO) {
+				feitasDoMes[mes]++;
+			}
+			if (e.tipo() == Tipo.PUBLICACAO) {
+				publicacoesDoMes[mes]++;
+			}
+			if (e.tipo() == Tipo.COMENTARIO_PROPRIO) {
+				comentariosDoMes[mes]++;
+			}
+			porDia[e.diaLocal().getDayOfYear() - 1]++;
+		}
+		List<WrappedMes> porMesDaConta = new ArrayList<>();
+		for (int m = 0; m < 12; m++) {
+			porMesDaConta.add(new WrappedMes(mesDaConta[m], publicacoesDoMes[m], comentariosDoMes[m],
+					recebidasDoMes[m], feitasDoMes[m]));
+		}
 
+		WrappedRitmo ritmo = ritmo(eventos);
 		return new WrappedRetrospectiva(ano.ano(), VERSAO_ALGORITMO, metricas.semAtividade(), metricas,
 				publicados, comentados, publicacoesMarcantes(escopos), tretas(escopos),
-				interacoes(escopos, userId), ritmo(eventos), perfil, impacto,
-				limitar(new ArrayList<>(comunidadesDaConta), LIMITE_COMUNIDADES), encerramento);
+				interacoes(escopos, userId), ritmo, perfil, impacto,
+				limitar(new ArrayList<>(comunidadesDaConta), LIMITE_COMUNIDADES), encerramento,
+				porMesDaConta, anoAtivo(porDia));
 	}
 
 	/** A retrospectiva com a credibilidade real (lida à parte, da coluna materializada). */
@@ -101,7 +136,7 @@ public final class WrappedAgregador {
 				base.publicacoesMarcantes(), base.tretas(), base.interacoes(), base.ritmo(), base.perfil(),
 				new WrappedImpacto(i.publicacoesComConversa(), i.comentariosComReacao(),
 						i.interacoesRecebidas(), i.comunidades(), credibilidade == null ? 0 : credibilidade),
-				base.comunidades(), base.encerramento());
+				base.comunidades(), base.encerramento(), base.porMesDaConta(), base.anoAtivo());
 	}
 
 	// --- leitura -------------------------------------------------------------------------------
@@ -164,6 +199,23 @@ public final class WrappedAgregador {
 				dias.size(),
 				// mesMaisAtivo é 1..12 (ou null sem atividade), como o resto do app lê o mês.
 				pico(porMes) == null ? null : pico(porMes) + 1);
+	}
+
+	/** Fatos que OUTRAS pessoas fizeram na conta: o que chega, nunca o que a conta fez. */
+	private static final Set<Tipo> RECEBIDAS = EnumSet.of(Tipo.REACAO_RECEBIDA, Tipo.REACAO_RECEBIDA_COMENTARIO,
+			Tipo.COMENTARIO_RECEBIDO, Tipo.COMPARTILHAMENTO_RECEBIDO, Tipo.REPOST_RECEBIDO);
+
+	/** O mapa de dias: quantos dias tiveram atividade, o dia mais cheio e a série do calendário. */
+	private static WrappedAnoAtivo anoAtivo(int[] porDia) {
+		int diasAtivos = 0;
+		int maior = 0;
+		for (int d : porDia) {
+			if (d > 0) {
+				diasAtivos++;
+			}
+			maior = Math.max(maior, d);
+		}
+		return new WrappedAnoAtivo(diasAtivos, maior, lista(porDia));
 	}
 
 	/** Os textos de uma fonte, na ordem em que os eventos chegaram (determinístico). */
