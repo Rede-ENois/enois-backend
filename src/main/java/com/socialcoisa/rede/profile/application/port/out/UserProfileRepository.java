@@ -139,4 +139,7 @@ public interface UserProfileRepository {
 	 * carregar o perfil. Ordem estável por id; nulo começa do início.
 	 */
 	List<WrappedAccount> wrappedAccounts(String afterId, int limit);
+
+	/** A conta está na lista elegível do Wrapped (mesmo critério de {@link #wrappedAccounts})? */
+	boolean wrappedElegivel(String userId);
 }

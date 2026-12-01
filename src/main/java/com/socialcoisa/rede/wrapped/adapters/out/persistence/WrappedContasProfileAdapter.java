@@ -30,6 +30,11 @@ class WrappedContasProfileAdapter implements WrappedContasRepository {
 	}
 
 	@Override
+	public boolean elegivel(String userId) {
+		return profiles.wrappedElegivel(userId);
+	}
+
+	@Override
 	public Integer credibilidade(String userId) {
 		return profiles.findById(userId).map(p -> p.reputation()).orElse(null);
 	}

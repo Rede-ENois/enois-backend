@@ -2,7 +2,6 @@ package com.socialcoisa.rede.wrapped.application;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.LocalTime;
 
 import org.slf4j.Logger;
@@ -24,7 +23,11 @@ import com.socialcoisa.rede.wrapped.domain.WrappedAno;
  * a quantidade não couber numa madrugada, a fila segue nas seguintes; contas diferentes podem
  * aparecer em datas diferentes (o briefing aceita isso).</p>
  *
- * <p>A fila é construída na virada do ano (a primeira janela, 26/12 00:00). Em teste, certas
+ * <p>A fila é construída no primeiro passo de qualquer madrugada da janela de exibição — e refeita
+ * a cada madrugada, que só cria linha para quem ainda não tem (quem se cadastrou no meio de
+ * dezembro entra na fila seguinte). Antes de processar, o passo põe na frente quem foi <b>pedido</b>
+ * pela própria pessoa (o {@code GET /wrapped/{ano}} da leitura); a leitura nunca gera sozinha, só o
+ * worker processa — mas quem abre a retrospectiva não fica para o fim da fila. Em teste, certas
  * chaves forçam a janela e o ano para que os passos sejam verificáveis com um {@link Clock} fixo.</p>
  */
 @Component
@@ -33,8 +36,6 @@ class WrappedWorker {
 	private static final Logger LOG = LoggerFactory.getLogger(WrappedWorker.class);
 	static final LocalTime ABRE = LocalTime.MIDNIGHT;
 	static final LocalTime FECHA = LocalTime.of(5, 0);
-	/** A primeira janela constrói a fila do ano que acabou. */
-	private static final LocalDate DIA_DA_CONSTRUCAO = LocalDate.of(2026, 12, 26);
 	/** Contas por passo: o próximo delay continua; nenhum passo dorme horas. */
 	private static final int LIMITE_DO_PASSO = 25;
 
@@ -68,10 +69,8 @@ class WrappedWorker {
 				return;
 			}
 			service.recuperarReservas(ano);
-			if (deveConstruirFila()) {
-				construtor.construir(ano, agora);
-				return;
-			}
+			construtor.construirPendentes(ano, agora);
+			service.promoverPedidas(ano);
 			processarLote(agora);
 		}
 		catch (RuntimeException erro) {
@@ -95,10 +94,6 @@ class WrappedWorker {
 
 	private boolean cortePermite(Instant agora) {
 		return forcarJanela || dentroDaJanelaDeProcessamento(agora);
-	}
-
-	private boolean deveConstruirFila() {
-		return LocalDate.ofInstant(clock.instant(), WrappedAno.FUSO).isEqual(DIA_DA_CONSTRUCAO);
 	}
 
 	/** Dentro de 01/12 00:00 até 01/01 00:00 (fuso da aplicação). */

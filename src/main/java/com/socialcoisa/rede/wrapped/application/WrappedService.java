@@ -96,9 +96,21 @@ public class WrappedService {
 				.map(r -> json.readValue(r.resultadoJson(), WrappedRetrospectiva.class));
 	}
 
-	/** A conta tem linha na fila no ano (em qualquer estado)? */
+	/**
+	 * A conta merece retrospectiva no ano? Quem abre a retrospectiva no dezembro e ainda não tem
+	 * linha ganha uma agora, como pedido (posição na frente da fila): é a madrugada do worker que
+	 * processa, na frente de quem não pediu. A leitura nunca gera por conta própria.
+	 */
 	public boolean elegivel(String userId, int ano) {
-		return fila.buscar(userId, ano).isPresent();
+		if (fila.buscar(userId, ano).isPresent()) {
+			return true;
+		}
+		return contas.elegivel(userId) && fila.inserirPedida(userId, ano, clock.instant());
+	}
+
+	/** Devolve à frente da fila o pedido cuja reserva venceu (a instância caiu no meio). */
+	public int promoverPedidas(int ano) {
+		return fila.promoverPedidas(ano);
 	}
 
 	/** Gera a retrospectiva de uma conta (sem a reserva — usado pelo worker já reservado e pelo teste). */
