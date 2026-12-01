@@ -102,12 +102,17 @@ public class WrappedService {
 	 * processa, na frente de quem não pediu. A leitura nunca gera por conta própria.
 	 */
 	public boolean elegivel(String userId, int ano) {
+		if (!contas.elegivel(userId)) {
+			// Sem elegibilidade a linha é só um marcador de leitura; pedida ela furaria a fila.
+			return false;
+		}
 		// Quem já tem linha também é pedida: a leitura depois da fila construída sobe a conta à
 		// frente (o insert condicional não cria segunda linha; reserva e concluída não se mexem).
-		return contas.elegivel(userId) && fila.inserirPedida(userId, ano, clock.instant());
+		fila.inserirPedida(userId, ano, clock.instant());
+		return true;
 	}
 
-	/** Devolve à frente da fila o pedido cuja reserva venceu (a instância caiu no meio). */
+	/** Devolve à fila, na posição que guardava, quem ficou reservado com a reserva vencida. */
 	public int promoverPedidas(int ano, Instant agora) {
 		return fila.promoverPedidas(ano, agora);
 	}

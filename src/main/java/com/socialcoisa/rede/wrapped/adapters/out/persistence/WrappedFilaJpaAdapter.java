@@ -46,20 +46,21 @@ class WrappedFilaJpaAdapter implements WrappedFilaRepository {
 		if (prioridade == null) {
 			return false;
 		}
-		long menor = jpa.menorPosicao(ano);
-		long posicao = menor < WrappedFilaRepository.PRIMEIRA_POSICAO ? menor - 1 : WrappedFilaRepository.PRIMEIRA_POSICAO;
-		jpa.inserirPendente(userId, ano, posicao, prioridade, WrappedAgregador.VERSAO_ALGORITMO, agora);
-		jpa.subirPedida(userId, ano, posicao, agora);
-		// A linha pode ser de antes da fila e outra instância pode ter recebido um pedido no meio:
-		// a segunda passada leva a conta para a posição que ninguém alcançou.
-		jpa.confirmarPedida(userId, ano, posicao, agora);
-		return true;
+		// Cada pedido entra antes do pedido anterior (o mais recente é o primeiro): a posição é a
+		// do último pedido menos um, e não "a primeira da fila" de novo, para não empatar.
+		Long anterior = jpa.menorPedido(ano);
+		long posicao = anterior == null ? WrappedFilaRepository.PRIMEIRA_POSICAO : anterior - 1;
+		boolean entrou = jpa.inserirPendente(userId, ano, posicao, prioridade, WrappedAgregador.VERSAO_ALGORITMO,
+				agora) == 1;
+		// Já estava pendente na fila: sobe nesta mesma passada (reservada ou concluída não se mexe).
+		int subiu = jpa.subirPedida(userId, ano, posicao, agora);
+		return entrou || subiu > 0;
 	}
 
 	@Override
 	@Transactional
 	public int promoverPedidas(int ano, Instant agora) {
-		return jpa.promoverPedidas(ano, WrappedFilaRepository.PRIMEIRA_POSICAO, agora);
+		return jpa.promoverPedidas(ano, agora);
 	}
 
 	@Override
