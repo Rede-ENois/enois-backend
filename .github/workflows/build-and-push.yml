@@ -1057,6 +1057,14 @@ jobs:
           # fixa entre deploys; regenerar invalida o pino TOFU de todo no ja cadastrado.
           REDE_NETWORK_CONFIG_SIGNING_KEY: ${{ secrets.PROD_REDE_NETWORK_CONFIG_SIGNING_KEY }}
           REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: ${{ secrets.PROD_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY }}
+          # Verificação de identidade (Didit) em PRODUÇÃO: par próprio, separado do sandbox da QA
+          # por prefixo (como VAPID_*/DB_*/EPAPO). O webhook só é aceito quando o segredo confere,
+          # então o segredo de prod tem de ser o mesmo cadastrado no console da Didit.
+          PROD_DIDIT_API_KEY: ${{ secrets.PROD_DIDIT_API_KEY }}
+          PROD_DIDIT_WORKFLOW_ID: ${{ vars.PROD_DIDIT_WORKFLOW_ID }}
+          PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.PROD_DIDIT_WEBHOOK_SECRET }}
+          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: ${{ vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT }}
+          PROD_DIDIT_MONTHLY_BUDGET_USD: ${{ vars.PROD_DIDIT_MONTHLY_BUDGET_USD }}
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
@@ -1198,6 +1206,17 @@ jobs:
                 MODERATION_LLM_API_KEY: "${MODERATION_LLM_API_KEY}"
                 VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY}"
                 VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY}"
+                # Verificação de identidade (Didit). Sem a chave e o workflow, o provedor fica
+                # INDISPONÍVEL e a verificação some do painel — não quebra nada. Limites e orçamento
+                # só entram quando definidos: vazio cai no padrão do application.properties.
+                DIDIT_API_KEY: "${PROD_DIDIT_API_KEY}"
+                DIDIT_WORKFLOW_ID: "${PROD_DIDIT_WORKFLOW_ID}"
+                DIDIT_WEBHOOK_SECRET: "${PROD_DIDIT_WEBHOOK_SECRET}"
+                DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT}"
+                DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD}"
+                # Recarga automática continua proibida em produção: cobrança inesperada trava a
+                # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
+                DIDIT_AUTO_TOPUP: "false"
                 VAPID_SUBJECT: "${VAPID_SUBJECT}"
                 KOF_AGENT_API_TOKEN: "${KOF_AGENT_API_TOKEN}"
                 KOF_AGENT_CHAT_ID: "${KOF_AGENT_CHAT_ID}"
