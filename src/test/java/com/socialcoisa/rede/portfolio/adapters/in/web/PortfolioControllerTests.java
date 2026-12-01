@@ -158,6 +158,9 @@ class PortfolioControllerTests {
 		String html = objectMapper.readTree(saved.getResponse().getContentAsString()).path("html").asText();
 		assertThat(html).hasSizeGreaterThan(20_000).contains("M0 0 L10 10").contains(".c{fill:#123456");
 
+		// O teto vale sobre o documento colado inteiro (o da main). Com o `<p>` de antes, o texto
+		// ficava exatamente no teto mais 7 caracteres de markup e passava -- o teste não provava o
+		// limite que ele dizia provar.
 		String acimaDoTeto = "a".repeat(SafeHtml.MAX_PORTFOLIO_HTML + 1);
 		mockMvc.perform(put("/me/portfolio/draft")
 			.header("X-Session-Token", owner.token())

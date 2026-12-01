@@ -2,6 +2,7 @@ package com.socialcoisa.rede.identity.application.port.out;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -24,4 +25,7 @@ public interface IdentityVerificationRepository {
 
 	/** Quem da pagina carrega o selo — uma consulta por pagina, nunca uma por item. */
 	Set<String> verifiedAmong(Collection<String> userIds);
+
+	/** Tentativas abertas (PENDING) que valem o prazo desde antes de {@code since} — as que passaram dele. */
+	List<String> pendingStartedBefore(Instant since, int limit);
 }

@@ -115,33 +115,21 @@ class ReputationServiceTests {
 
 		ReputationService.Counts counts = service.countsFor(USER);
 
-		assertThat(counts.identityVerified()).isTrue();
 		// T=15·√3=25,98 | R=9·√5=20,12 | C=7,5·√2=10,61 | K=6·√(6·4)=29,39 → 86
 		assertThat(counts.reputation()).isEqualTo(86);
 	}
 
 	@Test
-	void secondFactorAlsoCountsAsVerification() {
-		UserProfile profile = profile(AGORA.minusSeconds(184L * 24 * 3600));
-		profile.enableTotp(AGORA);
-		when(profileRepository.findById(USER)).thenReturn(java.util.Optional.of(profile));
-		stubActivity();
-
-		assertThat(service.countsFor(USER).identityVerified()).isTrue();
-		assertThat(service.countsFor(USER).reputation()).isEqualTo(86);
-	}
-
-	@Test
-	void reputationIsZeroWithoutEmailVerificationOrSecondFactor() {
+	void reputationDoesNotDependOnEmailOrSecondFactor() {
+		// A verificação é barreira de AÇÃO (EMAIL_NOT_VERIFIED), não da nota: a conta sem e-mail
+		// confirmado tem a mesma credibilidade do que quando confirmar.
 		UserProfile profile = profile(AGORA.minusSeconds(184L * 24 * 3600));
 		when(profileRepository.findById(USER)).thenReturn(java.util.Optional.of(profile));
 		stubActivity();
 
 		ReputationService.Counts counts = service.countsFor(USER);
 
-		assertThat(counts.identityVerified()).isFalse();
-		assertThat(counts.reputation()).isZero();
-		// As conexões continuam sendo contadas: o que zera é a credibilidade, não o perfil.
+		assertThat(counts.reputation()).isEqualTo(86);
 		assertThat(counts.connections()).isEqualTo(5);
 		// The garden still grows: T 25.98/195 and K 29.39/120 reach stage 1; R and C stay seeds.
 		assertThat(counts.garden()).isEqualTo(new ReputationGarden(1, 0, 0, 1, 2));

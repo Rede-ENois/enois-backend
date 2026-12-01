@@ -33,6 +33,9 @@ public interface ReleaseRepository {
 	 */
 	List<Candidate> candidates(int minReputation, int limit);
 
+	/** Quantos convites foram entregues desde {@code since} — a conta do teto diário. */
+	int grantedSince(Instant since);
+
 	/** Quantas verificacoes estao em andamento agora (limite de simultaneas). */
 	int inFlight();
 

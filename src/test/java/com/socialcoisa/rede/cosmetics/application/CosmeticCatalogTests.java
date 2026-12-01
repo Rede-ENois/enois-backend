@@ -49,6 +49,36 @@ class CosmeticCatalogTests {
 	}
 
 	@Test
+	void eachSeasonStaysOnSaleForTheWholeMonth() {
+		CosmeticCatalog catalog = new CosmeticCatalog(JsonMapper.builder().build());
+		// O primeiro e o último minuto de cada mês, no fuso do app (America/Sao_Paulo, UTC-3).
+		record Caso(String collection, String primeiroMinuto, String ultimoMinuto, String fora) {
+		}
+		List<Caso> casos = List.of(
+				new Caso("natal", "2026-12-01T03:00:00Z", "2027-01-01T02:59:00Z", "2027-01-01T03:00:00Z"),
+				new Caso("halloween", "2026-10-01T03:00:00Z", "2026-11-01T02:59:00Z", "2026-11-01T03:00:00Z"),
+				new Caso("criancas", "2026-10-01T03:00:00Z", "2026-11-01T02:59:00Z", "2026-09-30T03:00:00Z"),
+				new Caso("folclore", "2026-08-10T03:00:00Z", "2026-09-01T02:59:00Z", "2026-09-01T03:00:00Z"),
+				new Caso("namorados", "2026-06-01T03:00:00Z", "2026-07-01T02:59:00Z", "2026-07-01T03:00:00Z"),
+				new Caso("dev", "2026-05-01T03:00:00Z", "2026-06-01T02:59:00Z", "2026-04-30T03:00:00Z"),
+				new Caso("dev", "2026-09-01T03:00:00Z", "2026-10-01T02:59:00Z", "2026-10-01T03:00:00Z"),
+				new Caso("carnaval", "2026-01-01T03:00:00Z", "2026-04-01T02:59:00Z", "2026-04-01T03:00:00Z"),
+				new Caso("junina", "2026-06-01T03:00:00Z", "2026-08-01T02:59:00Z", "2026-08-01T03:00:00Z"),
+				new Caso("reveillon", "2026-12-26T03:00:00Z", "2027-02-01T02:59:00Z", "2027-02-01T03:00:00Z"),
+				new Caso("saci", "2026-10-01T03:00:00Z", "2026-11-01T02:59:00Z", "2026-11-01T03:00:00Z"));
+		for (Caso caso : casos) {
+			CosmeticCatalog.Collection collection = catalog.collection(caso.collection());
+			assertThat(collection).as(caso.collection()).isNotNull();
+			assertThat(catalog.available(collection, Instant.parse(caso.primeiroMinuto()))).as(caso.collection() + " abre")
+				.isTrue();
+			assertThat(catalog.available(collection, Instant.parse(caso.ultimoMinuto()))).as(caso.collection() + " fecha")
+				.isTrue();
+			assertThat(catalog.available(collection, Instant.parse(caso.fora()))).as(caso.collection() + " fora")
+				.isFalse();
+		}
+	}
+
+	@Test
 	void essenciaisStaysOnSaleAllYearAndItsLooksAreReadyMade() {
 		CosmeticCatalog catalog = new CosmeticCatalog(JsonMapper.builder().build());
 		CosmeticCatalog.Collection essenciais = catalog.collection("essenciais");
@@ -121,8 +151,8 @@ class CosmeticCatalogTests {
 	void seasonFollowsSaoPauloDateNotUtc() {
 		CosmeticCatalog catalog = new CosmeticCatalog(JsonMapper.builder().build());
 		Item saci = catalog.item("tema-saci").orElseThrow();
-		// 2026-11-03T01:00Z is still Nov 2nd, 22:00, in São Paulo: the last day of the season.
-		assertThat(catalog.available(saci, Instant.parse("2026-11-03T01:00:00Z"))).isTrue();
+		// 2026-10-31T23:00Z is 20:00 of Oct 31st in São Paulo: the last day of the season.
+		assertThat(catalog.available(saci, Instant.parse("2026-10-31T23:00:00Z"))).isTrue();
 		assertThat(catalog.available(saci, Instant.parse("2026-11-03T03:30:00Z"))).isFalse();
 	}
 

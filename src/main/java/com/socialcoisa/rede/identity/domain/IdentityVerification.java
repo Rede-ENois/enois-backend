@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.identity.domain;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 
@@ -15,7 +16,10 @@ public class IdentityVerification {
 	private static final Set<String> ALLOWED = Set.of(
 		"NOT_VERIFIED>PENDING", "PENDING>VERIFIED", "PENDING>REJECTED", "PENDING>EXPIRED", "PENDING>ERROR",
 		"PENDING>REVOKED", "VERIFIED>EXPIRED", "VERIFIED>REVOKED", "REJECTED>PENDING", "EXPIRED>PENDING",
-		"ERROR>PENDING", "REVOKED>PENDING");
+		"ERROR>PENDING", "REVOKED>PENDING", "EXPIRED>NOT_VERIFIED");
+
+	/** Prazo de uma verificacao iniciada: sem desfecho neste periodo, ela e cancelada. */
+	public static final Duration PRAZO = Duration.ofHours(24);
 
 	private final String id;
 	private final String userId;
@@ -61,6 +65,7 @@ public class IdentityVerification {
 		Instant completed = (next == IdentityVerificationStatus.VERIFIED
 				|| next == IdentityVerificationStatus.REJECTED) ? now : completedAt;
 		Instant validated = next == IdentityVerificationStatus.VERIFIED ? now : lastValidatedAt;
+		// Entrar em PENDING e INICIAR uma tentativa: o prazo de 24h conta daqui, nao da primeira vez.
 		Instant started = next == IdentityVerificationStatus.PENDING ? now : startedAt;
 		return new IdentityVerification(id, userId,
 			provider != null ? provider : this.provider, next,
@@ -78,6 +83,21 @@ public class IdentityVerification {
 		return state == IdentityVerificationStatus.VERIFIED
 			&& (expiresAt == null || expiresAt.isAfter(now));
 	}
+
+	/** Tentativa iniciada que ficou sem desfecho alem do prazo (24h completas ja cancelam). */
+	public boolean pendingBeyondWindow(Instant now) {
+		Instant desde = pendingSince();
+		return state == IdentityVerificationStatus.PENDING && desde != null && desde.plus(PRAZO).compareTo(now) <= 0;
+	}
+
+	/**
+	 * De quando vale o prazo da tentativa aberta. Tentativa de sessao antiga nao tem
+	 * {@code startedAt}: para ela vale a ultima atualizacao.
+	 */
+	public Instant pendingSince() {
+		return startedAt != null ? startedAt : updatedAt;
+	}
+
 
 	public String id() { return id; }
 	public String userId() { return userId; }

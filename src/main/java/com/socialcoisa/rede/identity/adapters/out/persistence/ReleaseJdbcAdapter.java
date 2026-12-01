@@ -58,11 +58,12 @@ class ReleaseJdbcAdapter implements ReleaseRepository {
 	public ReleasePolicy policy(Instant now) {
 		List<ReleasePolicy> found = jdbc.query("""
 			select users_per_round, interval_minutes, min_reputation, reserved_quota_percent,
-			       max_simultaneous, paused, next_round_at
+			       max_simultaneous, paused, next_round_at, daily_limit
 			from didit_release_settings where id = ?
 			""", (rs, row) -> new ReleasePolicy(rs.getInt("users_per_round"), rs.getInt("interval_minutes"),
 				rs.getInt("min_reputation"), rs.getInt("reserved_quota_percent"),
-				rs.getInt("max_simultaneous"), rs.getBoolean("paused"), instant(rs, "next_round_at")),
+				rs.getInt("max_simultaneous"), rs.getBoolean("paused"), instant(rs, "next_round_at"),
+				rs.getInt("daily_limit")),
 			SETTINGS_ID);
 		return found.isEmpty() ? ReleasePolicy.defaults(now) : found.getFirst();
 	}
@@ -74,22 +75,23 @@ class ReleaseJdbcAdapter implements ReleaseRepository {
 		int updated = jdbc.update("""
 			update didit_release_settings
 			set users_per_round = ?, interval_minutes = ?, min_reputation = ?,
-			    reserved_quota_percent = ?, max_simultaneous = ?, paused = ?, next_round_at = ?, updated_at = ?
+			    reserved_quota_percent = ?, max_simultaneous = ?, paused = ?, next_round_at = ?,
+			    daily_limit = ?, updated_at = ?
 			where id = ?
 			""", safe.usersPerRound(), safe.intervalMinutes(), safe.minReputation(),
 			safe.reservedQuotaPercent(), safe.maxSimultaneous(), safe.paused(),
 			safe.nextRoundAt() == null ? null : Timestamp.from(safe.nextRoundAt()),
-			Timestamp.from(Instant.now()), SETTINGS_ID);
+			safe.dailyLimit(), Timestamp.from(Instant.now()), SETTINGS_ID);
 		if (updated == 0) {
 			// Primeira gravacao: nasce da politica vigente, avaliada pelo banco (nao pelo codigo).
 			jdbc.update("""
 				insert into didit_release_settings (id, users_per_round, interval_minutes, min_reputation,
-				    reserved_quota_percent, max_simultaneous, paused, next_round_at, updated_at)
-				values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				    reserved_quota_percent, max_simultaneous, paused, next_round_at, daily_limit, updated_at)
+				values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				""", SETTINGS_ID, safe.usersPerRound(), safe.intervalMinutes(), safe.minReputation(),
 				safe.reservedQuotaPercent(), safe.maxSimultaneous(), safe.paused(),
 				safe.nextRoundAt() == null ? null : Timestamp.from(safe.nextRoundAt()),
-				Timestamp.from(Instant.now()));
+				safe.dailyLimit(), Timestamp.from(Instant.now()));
 		}
 	}
 
@@ -138,6 +140,15 @@ class ReleaseJdbcAdapter implements ReleaseRepository {
 	public List<Candidate> candidates(int minReputation, int limit) {
 		return jdbc.query(CANDIDATES, (rs, row) -> new Candidate(rs.getString("id"), rs.getInt("reputation"),
 			instant(rs, "created_at")), minReputation, limit);
+	}
+
+	@Override
+	public int grantedSince(Instant since) {
+		Integer count = jdbc.queryForObject("""
+			select count(*) from didit_verification_grants
+			where granted_at >= ? and revoked_at is null
+			""", Integer.class, Timestamp.from(since));
+		return count == null ? 0 : count;
 	}
 
 	@Override

@@ -82,11 +82,41 @@ class WrappedFlowTests {
 	}
 
 	@Test
-	void contaSemLinhaNaFilaNaoVazaRetrospectiva() throws Exception {
+	void contaElegivelSemFilaEntraNelaAoAbrir() throws Exception {
+		// A fila só é construída de madrugada: quem abre de dia tem de ser processado antes do fim
+		// dela, não receber "sem atividade". A leitura não gera — só põe na frente da fila.
 		var sessao = autenticar();
 		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", sessao.token()))
-				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NAO_ELEGIVEL"));
+				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
+		var linha = fila.buscar(sessao.userId(), ANO).orElseThrow();
+		assertThat(linha.estado()).isEqualTo(WrappedEstado.PENDING);
+		assertThat(linha.posicao()).isEqualTo(WrappedFilaRepository.PRIMEIRA_POSICAO);
+		assertThat(fila.proximas(ANO, 1)).containsExactly(sessao.userId());
 	}
+
+	@Test
+	void contaForaDoPublicoNaoEntraNaFila() throws Exception {
+		// O endpoint e a fila usam a MESMA lista: uma conta de teste promovida a admin pelo banco
+		// deixa de ser elegível, e a leitura dela não cria linha. (O cadastro com o e-mail da
+		// equipe deixaria admin para a suíte toda — o banco é compartilhado.)
+		var sessao = autenticar();
+		try {
+			jdbc.update("update users set is_admin = true where id = ?", sessao.userId());
+			assertThat(perfis.wrappedElegivel(sessao.userId())).isFalse();
+			mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", sessao.token()))
+					.andExpect(status().isOk()).andExpect(jsonPath("status").value("NAO_ELEGIVEL"));
+			assertThat(fila.buscar(sessao.userId(), ANO)).isEmpty();
+			construtor.construirPendentes(ANO, Instant.now());
+			assertThat(fila.buscar(sessao.userId(), ANO)).isEmpty();
+		}
+		finally {
+			// A conta volta ao que era: o Wrapped foi entregue pronto e o status é só dela.
+			jdbc.update("update users set is_admin = false where id = ?", sessao.userId());
+		}
+	}
+
+	@Autowired
+	private com.socialcoisa.rede.profile.application.port.out.UserProfileRepository perfis;
 
 	@Test
 	void isolamentoCadaContaVeSoOProprioHistorico() throws Exception {
@@ -135,6 +165,21 @@ class WrappedFlowTests {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("status").value("READY"))
 				.andExpect(jsonPath("dadosInsuficientes").value(true));
+	}
+
+	@Test
+	void pedidaAoClicarVaiNaFrenteDaFilaConstruida() throws Exception {
+		var vida = autenticar();
+		var nova = autenticar();
+		TestDatabase.updateReputation(vida.userId(), 900);
+		TestDatabase.updateReputation(nova.userId(), 10);
+		construtor.construir(ANO, Instant.now());
+		// A leitura da conta nova acontece depois da fila: ela entra como pedida, na frente.
+		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", nova.token()))
+				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
+		var ordem = fila.proximas(ANO, 5000);
+		assertThat(ordem).contains(vida.userId(), nova.userId());
+		assertThat(ordem.indexOf(nova.userId())).isLessThan(ordem.indexOf(vida.userId()));
 	}
 
 	@Test

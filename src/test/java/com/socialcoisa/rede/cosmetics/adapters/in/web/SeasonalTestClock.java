@@ -42,6 +42,10 @@ class SeasonalTestClock {
 		void set(Instant instant) {
 			now = instant;
 		}
+
+		Instant get() {
+			return now;
+		}
 	}
 
 	@Bean

@@ -109,8 +109,8 @@ class FigurinhaComunidadeController {
 	}
 
 	/**
-	 * Se a conta pode enviar figurinha (identidade verificada + reputação mínima), com os números:
-	 * a tela usa isto para mostrar o que falta antes do primeiro passo.
+	 * Se a conta pode enviar figurinha (reputação mínima), com os números: a tela usa isto para
+	 * mostrar o que falta antes do primeiro passo.
 	 */
 	@GetMapping("/figurinhas/envios/pode")
 	Object podeEnviar(@RequestHeader(value = "X-Session-Token", required = false) String token) {
@@ -120,7 +120,6 @@ class FigurinhaComunidadeController {
 		resposta.put("pode", decisao.pode());
 		resposta.put("reputacao", decisao.reputacao());
 		resposta.put("reputacaoMinima", decisao.reputacaoMinima());
-		resposta.put("identidadeVerificada", decisao.identidadeVerificada());
 		resposta.put("motivo", decisao.motivo());
 		return resposta;
 	}

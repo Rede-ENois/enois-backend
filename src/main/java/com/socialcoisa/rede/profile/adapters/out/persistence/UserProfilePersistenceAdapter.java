@@ -70,16 +70,13 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 		}
 		@SuppressWarnings("unchecked")
 		List<Object[]> rows = em.createNativeQuery("""
-				select id, created_at,
-					case when email_verified_at is not null or totp_enabled_at is not null
-						or email_otp_enabled_at is not null or federated_second_factor_at is not null
-					then 1 else 0 end
+				select id, created_at
 				from users where id in (:ids)""")
 			.setParameter("ids", ids)
 			.getResultList();
 		return rows.stream()
 			.map(row -> new com.socialcoisa.rede.profile.application.port.out.ReputationSeed(
-				(String) row[0], instantOf(row[1]), ((Number) row[2]).intValue() == 1))
+				(String) row[0], instantOf(row[1])))
 			.toList();
 	}
 
@@ -372,6 +369,16 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 				((Number) linha[1]).intValue(), instante(linha[2])));
 		}
 		return contas;
+	}
+
+	@Override
+	public boolean wrappedElegivel(String userId) {
+		Number n = (Number) em.createNativeQuery("select count(*) from users where id = :userId"
+				+ " and email_verified_at is not null and is_admin = false"
+				+ " and username not like 'removed-%' and email not like 'removed+%'")
+				.setParameter("userId", userId)
+				.getSingleResult();
+		return n != null && n.longValue() > 0;
 	}
 
 	/** {@code created_at} volta como {@code Timestamp} ou {@code LocalDateTime} (H2/MariaDB em modo local). */

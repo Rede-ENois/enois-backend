@@ -40,6 +40,33 @@ class WrappedFilaPersistenceTests {
 	}
 
 	@Test
+	void pedidoDeContaInexistenteNaoCriaLinha() {
+		// O pedido da leitura só vale para conta que a lista elegível conhece (a credibilidade vem
+		// pelo módulo do perfil, que não conhece id inventado).
+		String user = "user_fila_pedida_" + System.nanoTime();
+		assertThat(fila.inserirPedida(user, ANO, AGORA)).isFalse();
+		assertThat(fila.buscar(user, ANO)).isEmpty();
+	}
+
+	@Test
+	void pedidaReservadaENaoConcluidaNaoPerdeOLugarNaFila() {
+		String user = "user_fila_pedida_expirada_" + System.nanoTime();
+		fila.inserirPendente(user, ANO, WrappedFilaRepository.PRIMEIRA_POSICAO, 0, 1, AGORA);
+		String depois = "user_fila_depois_" + System.nanoTime();
+		fila.inserirPendente(depois, ANO, 0, 0, 1, AGORA);
+		assertThat(fila.reservar(user, ANO, AGORA, AGORA.minusSeconds(60))).isTrue();
+		// A reserva venceu: o pedido não volta para o FIM da fila, volta para a frente dela.
+		fila.promoverPedidas(ANO);
+		assertThat(recuperar(ANO)).isGreaterThanOrEqualTo(1);
+		assertThat(fila.proximas(ANO, 100)).first().isEqualTo(user);
+	}
+
+	/** Expira e devolve as reservas sem o worker, só o que o teste precisa. */
+	private long recuperar(int ano) {
+		return fila.expirarReservas(ano, AGORA);
+	}
+
+	@Test
 	void reservaExpiradaVoltaParaFila() {
 		String user = "user_fila_expirada_" + System.nanoTime();
 		fila.inserirPendente(user, ANO, 5, 0, 1, AGORA);

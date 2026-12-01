@@ -156,6 +156,57 @@ class IdentityVerificationServiceTests {
 			.satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo("INVALID_IDENTITY_TRANSITION"));
 	}
 
+	@Test
+	void tentativaSemDesfechoEmVinteEQuatroHorasECanceladaNaLeitura() {
+		IdentityVerificationService service = serviceWith(new FakeProvider());
+		Instant inicio = clock.instant().minus(IdentityVerification.PRAZO).minusSeconds(1);
+		repo.save(IdentityVerification.notVerified("verif-vencida", USER, inicio)
+			.transitionTo(IdentityVerificationStatus.PENDING, "fake-test-provider", "attempt-x", inicio));
+
+		IdentityVerification depois = service.current(USER);
+
+		assertThat(depois.state()).isEqualTo(IdentityVerificationStatus.NOT_VERIFIED);
+		assertThat(service.statusOf(USER)).isEqualTo(IdentityVerificationStatus.NOT_VERIFIED);
+		assertThat(service.isVerified(USER)).isFalse();
+	}
+
+	@Test
+	void tentativaDentroDoPrazoContinuaAberta() {
+		IdentityVerificationService service = serviceWith(new FakeProvider());
+		Instant inicio = clock.instant().minus(IdentityVerification.PRAZO).plusSeconds(60);
+		repo.save(IdentityVerification.notVerified("verif-nova", USER, inicio)
+			.transitionTo(IdentityVerificationStatus.PENDING, "fake-test-provider", "attempt-x", inicio));
+
+		assertThat(service.statusOf(USER)).isEqualTo(IdentityVerificationStatus.PENDING);
+	}
+
+	@Test
+	void limpezaSoContaAsQueSaemDePendenteENaoTocaEmLinhaJaResolvida() {
+		Instant inicio = clock.instant().minus(IdentityVerification.PRAZO).minusSeconds(3600);
+		repo.save(IdentityVerification.notVerified("verif-rejeitada", USER, inicio)
+			.transitionTo(IdentityVerificationStatus.PENDING, "fake-test-provider", "attempt-r", inicio)
+			.transitionTo(IdentityVerificationStatus.REJECTED, null, null, inicio));
+		// Consulta folgada que devolveria a linha rejeitada: a limpeza tem de pular, nao cancelar.
+		repo.consultaFolgada = true;
+		IdentityPendingCleanupWorker worker = new IdentityPendingCleanupWorker(repo, serviceWith(new FakeProvider()),
+			clock, true, 50);
+
+		assertThat(worker.purge()).isZero();
+		assertThat(serviceWith(new FakeProvider()).statusOf(USER))
+			.isEqualTo(IdentityVerificationStatus.REJECTED);
+	}
+
+	@Test
+	void limpezaCancelaATentativaVencidaAberta() {
+		Instant inicio = clock.instant().minus(IdentityVerification.PRAZO).minusSeconds(3600);
+		repo.save(IdentityVerification.notVerified("verif-vencida", USER, inicio)
+			.transitionTo(IdentityVerificationStatus.PENDING, "fake-test-provider", "attempt-x", inicio));
+		IdentityVerificationService service = serviceWith(new FakeProvider());
+
+		assertThat(new IdentityPendingCleanupWorker(repo, service, clock, true, 50).purge()).isEqualTo(1);
+		assertThat(repo.stored.state()).isEqualTo(IdentityVerificationStatus.NOT_VERIFIED);
+	}
+
 	// --- dublês ---
 
 	static class InMemoryRepo implements IdentityVerificationRepository {
@@ -179,6 +230,14 @@ class IdentityVerificationServiceTests {
 		}
 		@Override public java.util.Set<String> verifiedAmong(java.util.Collection<String> userIds) {
 			return java.util.Set.of();
+		}
+		/** Como a consulta folgada: devolve qualquer linha sem `startedAt`, seja qual for o estado. */
+		boolean consultaFolgada;
+		@Override public java.util.List<String> pendingStartedBefore(Instant since, int limit) {
+			boolean vencida = stored != null && stored.startedAt() != null && stored.startedAt().isBefore(since);
+			boolean semInicio = consultaFolgada && stored != null && stored.startedAt() == null
+				&& stored.updatedAt() != null && stored.updatedAt().isBefore(since);
+			return vencida || semInicio ? java.util.List.of(stored.userId()) : java.util.List.of();
 		}
 	}
 
