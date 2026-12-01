@@ -65,6 +65,7 @@ public class IdentityVerification {
 		Instant completed = (next == IdentityVerificationStatus.VERIFIED
 				|| next == IdentityVerificationStatus.REJECTED) ? now : completedAt;
 		Instant validated = next == IdentityVerificationStatus.VERIFIED ? now : lastValidatedAt;
+		// Entrar em PENDING e INICIAR uma tentativa: o prazo de 24h conta daqui, nao da primeira vez.
 		Instant started = next == IdentityVerificationStatus.PENDING ? now : startedAt;
 		return new IdentityVerification(id, userId,
 			provider != null ? provider : this.provider, next,
@@ -85,7 +86,8 @@ public class IdentityVerification {
 
 	/** Tentativa iniciada que ficou sem desfecho alem do prazo (24h completas ja cancelam). */
 	public boolean pendingBeyondWindow(Instant now) {
-		return state == IdentityVerificationStatus.PENDING && pendingSince().plus(PRAZO).compareTo(now) <= 0;
+		Instant desde = pendingSince();
+		return state == IdentityVerificationStatus.PENDING && desde != null && desde.plus(PRAZO).compareTo(now) <= 0;
 	}
 
 	/**
@@ -95,6 +97,7 @@ public class IdentityVerification {
 	public Instant pendingSince() {
 		return startedAt != null ? startedAt : updatedAt;
 	}
+
 
 	public String id() { return id; }
 	public String userId() { return userId; }

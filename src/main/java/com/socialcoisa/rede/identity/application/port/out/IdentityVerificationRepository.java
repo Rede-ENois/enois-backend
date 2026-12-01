@@ -27,5 +27,5 @@ public interface IdentityVerificationRepository {
 	Set<String> verifiedAmong(Collection<String> userIds);
 
 	/** Tentativas abertas (PENDING) que valem o prazo desde antes de {@code since} — as que passaram dele. */
-	List<String> pendingStartedBefore(Instant since);
+	List<String> pendingStartedBefore(Instant since, int limit);
 }

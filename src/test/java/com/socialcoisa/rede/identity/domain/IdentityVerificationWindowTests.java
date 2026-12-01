@@ -39,6 +39,22 @@ class IdentityVerificationWindowTests {
 	}
 
 	@Test
+	void novaTentativaDepoisDeVencidaContaDaAgoraENaoAbreVencida() {
+		// O ciclo que a producao vive primeiro: venceu, foi cancelada e a pessoa tentou de novo.
+		Instant t1 = INICIO;
+		IdentityVerification vencida = pendente(t1).transitionTo(IdentityVerificationStatus.EXPIRED, null, null,
+			t1.plusSeconds(25 * 3600)).transitionTo(IdentityVerificationStatus.NOT_VERIFIED, null, null,
+				t1.plusSeconds(25 * 3600));
+		Instant t2 = t1.plusSeconds(30 * 3600);
+		IdentityVerification nova = vencida.transitionTo(IdentityVerificationStatus.PENDING, "didit", "attempt-2", t2);
+
+		assertThat(nova.startedAt()).isEqualTo(t2);
+		assertThat(nova.pendingBeyondWindow(t2)).isFalse();
+		assertThat(nova.pendingBeyondWindow(t2.plusSeconds(23 * 3600))).isFalse();
+		assertThat(nova.pendingBeyondWindow(t2.plus(IdentityVerification.PRAZO))).isTrue();
+	}
+
+	@Test
 	void verificadaOuJaResolvidaNaoTemPrazo() {
 		IdentityVerification verificada = pendente(INICIO).transitionTo(IdentityVerificationStatus.VERIFIED, null,
 			null, INICIO.plusSeconds(60));
