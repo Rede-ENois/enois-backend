@@ -245,6 +245,62 @@ class SafeHtmlTests {
 			.hasSize(SafeHtml.MAX_PORTFOLIO_HTML);
 	}
 
+	@Test
+	void cssAboveItsOwnLimitIsRefusedWithTheCssLimitInTheMessage() {
+		// O teto de HTML nao cobre o de CSS: uma vitrine de 150 mil caracteres passa do teto de
+		// documento e estoura o de CSS. A recusa precisa falar do CSS (e do numero dele), senao quem
+		// escreve vai procurar um problema no HTML que nao existe.
+		String grande = folhaCss(SafeHtml.MAX_CSS_INPUT + 10) + "<p>x</p>";
+		assertThat(grande.length()).isLessThan(SafeHtml.MAX_PORTFOLIO_HTML);
+		assertThatThrownBy(() -> SafeHtml.sanitizePortfolioHtml(grande))
+			.isInstanceOfSatisfying(ApiException.class, erro -> {
+				assertThat(erro.status()).isEqualTo(400);
+				assertThat(erro.code()).isEqualTo("CSS_TOO_LONG");
+				assertThat(erro.getMessage()).contains(String.valueOf(SafeHtml.MAX_CSS_INPUT));
+			});
+	}
+
+	@Test
+	void cssRightAtTheLimitPassesAndOneCharAboveIsRefused() {
+		// O que o teto mede e o CSS que fica guardado — o `\n` que fecha cada bloco e os espacos das
+		// pontas nao contam. Exatamente no teto passa; um caractere acima, nao. Medido pelo resultado:
+		// `sanitizeCss` trima a folha, entao `<style>` + N + `</style>` cabe quando N <= teto.
+		String noLimite = folhaCss(SafeHtml.MAX_CSS_INPUT);
+		String css = noLimite.substring("<style>".length(), noLimite.length() - "</style>".length());
+		assertThat(css).hasSize(SafeHtml.MAX_CSS_INPUT);
+		String guardado = SafeHtml.sanitizePortfolioHtml(noLimite);
+		assertThat(guardado).isNotNull();
+		String cssGuardado = guardado.substring("<style>".length(), guardado.indexOf("</style>"));
+		assertThat(cssGuardado).isEqualTo(css);
+		assertThatThrownBy(() -> SafeHtml.sanitizePortfolioHtml(folhaCss(SafeHtml.MAX_CSS_INPUT + 1)))
+			.isInstanceOfSatisfying(ApiException.class,
+				erro -> assertThat(erro.code()).isEqualTo("CSS_TOO_LONG"));
+	}
+
+	@Test
+	void cssLimitCountsTheStyleBlocksAndTheStyleAttributesTogether() {
+		// A conta e UMA para o documento: a folha (~60 mil) e os atributos (~13 mil) passavam quando
+		// cada pedaco era medido sozinho — e era exatamente a pagina que custa CPU. Agora a soma e
+		// recusada; a mesma folha sem os atributos continua passando.
+		String folha = "a{color:red}".repeat(5_000);
+		String atributos = "<div style=\"" + "b{color:blue}".repeat(1_000) + "\">x</div>";
+		assertThat(folha.length()).isLessThan(SafeHtml.MAX_CSS_INPUT);
+		assertThatThrownBy(() -> SafeHtml.sanitizePortfolioHtml("<style>" + folha + "</style>" + atributos))
+			.isInstanceOfSatisfying(ApiException.class, erro -> {
+				assertThat(erro.code()).isEqualTo("CSS_TOO_LONG");
+				assertThat(erro.getMessage()).contains("style=\"\"");
+			});
+		assertThat(SafeHtml.sanitizePortfolioHtml("<style>" + folha + "</style><p>x</p>")).isNotNull();
+	}
+
+	/** Uma folha de exatamente {@code caracteres} de conteudo, colada dentro de um {@code <style>}. */
+	private static String folhaCss(int caracteres) {
+		String declaracao = "a{color:red}";
+		return "<style>" + declaracao.repeat(caracteres / declaracao.length())
+			+ declaracao.substring(0, caracteres % declaracao.length()) + "</style>";
+	}
+
+
 	/**
 	 * Embed de provedor conhecido: o quadro nao roda script, entao o player nao pode morar la dentro
 	 * — mas a INTENCAO ("aqui vai um video") fica guardada num marcador, e quem monta o player e o
