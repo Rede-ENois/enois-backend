@@ -36,8 +36,9 @@ class WrappedWorkerTests {
 	}
 
 	@Test
-	void periodoDeExibicaoVaiDe26DeDezembroA1DeJaneiro() {
-		assertThat(worker(saoPaulo(12, 25, 23, 59)).dentroDoPeriodoDeExibicao(saoPaulo(12, 25, 23, 59))).isFalse();
+	void periodoDeExibicaoVaiDe1DeDezembroA1DeJaneiro() {
+		assertThat(worker(saoPaulo(11, 30, 23, 59)).dentroDoPeriodoDeExibicao(saoPaulo(11, 30, 23, 59))).isFalse();
+		assertThat(worker(saoPaulo(12, 1, 0, 0)).dentroDoPeriodoDeExibicao(saoPaulo(12, 1, 0, 0))).isTrue();
 		assertThat(worker(saoPaulo(12, 26, 0, 1)).dentroDoPeriodoDeExibicao(saoPaulo(12, 26, 0, 1))).isTrue();
 		assertThat(worker(saoPaulo(12, 31, 23, 59)).dentroDoPeriodoDeExibicao(saoPaulo(12, 31, 23, 59))).isTrue();
 		assertThat(worker(saoPaulo(1, 1, 0, 0)).dentroDoPeriodoDeExibicao(saoPaulo(1, 1, 0, 0))).isFalse();
@@ -46,9 +47,9 @@ class WrappedWorkerTests {
 	@Test
 	void fronteiraDeAnoRespeitaAFusoDaAplicacao() {
 		// 00:00 em São Paulo é 03:00 UTC — a janela abre nesse instante, não à meia-noite UTC.
-		Instant meiaNoiteUtc = Instant.parse("2026-12-26T00:00:00Z");
+		Instant meiaNoiteUtc = Instant.parse("2026-12-01T00:00:00Z");
 		assertThat(worker(meiaNoiteUtc).dentroDoPeriodoDeExibicao(meiaNoiteUtc)).isFalse();
-		Instant meiaNoiteLocal = Instant.parse("2026-12-26T03:00:00Z");
+		Instant meiaNoiteLocal = Instant.parse("2026-12-01T03:00:00Z");
 		assertThat(worker(meiaNoiteLocal).dentroDoPeriodoDeExibicao(meiaNoiteLocal)).isTrue();
 	}
 }

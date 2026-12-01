@@ -10,7 +10,7 @@ package com.socialcoisa.rede.wrapped;
  *
  * A geração é assíncrona e fora do horário de pico: uma fila persistente priorizada pela
  * credibilidade (coluna materializada em {@code users.reputation}) é processada nas madrugadas de
- * 26/12 a 01/01, entre 00:00 e 05:00, uma conta por vez, com reserva atômica e resumo persistido.
+ * 01/12 a 01/01, entre 00:00 e 05:00, uma conta por vez, com reserva atômica e resumo persistido.
  * A leitura é sempre da própria sessão: a rota não aceita a conta como parâmetro.
  */
 public interface WrappedModule {

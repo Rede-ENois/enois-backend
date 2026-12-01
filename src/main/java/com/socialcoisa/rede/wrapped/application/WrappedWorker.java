@@ -15,7 +15,7 @@ import com.socialcoisa.rede.wrapped.domain.WrappedAno;
 
 /**
  * O agendador da retrospectiva. Fora da janela das madrugadas (00:00 às 05:00, no fuso da
- * aplicação), entre 26/12 e 01/01 (a janela de exibição), o worker não inicia NENHUMA conta — o
+ * aplicação), entre 01/12 e 01/01 (a janela de exibição), o worker não inicia NENHUMA conta — o
  * processamento pesado nunca disputa o horário normal da plataforma.
  *
  * <p>Dentro da janela: uma conta por vez (o serviço pega a próxima da fila e reserva com claim
@@ -101,7 +101,7 @@ class WrappedWorker {
 		return LocalDate.ofInstant(clock.instant(), WrappedAno.FUSO).isEqual(DIA_DA_CONSTRUCAO);
 	}
 
-	/** Dentro de 26/12 00:00 até 01/01 00:00 (fuso da aplicação). */
+	/** Dentro de 01/12 00:00 até 01/01 00:00 (fuso da aplicação). */
 	boolean dentroDoPeriodoDeExibicao(Instant agora) {
 		return WrappedAno.visivelEm(ano, agora);
 	}

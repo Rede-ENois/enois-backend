@@ -25,7 +25,7 @@ import com.socialcoisa.rede.wrapped.domain.WrappedRetrospectiva;
  * de conta. Uma conta que não está na fila do ano também não vaza nada: é uma resposta 403 explícita.</p>
  *
  * <p>Estados devolvidos: {@code READY} (resultado), {@code NOT_READY} (ainda não processada — sem
- * processamento sob demanda), {@code FORA_DA_JANELA} (fora de 26/12 a 01/01). Conteúdo sem dados
+ * processamento sob demanda), {@code FORA_DA_JANELA} (fora de 01/12 a 01/01). Conteúdo sem dados
  * suficientes vem como READY com {@code dadosInsuficientes = true}.</p>
  */
 @RestController

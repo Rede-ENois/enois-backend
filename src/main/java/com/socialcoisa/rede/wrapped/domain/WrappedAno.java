@@ -13,8 +13,10 @@ import java.time.format.DateTimeFormatter;
  * 25/12 23:59:59.999, em horário local. O intervalo é {@code [inicio, fim)} — um instante exatamente
  * na virada de 26/12 já pertence ao ano seguinte (mesmo processamento) e não a este.</p>
  *
- * <p>A janela de visualização (26/12 00:00 até 01/01 00:00 do ano seguinte) também é local: antes
- * dela o resultado existe mas não aparece; depois, a retrospectiva daquele ano fecha.</p>
+ * <p>A janela de visualização (<b>01/12 00:00</b> até 01/01 00:00 do ano seguinte) também é local:
+ * antes dela o resultado existe mas não aparece; depois, a retrospectiva daquele ano fecha. Os
+ * dados continuam cortados no fim de 25/12 — abrir a exibição em 01/12 não inclui 26–31/12, só
+ * antecipa quando a retrospectiva pode ser vista.</p>
  */
 public final class WrappedAno {
 
@@ -25,6 +27,8 @@ public final class WrappedAno {
 	private final int ano;
 	private final Instant inicio;
 	private final Instant fim;
+	/** A exibição abre em 1º de dezembro. */
+	private static final int DIA_EM_QUE_A_JANELA_ABRE = 1;
 	private final Instant janelaAbre;
 	private final Instant janelaFecha;
 
@@ -32,7 +36,7 @@ public final class WrappedAno {
 		this.ano = ano;
 		this.inicio = LocalDate.of(ano, 1, 1).atStartOfDay(FUSO).toInstant();
 		this.fim = LocalDate.of(ano, 12, 26).atStartOfDay(FUSO).toInstant();
-		this.janelaAbre = fim;
+		this.janelaAbre = LocalDate.of(ano, 12, DIA_EM_QUE_A_JANELA_ABRE).atStartOfDay(FUSO).toInstant();
 		this.janelaFecha = LocalDate.of(ano + 1, 1, 1).atStartOfDay(FUSO).toInstant();
 	}
 
@@ -43,7 +47,7 @@ public final class WrappedAno {
 		return new WrappedAno(ano);
 	}
 
-	/** A retrospectiva do ano pode ser exibida agora (entre 26/12 e 01/01 do ano seguinte)? */
+	/** A retrospectiva do ano pode ser exibida agora (entre 01/12 e 01/01 do ano seguinte)? */
 	public static boolean visivelEm(int ano, Instant agora) {
 		WrappedAno w = de(ano);
 		return !agora.isBefore(w.janelaAbre) && agora.isBefore(w.janelaFecha);
