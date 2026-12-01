@@ -1215,7 +1215,11 @@ jobs:
                 DIDIT_API_KEY: "${PROD_DIDIT_API_KEY}"
                 DIDIT_WORKFLOW_ID: "${PROD_DIDIT_WORKFLOW_ID}"
                 DIDIT_WEBHOOK_SECRET: "${PROD_DIDIT_WEBHOOK_SECRET}"
-                DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT}"
+                # O default do application.properties só vale quando a variável NÃO existe. Uma
+                # variável presente e vazia chega como "" e o `int` do DiditConfig estoura
+                # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
+                # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25).
+                DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25}"
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"
