@@ -48,8 +48,9 @@ class IdentityVerificationPersistenceAdapter implements IdentityVerificationRepo
 
 	@Override
 	@Transactional(readOnly = true)
-	public java.util.List<String> pendingStartedBefore(Instant since) {
-		return repository.findUserIdsByStateStartedBefore(IdentityVerificationStatus.PENDING, since);
+	public java.util.List<String> pendingStartedBefore(Instant since, int limit) {
+		return repository.findUserIdsByStateStartedBefore(IdentityVerificationStatus.PENDING, since,
+			org.springframework.data.domain.PageRequest.of(0, Math.max(1, limit)));
 	}
 
 	@Override
