@@ -12,7 +12,7 @@ import com.socialcoisa.rede.wrapped.domain.WrappedAno;
 /**
  * A janela do worker é o que protege o horário normal da plataforma: nenhuma conta é processada
  * fora de 00:00–05:00 (fuso da aplicação), e as fronteiras são fechadas à esquerda e abertas à
- * direita — 00:00 entra, 05:00 não. O "entre 26/12 e 01/01" também é medido no fuso da aplicação.
+ * direita — 00:00 entra, 05:00 não. O "entre 01/12 e 01/01" também é medido no fuso da aplicação.
  */
 class WrappedWorkerTests {
 

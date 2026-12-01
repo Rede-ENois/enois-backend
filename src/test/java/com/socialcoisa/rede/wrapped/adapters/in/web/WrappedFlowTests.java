@@ -44,7 +44,7 @@ import tools.jackson.databind.ObjectMapper;
 class WrappedFlowTests {
 
 	private static final int ANO = 2026;
-	/** 27/12/2026, dentro da exibição (26/12 a 01/01): a leitura é exercitável. */
+	/** 27/12/2026, dentro da exibição (01/12 a 01/01): a leitura é exercitável. */
 	private static final Instant AGORA = Instant.parse("2026-12-27T17:00:00Z");
 
 	@TestConfiguration
@@ -142,6 +142,18 @@ class WrappedFlowTests {
 		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", sessao.token()))
 				.andExpect(status().isOk()).andExpect(jsonPath("status").value("READY"))
 				.andExpect(jsonPath("dadosInsuficientes").value(true));
+	}
+
+	@Test
+	void osUltimosDiasDoAnoContam() throws Exception {
+		// Contagem cheia: 26 a 31/12 entram no ano (antes o corte era 25/12 23:59).
+		var sessao = autenticar();
+		publicarEm(sessao, "virada do ano", Instant.parse("2026-12-31T12:00:00Z"));
+		processar(sessao.userId());
+
+		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", sessao.token()))
+				.andExpect(status().isOk()).andExpect(jsonPath("status").value("READY"))
+				.andExpect(jsonPath("dadosInsuficientes").value(false));
 	}
 
 	@Test
