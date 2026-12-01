@@ -245,6 +245,30 @@ class SafeHtmlTests {
 			.hasSize(SafeHtml.MAX_PORTFOLIO_HTML);
 	}
 
+	@Test
+	void cssAboveItsOwnLimitIsRefusedWithTheCssLimitInTheMessage() {
+		// O teto de HTML nao cobre o de CSS: uma vitrine de 150 mil caracteres passa do teto de
+		// documento e estoura o de CSS. A recusa precisa falar do CSS (e do numero dele), senao quem
+		// escreve vai procurar um problema no HTML que nao existe.
+		String grande = "<style>" + "a{color:red}".repeat(6_000) + "</style><p>x</p>";
+		assertThat(grande.length()).isLessThan(SafeHtml.MAX_PORTFOLIO_HTML);
+		assertThatThrownBy(() -> SafeHtml.sanitizePortfolioHtml(grande))
+			.isInstanceOfSatisfying(ApiException.class, erro -> {
+				assertThat(erro.status()).isEqualTo(400);
+				assertThat(erro.code()).isEqualTo("CSS_TOO_LONG");
+				assertThat(erro.getMessage()).contains(String.valueOf(SafeHtml.MAX_CSS_INPUT));
+			});
+	}
+
+	@Test
+	void cssRightAtTheLimitPasses() {
+		String prefixo = "<style>";
+		String sufixo = "</style><p>x</p>";
+		String folha = "a{color:red}".repeat(
+			(SafeHtml.MAX_CSS_INPUT - prefixo.length() - sufixo.length()) / "a{color:red}".length());
+		assertThat(SafeHtml.sanitizePortfolioHtml(prefixo + folha + sufixo)).isNotNull();
+	}
+
 	/**
 	 * Embed de provedor conhecido: o quadro nao roda script, entao o player nao pode morar la dentro
 	 * — mas a INTENCAO ("aqui vai um video") fica guardada num marcador, e quem monta o player e o

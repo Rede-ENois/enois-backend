@@ -82,11 +82,16 @@ public final class SafeHtml {
 	private static final int MAX_RAW_INPUT = 400_000;
 
 	/**
-	 * Teto do CSS que passa pela limpeza. O teto do documento bruto e 400 KB, mas uma folha de estilo
-	 * desse tamanho nao e conteudo real — e entrada escolhida para custar CPU. Acima disso a recusa e
-	 * explicita, em vez de gastar o tempo de uma thread de requisicao.
+	 * Teto do CSS que passa pela limpeza, SOMADO entre o `<style>` e os `style=""` do documento. O
+	 * teto do documento bruto e 400 KB, mas uma folha de estilo desse tamanho nao e conteudo real — e
+	 * entrada escolhida para custar CPU. Acima disso a recusa e explicita, em vez de gastar o tempo de
+	 * uma thread de requisicao.
+	 *
+	 * E publico porque os tetos de HTML acima nao o cobrem: um documento de 150 mil caracteres (abaixo
+	 * do teto de pagina) pode passar de 64 mil de CSS. Quem escreve precisa ver o mesmo numero no
+	 * campo de escrita, senao salva uma pagina que o servidor recusa — e o recusa so na publicacao.
 	 */
-	private static final int MAX_CSS_INPUT = 64_000;
+	public static final int MAX_CSS_INPUT = 64_000;
 
 	private static final Pattern STYLE_IMPORT = Pattern.compile("(?is)@import\\b[^;]*;?");
 	/**
@@ -238,6 +243,12 @@ public final class SafeHtml {
 		if (raw.length() > maxLength) {
 			throw new ApiException(400, tooLongCode,
 				label + " deve ter no maximo " + maxLength + " caracteres.");
+		}
+		// O CSS tem teto proprio e ele nao e o do documento: a recusa fala de CSS — e do limite dele —
+		// para quem escreve saber o que ajustar, em vez de "HTML e grande demais" apontando o campo
+		// errado. A conta sai ANTES de parsear, pelo mesmo motivo do teto do documento.
+		if (styleLength(raw) > MAX_CSS_INPUT) {
+			throw cssTooLong();
 		}
 		StyleDocument document = splitStyles(raw);
 		String css = sanitizeCss(document.css());
@@ -431,8 +442,7 @@ public final class SafeHtml {
 			return "";
 		}
 		if (css.length() > MAX_CSS_INPUT) {
-			throw new ApiException(400, "CSS_TOO_LONG",
-				"CSS deve ter no maximo " + MAX_CSS_INPUT + " caracteres.");
+			throw cssTooLong();
 		}
 		String out = stripComments(css);
 		out = decodeIdentifierEscapes(out).replace("<", "");
@@ -447,6 +457,28 @@ public final class SafeHtml {
 			return target.startsWith("data:") ? match.group(0) : "";
 		});
 		return out.trim();
+	}
+
+	private static ApiException cssTooLong() {
+		return new ApiException(400, "CSS_TOO_LONG",
+			"O CSS do HTML deve ter no maximo " + MAX_CSS_INPUT + " caracteres.");
+	}
+
+	/**
+	 * Quanto do documento e CSS: o texto dos blocos {@code <style>} e o valor dos {@code style=""},
+	 * somados. O recorte e generoso de proposito — pode contar o `style` de um atributo de outra tag
+	 * ou de um comentario e uma dezena de caracteres de markup —, mas nunca deixa passar CSS de
+	 * verdade acima do teto.
+	 */
+	private static int styleLength(String raw) {
+		StyleDocument document = splitStyles(raw);
+		int total = document.css().length();
+		Matcher attributes = STYLE_ATTRIBUTE.matcher(document.markup());
+		while (attributes.find()) {
+			String value = attributes.group(2) != null ? attributes.group(2) : attributes.group(3);
+			total += value.length();
+		}
+		return total;
 	}
 
 	private static String firstNonNull(String... values) {
