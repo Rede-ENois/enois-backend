@@ -90,8 +90,20 @@ public final class SafeHtml {
 	 * E publico porque os tetos de HTML acima nao o cobrem: um documento de 150 mil caracteres (abaixo
 	 * do teto de pagina) pode passar de 64 mil de CSS. Quem escreve precisa ver o mesmo numero no
 	 * campo de escrita, senao salva uma pagina que o servidor recusa — e o recusa so na publicacao.
+	 *
+	 * A conta e uma so: antes desta regra cada pedaco era medido sozinho, entao 60 mil no `<style>` e
+	 * 10 mil em `style=""` passavam — e era justamente a pagina que custa CPU. Uma pagina assim e
+	 * recusada agora; o limite do documento inteiro nao mudou.
 	 */
 	public static final int MAX_CSS_INPUT = 64_000;
+
+	/**
+	 * Teto de um {@code style=""} sozinho. O normal e que um atributo fique muito abaixo da folha
+	 * inteira; o atributo grande e o que um editor repete por elemento. O teto alto paga a generosidade
+	 * do recorte da soma (que conta um `style=` escrito em comentario): a soma recusa a pagina
+	 * inteira; o hard limit so recusa o atributo que sozinho ja e folha de estilo.
+	 */
+	private static final int MAX_HARD_CSS = 4 * MAX_CSS_INPUT;
 
 	private static final Pattern STYLE_IMPORT = Pattern.compile("(?is)@import\\b[^;]*;?");
 	/**
@@ -247,11 +259,16 @@ public final class SafeHtml {
 		// O CSS tem teto proprio e ele nao e o do documento: a recusa fala de CSS — e do limite dele —
 		// para quem escreve saber o que ajustar, em vez de "HTML e grande demais" apontando o campo
 		// errado. A conta sai ANTES de parsear, pelo mesmo motivo do teto do documento.
-		if (styleLength(raw) > MAX_CSS_INPUT) {
+		StyleDocument document = splitStyles(raw);
+		// O hard limit do `sanitizeCss` mede a folha CRUA, com o `\n` que fecha cada bloco e os
+		// espacos das pontas — e eles nao sao CSS. Com eles na conta, o teto exato (64000) era
+		// recusado; sem eles, vale o que a soma mede.
+		String styleBlocks = document.css().trim();
+		if (styleLength(styleBlocks, document.markup()) > MAX_CSS_INPUT) {
 			throw cssTooLong();
 		}
-		StyleDocument document = splitStyles(raw);
-		String css = sanitizeCss(document.css());
+		// A soma ja passou pelo teto e o `<style>` sozinho esta dentro dele por construcao.
+		String css = sanitizeCss(styleBlocks);
 		// O <style> sai do markup antes da limpeza e volta sanitizado, no formato que o front espera.
 		String withoutStyles = document.markup();
 		// Embed de provedor conhecido e PRESERVADO (com o endereco validado), porque a pagina e servida
@@ -438,10 +455,15 @@ public final class SafeHtml {
 
 	/** Remove do CSS o que pode sair da caixa: importacao remota, expressao e url() nao-https. */
 	private static String sanitizeCss(String css) {
+		return sanitizeCss(css, MAX_CSS_INPUT);
+	}
+
+	/** Mesma limpeza, com teto proprio: um `style=""` sozinho nao precisa caber na folha toda. */
+	private static String sanitizeCss(String css, int maxLength) {
 		if (!StringUtils.hasText(css)) {
 			return "";
 		}
-		if (css.length() > MAX_CSS_INPUT) {
+		if (css.length() > maxLength) {
 			throw cssTooLong();
 		}
 		String out = stripComments(css);
@@ -461,19 +483,24 @@ public final class SafeHtml {
 
 	private static ApiException cssTooLong() {
 		return new ApiException(400, "CSS_TOO_LONG",
-			"O CSS do HTML deve ter no maximo " + MAX_CSS_INPUT + " caracteres.");
+			"O CSS do HTML (as folhas <style> e os style=\"\" juntos) deve ter no maximo "
+				+ MAX_CSS_INPUT + " caracteres.");
 	}
 
 	/**
-	 * Quanto do documento e CSS: o texto dos blocos {@code <style>} e o valor dos {@code style=""},
-	 * somados. O recorte e generoso de proposito — pode contar o `style` de um atributo de outra tag
-	 * ou de um comentario e uma dezena de caracteres de markup —, mas nunca deixa passar CSS de
-	 * verdade acima do teto.
+	 * Quanto do documento e CSS: o texto dos blocos {@code <style>} (sem o `\n` que fecha cada bloco
+	 * nem os espacos das pontas, que nao sao CSS) mais o valor dos {@code style=""}, somados. E a
+	 * unica conta de CSS acima do que ja vai ser guardado: o teto que ela aplica e o que o `sanitizeCss`
+	 * aplicaria se cada pedaco fosse medido sozinho — so que no documento inteiro.
+	 *
+	 * O recorte dos atributos e generoso de proposito: o regex roda no markup cru, entao conta tambem
+	 * um `style=` escrito dentro de um comentario, de um `srcdoc` ou de texto — o que so pode fazer a
+	 * recusa acontecer um pouco antes do ponto em que o CSS de verdade chega no teto, nunca depois.
+	 * No limite, errar para o lado de recusar e o lado seguro.
 	 */
-	private static int styleLength(String raw) {
-		StyleDocument document = splitStyles(raw);
-		int total = document.css().length();
-		Matcher attributes = STYLE_ATTRIBUTE.matcher(document.markup());
+	private static int styleLength(String styleBlocks, String markup) {
+		int total = styleBlocks.length();
+		Matcher attributes = STYLE_ATTRIBUTE.matcher(markup);
 		while (attributes.find()) {
 			String value = attributes.group(2) != null ? attributes.group(2) : attributes.group(3);
 			total += value.length();
@@ -591,7 +618,7 @@ public final class SafeHtml {
 	private static String sanitizeStyleAttributes(String markup) {
 		return STYLE_ATTRIBUTE.matcher(markup).replaceAll(match -> {
 			String value = match.group(2) != null ? match.group(2) : match.group(3);
-			String cleaned = sanitizeCss(value).replace("\"", "'").replace("&quot;", "'");
+			String cleaned = sanitizeCss(value, MAX_HARD_CSS).replace("\"", "'").replace("&quot;", "'");
 			return cleaned.isEmpty() ? "" : " style=\"" + cleaned + "\"";
 		});
 	}
