@@ -5,7 +5,9 @@ import java.time.format.DateTimeFormatter;
 
 /**
  * A yearly sale window as inclusive month-days ("10-15" to "11-02"). A window whose start comes
- * after its end wraps the year (Réveillon: "12-26" to "01-06").
+ * after its end wraps the year. Each season in the catalog stays on sale for the whole month it
+ * belongs to (Natal: "12-01" to "12-31", Halloween: "10-01" to "10-31"): the door opens on the 1st
+ * and closes on the last day, not on the eve of the holiday.
  */
 public record SeasonWindow(MonthDay start, MonthDay end) {
 
