@@ -80,7 +80,7 @@ class ProfilePublicCacheTests {
 		when(repository.findById(any())).thenReturn(Optional.empty());
 
 		ReputationService reputation = mock(ReputationService.class);
-		when(reputation.countsFor(any())).thenReturn(new ReputationService.Counts(0, 0, 0, true, null));
+		when(reputation.countsFor(any())).thenReturn(new ReputationService.Counts(0, 0, 0, null));
 
 		SocialPostCountReader postCounts = mock(SocialPostCountReader.class);
 		when(postCounts.countByUser(any())).thenReturn(0);

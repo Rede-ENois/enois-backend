@@ -47,14 +47,38 @@ public class IdentityVerificationService {
 			return IdentityVerification.notVerified("ident_" + UUID.randomUUID().toString().replace("-", ""),
 				userId, clock.instant());
 		}
-		// Vinculacao vencida deixa de valer (expira na leitura, sem laudo externo).
-		if (existing.state() == IdentityVerificationStatus.VERIFIED && !existing.isValidAt(clock.instant())) {
+		// Tentativa aberta alem do prazo e cancelada na leitura; vinculacao vencida deixa de valer.
+		// As duas gravam o estado novo e usam a MESMA linha, entao a decisao sai daqui, uma vez so.
+		Instant agora = clock.instant();
+		if (existing.pendingBeyondWindow(agora)) {
+			IdentityVerification expirada = existing.transitionTo(IdentityVerificationStatus.EXPIRED, null, null, agora);
+			repository.save(expirada);
+			IdentityVerification cancelada = expirada.transitionTo(IdentityVerificationStatus.NOT_VERIFIED, null,
+				null, agora);
+			repository.save(cancelada);
+			return cancelada;
+		}
+		if (existing.state() == IdentityVerificationStatus.VERIFIED && !existing.isValidAt(agora)) {
 			IdentityVerification expired = existing.transitionTo(IdentityVerificationStatus.EXPIRED, null, null,
-				clock.instant());
+				agora);
 			repository.save(expired);
 			return expired;
 		}
 		return existing;
+	}
+
+	/**
+	 * Cancela a tentativa aberta que passou do prazo: sem desfecho em 24h, ela deixa de segurar a
+	 * conta em PENDING e a decisao volta a ser dela (iniciar outra). A conta NAO volta a verificar
+	 * nada sozinha — so um desfecho confirmado do provedor leva a VERIFIED.
+	 */
+	@Transactional
+	public IdentityVerification cancelPendingBeyondWindow(String userId) {
+		IdentityVerification atual = repository.findByUserId(userId).orElse(null);
+		if (atual == null || !atual.pendingBeyondWindow(clock.instant())) {
+			return atual;
+		}
+		return current(userId);
 	}
 
 	public boolean isVerified(String userId) {
@@ -97,6 +121,7 @@ public class IdentityVerificationService {
 			.orElseThrow(() -> new ApiException(503, "IDENTITY_PROVIDER_UNAVAILABLE",
 				"A verificacao de identidade ainda nao esta disponivel."));
 		IdentityVerification verification = current(userId);
+		// Passou do prazo: current() ja cancelou; nao vale mais consultar o provedor por ela.
 		if (verification.state() != IdentityVerificationStatus.PENDING || verification.attemptId() == null) {
 			return verification;
 		}
