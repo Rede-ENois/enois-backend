@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import com.socialcoisa.rede.notifications.application.port.out.NotificationRepository;
 import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationContext;
+import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 
 @Repository
 class NotificationPersistenceAdapter implements NotificationRepository {
@@ -40,12 +41,26 @@ class NotificationPersistenceAdapter implements NotificationRepository {
 	}
 
 	@Override
-	public List<Notification> findUnreadFirstByUserId(String userId, long offset, NotificationContext context,
-			int limit) {
-		return springData.unreadFirstPage(userId, context == null ? null : context.name(), limit, offset)
+	public List<Notification> findUnreadFirstByUserId(String userId, UnreadFirstCursor cursor,
+			NotificationContext context, int limit) {
+		return springData.unreadFirstPage(userId, context == null ? null : context.name(),
+				readOf(cursor), createdAtOf(cursor), idOf(cursor), limit)
 			.stream()
 			.map(NotificationJpaEntity::toDomain)
 			.toList();
+	}
+
+	/** Sem cursor (primeira página) a consulta recebe nulo e começa do início da ordem. */
+	private static Boolean readOf(UnreadFirstCursor cursor) {
+		return cursor == null ? null : cursor.read();
+	}
+
+	private static Instant createdAtOf(UnreadFirstCursor cursor) {
+		return cursor == null ? null : cursor.createdAt();
+	}
+
+	private static String idOf(UnreadFirstCursor cursor) {
+		return cursor == null ? null : cursor.id();
 	}
 
 	@Override
