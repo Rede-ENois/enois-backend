@@ -42,11 +42,20 @@ jobs:
     name: 🖥️ Host (${{ inputs.alvo }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Quem autoriza: o ambiente protegido, nao o nome de quem apertou o botao. `inputs.alvo` e uma
-    # lista fechada (`qa` ou `prod`), entao o nome do ambiente nao vem de texto livre. Cada um exige
-    # aprovacao de um owner da organizacao que nao seja quem disparou, vale so a partir da `main`, e
-    # nao tem bypass de administrador.
-    environment: acesso-host-${{ inputs.alvo }}
+    # SEM aprovacao manual: decisao expressa da mantenedora (2026-12-01), a mesma que libera o deploy
+    # de producao sem gate. Antes o job ficava no ambiente protegido `acesso-host-<alvo>`, com
+    # aprovacao de um owner que nao fosse quem disparou, e cada diagnostico esperava uma pessoa.
+    #
+    # O que continua contendo o risco, sem o portao humano:
+    #   - so roda por `workflow_dispatch` (o disparo e um ato explicito, e so quem tem escrita no
+    #     repositorio consegue);
+    #   - o alvo vem de lista fechada e a lista de `on.workflow_dispatch` so muda por PR revisado;
+    #   - o comando e quem dispara quem escreve, com o acesso que a mantenedora ja aprovou: `qa`
+    #     (endpoint 8), `prod` (11, backend), `front` (10) e `portainer` (a API, sem container);
+    #   - o container de acesso e efemero e sai sempre; a saida fica no log da run.
+    #
+    # Para voltar o portao: acrescentar `environment:` aqui e configurar os aprovadores do ambiente.
+    # 
     steps:
       - name: 🧱 Confirmar runner hospedado pelo GitHub
         run: |
