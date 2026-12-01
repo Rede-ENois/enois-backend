@@ -91,8 +91,8 @@ class CommunityPagePostTests {
 		String communityId = createCommunity(author, "Comunidade da pagina no limite");
 
 		// Acima do teto do campo: 400 com codigo proprio, nunca um 409 generico.
-		String html = "<div><p>" + "a".repeat(com.socialcoisa.rede.shared.html.SafeHtml.MAX_PAGE_HTML)
-			+ "</p></div>";
+		// Teto + 1: o corte e sobre o documento colado, e o maior documento saneado e o proprio teto.
+		String html = "a".repeat(com.socialcoisa.rede.shared.html.SafeHtml.MAX_PAGE_HTML + 1);
 
 		publishPage(author, communityId, html, "com-page-limit")
 			.andExpect(status().isBadRequest())
