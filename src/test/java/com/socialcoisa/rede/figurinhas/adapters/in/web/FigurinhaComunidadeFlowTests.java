@@ -36,9 +36,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 import com.socialcoisa.rede.figurinhas.application.FigurinhasComunidadeService;
-import com.socialcoisa.rede.identity.application.IdentityVerificationService;
-import com.socialcoisa.rede.identity.domain.IdentityVerification;
-import com.socialcoisa.rede.identity.domain.IdentityVerificationStatus;
 import com.socialcoisa.rede.media.application.MediaImageModerationService;
 import com.socialcoisa.rede.profile.application.ReputationService;
 import com.socialcoisa.rede.media.application.port.out.MediaObjectStore;
@@ -88,10 +85,6 @@ class FigurinhaComunidadeFlowTests {
 	@MockitoSpyBean
 	private ModeratorGuard moderatorGuard;
 
-	// O portão de envio: identidade verificada (aqui sempre) e reputação mínima (por teste).
-	@MockitoSpyBean
-	private IdentityVerificationService identity;
-
 	@MockitoBean
 	private ReputationService reputations;
 
@@ -105,16 +98,9 @@ class FigurinhaComunidadeFlowTests {
 		// A moderação segue as regras reais (admin ou moderador aprovado); o teste promove o
 		// moderador pelo endpoint do painel, como a produção faz.
 		// A reputação calculada (conta nova tem pouca) é a única parte simulada aqui: os cenários
-		// de envio precisam de conta identificada com reputação suficiente. A recusa por identidade
-		// e por reputação é de FigurinhaEnvioPolicyTests e dos testes no fim deste arquivo.
+		// de envio precisam de reputação suficiente. A recusa por reputação é de
+		// FigurinhaEnvioPolicyTests e dos testes no fim deste arquivo.
 		org.mockito.Mockito.when(reputations.reputationOf(anyString())).thenReturn(500);
-		org.mockito.Mockito.when(identity.current(anyString())).thenAnswer(chamada -> {
-			String userId = chamada.getArgument(0);
-			java.time.Instant agora = java.time.Instant.now();
-			IdentityVerification pendente = IdentityVerification.notVerified("verif-" + userId, userId, agora)
-				.transitionTo(IdentityVerificationStatus.PENDING, "didit", "sessao-teste", agora);
-			return pendente.transitionTo(IdentityVerificationStatus.VERIFIED, "didit", "sessao-teste", agora);
-		});
 	}
 
 	// ------------------------------------------------------------------ fluxo
@@ -512,7 +498,6 @@ class FigurinhaComunidadeFlowTests {
 			.andExpect(jsonPath("$.pode").value(false))
 			.andExpect(jsonPath("$.reputacao").value(99))
 			.andExpect(jsonPath("$.reputacaoMinima").value(100))
-			.andExpect(jsonPath("$.identidadeVerificada").value(true))
 			.andExpect(jsonPath("$.motivo").value("LOW_REPUTATION"));
 
 		org.mockito.Mockito.when(reputations.reputationOf(autor.userId())).thenReturn(100);
@@ -523,23 +508,18 @@ class FigurinhaComunidadeFlowTests {
 	}
 
 	@Test
-	void semIdentidadeVerificadaORecusaFalaDeIdentidade() throws Exception {
+	void soAReputacaoDecideOEnvioSemPedirIdentidadeCivil() throws Exception {
+		// Reputação alta basta: a verificação civil não é um requisito separado do envio.
 		TestAuthHelper.AuthSession autor = auth.authenticate("figsemid1");
-		org.mockito.Mockito.when(identity.current(autor.userId())).thenReturn(IdentityVerification.notVerified(
-			"verif-semid", autor.userId(), java.time.Instant.now()));
+		org.mockito.Mockito.when(reputations.reputationOf(autor.userId())).thenReturn(600);
 
 		mockMvc.perform(get("/figurinhas/envios/pode").header("X-Session-Token", autor.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.pode").value(false))
-			.andExpect(jsonPath("$.identidadeVerificada").value(false))
-			.andExpect(jsonPath("$.motivo").value("IDENTITY_REQUIRED"));
+			.andExpect(jsonPath("$.pode").value(true))
+			.andExpect(jsonPath("$.reputacao").value(600))
+			.andExpect(jsonPath("$.motivo").doesNotExist());
 
-		mockMvc.perform(post("/figurinhas/envios").header("X-Session-Token", autor.token())
-				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(Map.of("mimeType", "image/png", "size", 100))))
-			.andExpect(status().isForbidden())
-			.andExpect(jsonPath("$.code").value("REPUTACAO_INDISPONIVEL"))
-			.andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("identidade")));
+		enviar(autor, codigo(), "Reputação alta sem id civil", png(32, 32));
 	}
 
 	// ------------------------------------------------------------------ auxiliares
