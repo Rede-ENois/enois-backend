@@ -23,6 +23,7 @@ on:
           - qa
           - prod
           - front
+          - portainer
       comando:
         description: "Comando a executar no host (como root). Aceita múltiplas linhas."
         required: true
@@ -71,7 +72,15 @@ jobs:
               echo "endpoint=${EP}"                >> "$GITHUB_OUTPUT"
               echo "rotulo=enois-node2 (produção)"      >> "$GITHUB_OUTPUT"
               ;;
-            front)
+            portainer)
+              # Nao e um host: roda nesse runner, com as credenciais das actions, para exercitar a
+              # MESMA chamada que o deploy faz a API do Portainer (PUT /api/stacks/{id}). Os alvos
+              # de host so falam o socket do Docker e nao enxergam essa API.
+              EP=8
+              echo "endpoint=${EP}"                    >> "$GITHUB_OUTPUT"
+              echo "rotulo=api do Portainer"            >> "$GITHUB_OUTPUT"
+              echo "portainer=1"                       >> "$GITHUB_OUTPUT"
+              ;;
               # enois-node1: o host do FRONT de produção (stack 352). Ficava sem alvo aqui, então
               # uma queda do front público não tinha como ser medida pelo repositório — o `prod`
               # (endpoint 11, enois-node2) é o do backend.
@@ -87,6 +96,22 @@ jobs:
           echo "alvo=${ALVO} endpoint=${EP}"
         env:
           ALVO: ${{ inputs.alvo }}
+
+      - name: 🌐 Sondar a API do Portainer (sem container)
+        if: steps.alvo.outputs.portainer == '1'
+        env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          COMANDO: ${{ github.event.inputs.comando }}
+        run: |
+          set -uo pipefail
+          export PORTAINER_BASE_URL PORTAINER_API_KEY
+          echo "host=api do Portainer solicitante=${GITHUB_ACTOR} execucao=${GITHUB_RUN_ID}"
+          echo "--- comando ---"
+          printf '%s\n' "${COMANDO}"
+          echo "--- saida ---"
+          bash -c "${COMANDO}" || echo "::error::o comando terminou com codigo $?"
+          echo "--- fim ---"
 
       - name: 🐚 Abrir o container de acesso
         id: abrir
