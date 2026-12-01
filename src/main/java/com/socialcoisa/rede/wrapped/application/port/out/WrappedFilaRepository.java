@@ -12,12 +12,28 @@ import com.socialcoisa.rede.wrapped.domain.WrappedEstado;
  */
 public interface WrappedFilaRepository {
 
+	/** A posição de quem foi pedido pela leitura: na frente de toda a fila construída. */
+	long PRIMEIRA_POSICAO = -1;
+
 	/** Já existe a linha da conta no ano (em qualquer estado)? — para não reconstruir a fila. */
 	boolean existe(int ano, String userId);
 
 	/** Cria a linha PENDING na posição dada (inserção condicional: não sobrescreve existente). */
 	void inserirPendente(String userId, int ano, long posicao, int prioridade, int versaoAlgoritmo,
 			Instant agora);
+
+	/**
+	 * Põe na frente uma conta pedida pela leitura: entra como PENDING na posição
+	 * {@link #PRIMEIRA_POSICAO} (antes de toda a fila construída) e, se já estava pendente, sobe para
+	 * lá. Processada ({@code PROCESSING}) e concluída não mexem: nenhuma reserva é roubada.
+	 */
+	boolean inserirPedida(String userId, int ano, Instant agora);
+
+	/** Põe PENDING na posição da reserva vencida: quem foi pedido processa antes da fila inteira. */
+	int promoverPedidas(int ano);
+
+	/** A maior posição do ano (0 quando o ano ainda não tem fila); o novo lote entra depois dela. */
+	long ultimaPosicao(int ano);
 
 	/** Conta com resultado concluído (DONE)? */
 	boolean concluida(String userId, int ano);

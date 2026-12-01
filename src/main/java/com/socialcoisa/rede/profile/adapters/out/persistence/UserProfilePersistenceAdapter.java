@@ -374,6 +374,16 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 		return contas;
 	}
 
+	@Override
+	public boolean wrappedElegivel(String userId) {
+		Number n = (Number) em.createNativeQuery("select count(*) from users where id = :userId"
+				+ " and email_verified_at is not null and is_admin = false"
+				+ " and username not like 'removed-%' and email not like 'removed+%'")
+				.setParameter("userId", userId)
+				.getSingleResult();
+		return n != null && n.longValue() > 0;
+	}
+
 	/** {@code created_at} volta como {@code Timestamp} ou {@code LocalDateTime} (H2/MariaDB em modo local). */
 	private static java.time.Instant instante(Object valor) {
 		if (valor instanceof java.sql.Timestamp t) {

@@ -8,6 +8,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.socialcoisa.rede.wrapped.application.WrappedAgregador;
+import com.socialcoisa.rede.wrapped.application.port.out.WrappedContasRepository;
 import com.socialcoisa.rede.wrapped.application.port.out.WrappedFilaRepository;
 import com.socialcoisa.rede.wrapped.domain.WrappedEstado;
 
@@ -15,9 +17,11 @@ import com.socialcoisa.rede.wrapped.domain.WrappedEstado;
 class WrappedFilaJpaAdapter implements WrappedFilaRepository {
 
 	private final SpringDataWrappedJpaRepository jpa;
+	private final WrappedContasRepository contas;
 
-	WrappedFilaJpaAdapter(SpringDataWrappedJpaRepository jpa) {
+	WrappedFilaJpaAdapter(SpringDataWrappedJpaRepository jpa, WrappedContasRepository contas) {
 		this.jpa = jpa;
+		this.contas = contas;
 	}
 
 	@Override
@@ -30,6 +34,33 @@ class WrappedFilaJpaAdapter implements WrappedFilaRepository {
 	public void inserirPendente(String userId, int ano, long posicao, int prioridade, int versaoAlgoritmo,
 			Instant agora) {
 		jpa.inserirPendente(userId, ano, posicao, prioridade, versaoAlgoritmo, agora);
+	}
+
+	@Override
+	@Transactional
+	public boolean inserirPedida(String userId, int ano, Instant agora) {
+		// O pedido pode chegar antes da madrugada construir a fila: a prioridade é a credibilidade
+		// do momento, como na fila, e o insert condicional nunca casa duas vezes.
+		Integer prioridade = contas.credibilidade(userId);
+		if (prioridade == null) {
+			return false;
+		}
+		jpa.inserirPendente(userId, ano, WrappedFilaRepository.PRIMEIRA_POSICAO, prioridade,
+				WrappedAgregador.VERSAO_ALGORITMO, agora);
+		jpa.subirPedida(userId, ano, WrappedFilaRepository.PRIMEIRA_POSICAO, agora);
+		return true;
+	}
+
+	@Override
+	@Transactional
+	public int promoverPedidas(int ano) {
+		return jpa.promoverPedidas(ano, WrappedFilaRepository.PRIMEIRA_POSICAO);
+	}
+
+	@Override
+	public long ultimaPosicao(int ano) {
+		Long ultima = jpa.ultimaPosicao(ano);
+		return ultima == null ? 0 : ultima;
 	}
 
 	@Override
