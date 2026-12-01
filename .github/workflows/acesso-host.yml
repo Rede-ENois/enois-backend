@@ -81,6 +81,7 @@ jobs:
               echo "rotulo=api do Portainer"            >> "$GITHUB_OUTPUT"
               echo "portainer=1"                       >> "$GITHUB_OUTPUT"
               ;;
+            front)
               # enois-node1: o host do FRONT de produção (stack 352). Ficava sem alvo aqui, então
               # uma queda do front público não tinha como ser medida pelo repositório — o `prod`
               # (endpoint 11, enois-node2) é o do backend.
