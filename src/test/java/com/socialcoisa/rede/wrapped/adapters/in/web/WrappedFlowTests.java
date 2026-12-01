@@ -44,7 +44,7 @@ import tools.jackson.databind.ObjectMapper;
 class WrappedFlowTests {
 
 	private static final int ANO = 2026;
-	/** 27/12/2026, dentro da exibição (26/12 a 01/01): a leitura é exercitável. */
+	/** 27/12/2026, dentro da exibição (01/12 a 01/01): a leitura é exercitável. */
 	private static final Instant AGORA = Instant.parse("2026-12-27T17:00:00Z");
 
 	@TestConfiguration
@@ -90,7 +90,8 @@ class WrappedFlowTests {
 				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
 		var linha = fila.buscar(sessao.userId(), ANO).orElseThrow();
 		assertThat(linha.estado()).isEqualTo(WrappedEstado.PENDING);
-		assertThat(linha.posicao()).isEqualTo(WrappedFilaRepository.PRIMEIRA_POSICAO);
+		// Na frente de toda a fila; com outros pedidos no ano, cada novo entra antes do anterior.
+		assertThat(linha.posicao()).isLessThanOrEqualTo(WrappedFilaRepository.PRIMEIRA_POSICAO);
 		assertThat(fila.proximas(ANO, 1)).containsExactly(sessao.userId());
 	}
 
@@ -145,6 +146,18 @@ class WrappedFlowTests {
 	}
 
 	@Test
+	void osUltimosDiasDoAnoContam() throws Exception {
+		// Contagem cheia: 26 a 31/12 entram no ano (antes o corte era 25/12 23:59).
+		var sessao = autenticar();
+		publicarEm(sessao, "virada do ano", Instant.parse("2026-12-31T12:00:00Z"));
+		processar(sessao.userId());
+
+		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", sessao.token()))
+				.andExpect(status().isOk()).andExpect(jsonPath("status").value("READY"))
+				.andExpect(jsonPath("dadosInsuficientes").value(false));
+	}
+
+	@Test
 	void conteudoRemovidoNaoEntraNaRetrospectiva() throws Exception {
 		var sessao = autenticar();
 		publicarEm(sessao, "rust na producao", Instant.parse("2026-05-01T12:00:00Z"));
@@ -171,14 +184,35 @@ class WrappedFlowTests {
 	void pedidaAoClicarVaiNaFrenteDaFilaConstruida() throws Exception {
 		var vida = autenticar();
 		var nova = autenticar();
+		// A credibilidade entra na fila na hora em que ela é construída (a leitura e o pedido usam a
+		// coluna materializada, atualizada à noite), então a ordem da fila é fixada antes.
 		TestDatabase.updateReputation(vida.userId(), 900);
-		TestDatabase.updateReputation(nova.userId(), 10);
-		construtor.construir(ANO, Instant.now());
-		// A leitura da conta nova acontece depois da fila: ela entra como pedida, na frente.
+		TestDatabase.updateReputation(nova.userId(), 500);
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
+		// A leitura da conta nova acontece depois da fila: ela entra como pedida, na frente. E o
+		// pedido na frente do pedido: quem clicou depois vem primeiro.
+		var outra = autenticar();
 		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", nova.token()))
 				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
+		mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", outra.token()))
+				.andExpect(status().isOk()).andExpect(jsonPath("status").value("NOT_READY"));
 		var ordem = fila.proximas(ANO, 5000);
-		assertThat(ordem).contains(vida.userId(), nova.userId());
+		assertThat(ordem).contains(vida.userId(), nova.userId(), outra.userId());
+		assertThat(ordem.indexOf(outra.userId())).isLessThan(ordem.indexOf(nova.userId()));
+		assertThat(ordem.indexOf(nova.userId())).isLessThan(ordem.indexOf(vida.userId()));
+		// O worker só tem tempo de reservar tarde: ela fica PROCESSING, fora da lista de próximas.
+		int presa = jdbc.update("update wrapped_retrospectivas set estado = 'PROCESSING',"
+				+ " claim_expira_em = ? where user_id = ? and ano = ? and estado = 'PENDING'",
+				Instant.now().plus(java.time.Duration.ofMinutes(10)), nova.userId(), ANO);
+		assertThat(presa).isEqualTo(1);
+		assertThat(fila.proximas(ANO, 5000)).doesNotContain(nova.userId());
+		// A instância que reservou caiu: a promoção do worker devolve o pedido à fila na posição que
+		// ele guardava — à frente de toda a fila construída (a que pediu depois continua na frente).
+		assertThat(jdbc.update("update wrapped_retrospectivas set claim_expira_em = ?"
+				+ " where user_id = ? and ano = ? and estado = 'PROCESSING'",
+				Instant.now().minus(java.time.Duration.ofMinutes(1)), nova.userId(), ANO)).isEqualTo(1);
+		assertThat(service.promoverPedidas(ANO, Instant.now())).isEqualTo(1);
+		ordem = fila.proximas(ANO, 5000);
 		assertThat(ordem.indexOf(nova.userId())).isLessThan(ordem.indexOf(vida.userId()));
 	}
 
@@ -188,7 +222,7 @@ class WrappedFlowTests {
 		var baixa = autenticar();
 		TestDatabase.updateReputation(alta.userId(), 900);
 		TestDatabase.updateReputation(baixa.userId(), 10);
-		construtor.construir(ANO, Instant.now());
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
 
 		var ordem = fila.proximas(ANO, 5000);
 		assertThat(ordem).contains(alta.userId(), baixa.userId());
@@ -212,7 +246,7 @@ class WrappedFlowTests {
 	@Test
 	void reservaVencidaVoltaParaAFila() throws Exception {
 		var sessao = autenticar();
-		construtor.construir(ANO, Instant.now());
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
 
 		Instant agora = Instant.now();
 		assertThat(fila.reservar(sessao.userId(), ANO, agora.minusSeconds(120), agora.minusSeconds(60))).isTrue();
@@ -222,7 +256,7 @@ class WrappedFlowTests {
 	}
 
 	private void processar(String... userIds) {
-		construtor.construir(ANO, Instant.now());
+		construtor.construir(ANO, Instant.now().minus(java.time.Duration.ofMinutes(5)));
 		List<String> alvo = List.of(userIds);
 		int guarda = 0;
 		while (aguardando(alvo) && guarda++ < 5000) {

@@ -70,7 +70,7 @@ class WrappedWorker {
 			}
 			service.recuperarReservas(ano);
 			construtor.construirPendentes(ano, agora);
-			service.promoverPedidas(ano);
+			service.promoverPedidas(ano, agora);
 			processarLote(agora);
 		}
 		catch (RuntimeException erro) {
