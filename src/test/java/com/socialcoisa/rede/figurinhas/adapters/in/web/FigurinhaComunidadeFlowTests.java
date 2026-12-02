@@ -352,7 +352,36 @@ class FigurinhaComunidadeFlowTests {
 			.andExpect(jsonPath("$." + morto).value(org.hamcrest.Matchers.startsWith("/storage/")));
 	}
 
-	// ------------------------------------------------------------------ autor
+	@Test
+	void indiceResponde304QuandoOMapaNaoMudou() throws Exception {
+		TestAuthHelper.AuthSession autor = auth.authenticate("figindice2");
+		String codigo = codigo();
+		enviar(autor, codigo, "Do texto", png(32, 32));
+
+		MvcResult primeira = mockMvc.perform(get("/figurinhas/index").param("codigos", codigo))
+			.andExpect(status().isOk())
+			.andReturn();
+		String etag = primeira.getResponse().getHeader("ETag");
+		assertThat(etag).isNotBlank();
+		assertThat(primeira.getResponse().getContentAsString()).contains("/storage/");
+
+		// O navegador do post manda o ETag a cada carga: a mesma pergunta volta sem corpo.
+		MvcResult segunda = mockMvc.perform(get("/figurinhas/index").param("codigos", codigo)
+			.header("If-None-Match", etag))
+			.andExpect(status().isNotModified())
+			.andReturn();
+		assertThat(segunda.getResponse().getContentAsString()).isEmpty();
+		assertThat(segunda.getResponse().getHeader("ETag")).isEqualTo(etag);
+
+		// Mapa diferente, ETag diferente: o código sai daí e o texto volta a pedir o mapa.
+		MvcResult outra = mockMvc.perform(get("/figurinhas/index").param("codigos", "naoexiste" + codigo)
+			.header("If-None-Match", etag))
+			.andExpect(status().isOk())
+			.andReturn();
+		assertThat(outra.getResponse().getHeader("ETag")).isNotEqualTo(etag);
+	}
+
+// ------------------------------------------------------------------ autor
 
 	@Test
 	void autorRemoveAPropriaFigurinhaESoAPropria() throws Exception {

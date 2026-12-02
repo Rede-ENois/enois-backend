@@ -43,6 +43,8 @@ class MediaStorageProxyController {
 
 	/** Vazio quando o storage e o ImageKit (nao ha bucket para servir). */
 	private final ObjectProvider<MediaObjectStore> storeProvider;
+	/** A frente do storage para imagem/video pequeno: o bucket leva segundos por arquivo. */
+	private final com.socialcoisa.rede.media.application.MediaLeituraEmCache leituras;
 	private final MediaAssetRepository assets;
 	private final CurrentUserResolver currentUserResolver;
 	private final com.socialcoisa.rede.media.application.MediaMetadataSanitizer sanitizer;
@@ -56,7 +58,8 @@ class MediaStorageProxyController {
 	/** Leitura do documento enquanto as páginas ainda estão em análise. */
 	private final com.socialcoisa.rede.media.application.port.out.MediaPageSets pages;
 
-	MediaStorageProxyController(ObjectProvider<MediaObjectStore> storeProvider, MediaAssetRepository assets,
+	MediaStorageProxyController(ObjectProvider<MediaObjectStore> storeProvider,
+			com.socialcoisa.rede.media.application.MediaLeituraEmCache leituras, MediaAssetRepository assets,
 			CurrentUserResolver currentUserResolver,
 			com.socialcoisa.rede.media.application.MediaMetadataSanitizer sanitizer,
 			com.socialcoisa.rede.media.application.MediaImageModerationService imageModeration,
@@ -66,6 +69,7 @@ class MediaStorageProxyController {
 			com.socialcoisa.rede.media.application.MediaPageRenderService pageRender,
 			com.socialcoisa.rede.media.application.port.out.MediaPageSets pages) {
 		this.storeProvider = storeProvider;
+		this.leituras = leituras;
 		this.assets = assets;
 		this.currentUserResolver = currentUserResolver;
 		this.sanitizer = sanitizer;
@@ -112,7 +116,8 @@ class MediaStorageProxyController {
 		}
 		MediaObjectStore.StoredObject object;
 		try {
-			object = store().read(objectKey, range);
+			// Imagem pequena sai da memoria do pod depois da primeira vez; video e o resto vao ao bucket.
+			object = leituras.read(objectKey, range);
 		}
 		catch (RuntimeException missing) {
 			throw new ApiException(404, "MEDIA_NOT_FOUND", "Midia nao encontrada.");
