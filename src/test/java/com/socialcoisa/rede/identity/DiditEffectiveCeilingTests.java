@@ -19,13 +19,13 @@ import com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRe
 import com.socialcoisa.rede.identity.domain.IdentityVerification;
 
 /**
- * O teto que vale de verdade: o MENOR entre a contagem mensal e o orçamento.
- *
- * <p>Prod ficou com a contagem em 2.500 e o orçamento no padrão de US$ 10, e o teto real era ~30 —
- * o número grande não liberava nada. O serviço é montado à mão, com limites fixos: contagem alta
- * com orçamento baixo continua valendo o orçamento, e o orçamento do teto de 2.500 é o que deixa a
- * contagem valer.</p>
- */
+	* O teto que vale de verdade: o MENOR entre a contagem mensal e o orçamento.
+	*
+	* <p>Prod ficou com a contagem em 2.500 e o orçamento no padrão de US$ 10, e o teto real era ~30 —
+	* o número grande não liberava nada. O serviço é montado à mão, com limites fixos: contagem alta
+	* com orçamento baixo continua valendo o orçamento, e o orçamento do teto de 2.500 é o que deixa a
+	* contagem valer.</p>
+	*/
 class DiditEffectiveCeilingTests {
 
 	private static DiditCapacityService servico(int contagem, String orcamento, int iniciados) {
