@@ -134,9 +134,11 @@ public interface UserProfileRepository {
 
 	/**
 	 * A página de contas reais para a retrospectiva anual (Énóis Wrapped): e-mail verificado, não
-	 * administradora, não removida (username {@code removed-*}) e não excluída (e-mail anonimizado).
-	 * Devolve id, a reputação materializada e a data de criação — só o que a fila precisa, sem
-	 * carregar o perfil. Ordem estável por id; nulo começa do início.
+	 * removida (username {@code removed-*}) e não excluída (e-mail anonimizado). Conta de
+	 * administração TAMBÉM entra: ela é uma pessoa da rede como as outras, e a retrospectiva é do
+	 * histórico dela — a função administrativa não aparece na retrospectiva, porque a análise só lê
+	 * o que a conta viveu. Devolve id, a reputação materializada e a data de criação — só o que a
+	 * fila precisa, sem carregar o perfil. Ordem estável por id; nulo começa do início.
 	 */
 	List<WrappedAccount> wrappedAccounts(String afterId, int limit);
 
