@@ -94,9 +94,9 @@ class ScheduledPostController {
 	}
 
 	private static View view(ScheduledPost post) {
-		return new View(post.id(), post.type().name(), post.content(), post.pageHtml(), post.communityId(),
-			post.topic(), post.scheduledAt().toString(), post.createdAt().toString(), post.lastError(),
-			post.attempts());
+		return new View(post.id(), post.type().name(), post.content(), post.pageHtml(), post.articleBody(),
+			post.communityId(), post.topic(), post.pollOptions(), post.mediaIds() == null ? 0 : post.mediaIds().size(),
+			post.scheduledAt().toString(), post.createdAt().toString(), post.lastError(), post.attempts());
 	}
 
 	record ScheduleRequest(String type, String content, String pageHtml, String articleBody, List<String> tags,
@@ -104,7 +104,10 @@ class ScheduledPostController {
 			List<String> pollOptions, String scheduledAt) {
 	}
 
-	record View(String id, String type, String content, String pageHtml, String communityId, String topic,
-			String scheduledAt, String createdAt, String lastError, int attempts) {
+	// A pessoa confere o agendado antes da hora marcada (#1194): o que vai ao ar, não só o resumo.
+	// O anexo viaja como contagem — o arquivo em si não volta para o compositor.
+	record View(String id, String type, String content, String pageHtml, String articleBody, String communityId,
+			String topic, List<String> pollOptions, int mediaCount, String scheduledAt, String createdAt,
+			String lastError, int attempts) {
 	}
 }
