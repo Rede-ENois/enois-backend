@@ -352,10 +352,10 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 			int limit) {
 		var query = em.createNativeQuery(afterId == null
 			? "select id, reputation, created_at from users where email_verified_at is not null"
-				+ " and is_admin = false and username not like 'removed-%' and email not like 'removed+%'"
+				+ " and username not like 'removed-%' and email not like 'removed+%'"
 				+ " order by id limit :limit"
 			: "select id, reputation, created_at from users where email_verified_at is not null"
-				+ " and is_admin = false and username not like 'removed-%' and email not like 'removed+%'"
+				+ " and username not like 'removed-%' and email not like 'removed+%'"
 				+ " and id > :afterId order by id limit :limit")
 			.setParameter("limit", limit);
 		if (afterId != null) {
@@ -374,7 +374,7 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 	@Override
 	public boolean wrappedElegivel(String userId) {
 		Number n = (Number) em.createNativeQuery("select count(*) from users where id = :userId"
-				+ " and email_verified_at is not null and is_admin = false"
+				+ " and email_verified_at is not null"
 				+ " and username not like 'removed-%' and email not like 'removed+%'")
 				.setParameter("userId", userId)
 				.getSingleResult();
