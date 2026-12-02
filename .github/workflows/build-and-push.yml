@@ -1070,8 +1070,16 @@ jobs:
           # 2026-12-02). Antes vinha de `vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT`, que nunca foi
           # criada — o deploy caía no padrão de 25. Fixo aqui de propósito: um valor que não aparece
           # em lugar nenhum do repositório foi justamente o que deixou o teto baixo sem ninguém ver.
-          # O teto DIÁRIO (30) continua na tabela `didit_release_settings`, ajustável pela admin.
+          # O teto DIÁRIO (30) mora na coluna `daily_limit` de `didit_release_settings`: é estável
+          # e coluna de tabela, não existe campo no painel para mudá-lo.
+          #
+          # O teto EFETIVO é o menor entre a contagem e o orçamento (DiditCapacityService.remaining):
+          # com o orçamento no padrão (US$ 10) o teto de 2.500 pararia em ~30, sem efeito nenhum. O
+          # orçamento sobe junto, com a mesma conta do teto: 2.500 × US$ 0,33 = US$ 825, e US$ 850
+          # deixa folga para um reajuste de preço sem apagar a liberação. Preço acima de US$ 0,34
+          # vira o teto: 2.500 verificações custariam mais que o orçamento.
           PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
+          PROD_DIDIT_MONTHLY_BUDGET_USD: "850.00"
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
@@ -1224,6 +1232,9 @@ jobs:
                 # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
                 # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25).
                 DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25}"
+                # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
+                # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
+                DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD:-10.00}"
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"
