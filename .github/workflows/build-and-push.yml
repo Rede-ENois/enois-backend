@@ -1065,9 +1065,13 @@ jobs:
           PROD_DIDIT_API_KEY: ${{ secrets.QA_DIDIT_SANDBOX_API_KEY }}
           PROD_DIDIT_WORKFLOW_ID: ${{ secrets.QA_DIDIT_WORKFLOW_ID }}
           PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.QA_DIDIT_WEBHOOK_SECRET }}
-          # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta. Vazios
-          # caem no padrão do application.properties (25 verificações / US$ 10,00).
-          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: ${{ vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT }}
+          # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta.
+          # Teto mensal de produção fixado em 2.500 verificações (decisão da dona do projeto,
+          # 2026-12-02). Antes vinha de `vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT`, que nunca foi
+          # criada — o deploy caía no padrão de 25. Fixo aqui de propósito: um valor que não aparece
+          # em lugar nenhum do repositório foi justamente o que deixou o teto baixo sem ninguém ver.
+          # O teto DIÁRIO (30) continua na tabela `didit_release_settings`, ajustável pela admin.
+          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
