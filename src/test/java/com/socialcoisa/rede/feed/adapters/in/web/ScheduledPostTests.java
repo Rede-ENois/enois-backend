@@ -232,6 +232,28 @@ class ScheduledPostTests {
 			.andExpect(status().isCreated());
 	}
 
+	@Test
+	void aListaTrazOQueVaiAoArParaAConferenciaAntesDaHoraMarcada() throws Exception {
+		var owner = auth.authenticate("user_sched_detalhe");
+		Map<String, Object> page = Map.of("topic", "TECNOLOGIA", "type", "PAGE",
+			"pageHtml", "<h1>Minha página</h1>", "scheduledAt", Instant.now().plusSeconds(600).toString());
+		mockMvc.perform(post("/feed/scheduled")
+				.header("X-Session-Token", owner.token())
+				.header("Idempotency-Key", "sched-detalhe-page")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(page)))
+			.andExpect(status().isCreated());
+		schedulePoll(owner, "sched-detalhe-poll", "Enquete agendada", List.of("A", "B"),
+			Instant.now().plusSeconds(900));
+
+		mockMvc.perform(get("/feed/scheduled").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.type == 'PAGE')].pageHtml").value("<h1>Minha página</h1>"))
+			.andExpect(jsonPath("$[?(@.type == 'PAGE')].mediaCount").value(0))
+			.andExpect(jsonPath("$[?(@.type == 'POLL')].pollOptions[0]").value("A"))
+			.andExpect(jsonPath("$[?(@.type == 'POLL')].pollOptions[1]").value("B"));
+	}
+
 	private String schedulePoll(TestAuthHelper.AuthSession session, String key, String content, List<String> options,
 			Instant quando) throws Exception {
 		Map<String, Object> body = Map.of("topic", "TECNOLOGIA", "type", "POLL", "content", content,
