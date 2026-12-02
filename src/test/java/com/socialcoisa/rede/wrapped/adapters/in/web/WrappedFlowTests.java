@@ -68,6 +68,8 @@ class WrappedFlowTests {
 	private WrappedFilaConstrutor construtor;
 	@Autowired
 	private WrappedFilaRepository fila;
+	@Autowired
+	private com.socialcoisa.rede.profile.application.port.out.UserProfileRepository perfis;
 
 	@Test
 	void endpointExigeSessao() throws Exception {
@@ -96,28 +98,30 @@ class WrappedFlowTests {
 	}
 
 	@Test
-	void contaForaDoPublicoNaoEntraNaFila() throws Exception {
-		// O endpoint e a fila usam a MESMA lista: uma conta de teste promovida a admin pelo banco
-		// deixa de ser elegível, e a leitura dela não cria linha. (O cadastro com o e-mail da
-		// equipe deixaria admin para a suíte toda — o banco é compartilhado.)
+	void administracaoVemRetrospectivaComoQualquerContaSemFuncaoAdministrativa() throws Exception {
+		// Conta de administração é uma pessoa da rede: entra na fila e vê a retrospectiva do próprio
+		// histórico. O que NÃO pode aparecer é a função administrativa — a análise só lê o que a
+		// conta viveu (posts, reações, comunidades), nunca dados de moderação.
 		var sessao = autenticar();
 		try {
 			jdbc.update("update users set is_admin = true where id = ?", sessao.userId());
-			assertThat(perfis.wrappedElegivel(sessao.userId())).isFalse();
-			mockMvc.perform(get("/wrapped/2026").header("X-Session-Token", sessao.token()))
-					.andExpect(status().isOk()).andExpect(jsonPath("status").value("NAO_ELEGIVEL"));
-			assertThat(fila.buscar(sessao.userId(), ANO)).isEmpty();
-			construtor.construirPendentes(ANO, Instant.now());
-			assertThat(fila.buscar(sessao.userId(), ANO)).isEmpty();
+			publicarEm(sessao, "programacao de java", Instant.parse("2026-03-10T15:00:00Z"));
+			assertThat(perfis.wrappedElegivel(sessao.userId())).isTrue();
+			assertThat(perfis.wrappedAccounts(null, 5_000)).extracting(a -> a.userId())
+					.contains(sessao.userId());
+			processar(sessao.userId());
+
+			String json = retrospectiva(sessao);
+			assertThat(json).contains("programacao de java");
+			for (String proibido : List.of("admin", "moderacao", "moderation", "denuncia", "report")) {
+				assertThat(json.toLowerCase()).doesNotContain(proibido);
+			}
 		}
 		finally {
-			// A conta volta ao que era: o Wrapped foi entregue pronto e o status é só dela.
+			// A conta volta ao que era: o banco é compartilhado com a suíte.
 			jdbc.update("update users set is_admin = false where id = ?", sessao.userId());
 		}
 	}
-
-	@Autowired
-	private com.socialcoisa.rede.profile.application.port.out.UserProfileRepository perfis;
 
 	@Test
 	void isolamentoCadaContaVeSoOProprioHistorico() throws Exception {
