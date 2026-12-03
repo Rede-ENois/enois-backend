@@ -179,6 +179,55 @@ class S3MultipartTests {
 		assertThat(recusa.getResponse().getContentAsString()).contains("EntityTooSmall");
 	}
 
+	/**
+	 * A recusa do `Complete` é a que o cliente vê depois de enviar todos os bytes (#1105): em JSON do
+	 * Control Plane o SDK não lê o `Code` e refaz o upload inteiro. Toda recusa desta rota sai em XML,
+	 * inclusive o `PartNumber` que não é número.
+	 */
+	@Test
+	void complete_multipart_recusa_em_xml_e_nao_em_json() throws Exception {
+		String chave = "outros/%s.bin".formatted(sufixo());
+		String uploadId = abrir(chave);
+		// A 1 é grande de propósito: a recusa testada é a da parte faltando, não a do tamanho.
+		enviarParte(chave, uploadId, 1, bytes('c', 6 * 1024 * 1024));
+		enviarParte(chave, uploadId, 2, "fim".getBytes(StandardCharsets.UTF_8));
+
+		// A última parte pode ser curta: o Complete aceita.
+		var curta = concluirRecusando(chave, uploadId, xmlDePartes(1, 2));
+		assertThat(curta.getResponse().getStatus()).isEqualTo(200);
+
+		// Outro upload: o anterior já foi concluído, e upload que já terminou responde NoSuchUpload.
+		String outroUpload = abrir(chave);
+		var ausente = concluirRecusando(chave, outroUpload, xmlDePartes(1, 5));
+		assertThat(ausente.getResponse().getStatus()).isIn(400, 404);
+		assertarXmlDoS3(ausente.getResponse(), "InvalidPart");
+
+		var semUpload = concluirRecusando(chave, "nao-existe", xmlDePartes(1));
+		assertThat(semUpload.getResponse().getStatus()).isIn(400, 404);
+		assertarXmlDoS3(semUpload.getResponse(), "NoSuchUpload");
+
+		var numeroIlegivel = "<CompleteMultipartUpload><Part><PartNumber>abc</PartNumber></Part>"
+			+ "</CompleteMultipartUpload>";
+		String uploadDoMalformado = abrir(chave);
+		var malformado = concluirRecusando(chave, uploadDoMalformado, numeroIlegivel);
+		assertThat(malformado.getResponse().getStatus()).isEqualTo(400);
+		assertarXmlDoS3(malformado.getResponse(), "MalformedXML");
+	}
+
+	private void assertarXmlDoS3(org.springframework.mock.web.MockHttpServletResponse resposta, String codigo)
+			throws Exception {
+		String corpo = resposta.getContentAsString();
+		assertThat(resposta.getContentType()).as(corpo).startsWith("application/xml");
+		assertThat(corpo).as("o Code do S3").startsWith("<?xml").contains("<Code>" + codigo + "</Code>")
+			.doesNotContain("\"code\"");
+	}
+
+	private org.springframework.test.web.servlet.MvcResult concluirRecusando(String chave, String uploadId, String xml)
+			throws Exception {
+		return mockMvc.perform(assinar(post("/s3/" + bucket + "/" + chave).param("uploadId", uploadId),
+			shaDe(xml)).contentType("application/xml").content(xml)).andReturn();
+	}
+
 	@Test
 	void antes_da_conclusao_a_chave_nao_existe_no_catalogo() throws Exception {
 		String chave = "outros/%s.bin".formatted(sufixo());
