@@ -35,7 +35,10 @@ public final class ContentTaxonomy {
 		// mergeada); sem ele aqui o publish recusa com INVALID_TOPIC.
 		// Ampliação (2026-11-17): nichos que as pessoas pediram para publicar e filtrar.
 		"DESABAFO", "MEIO_AMBIENTE", "ANIMAIS", "CULINARIA", "JARDINAGEM", "ARTESANATO",
-		"HISTORIA", "FILOSOFIA", "IDIOMAS");
+		"HISTORIA", "FILOSOFIA", "IDIOMAS",
+		// Pedido da comunidade (#1304): o front já oferece o rótulo no compositor; sem ele aqui
+		// o publish recusa com INVALID_TOPIC.
+		"CIBERSEGURANCA");
 	/** Os oito originais, para não reclassificar nada que já existe. */
 	public static final List<String> ORIGINAL_TOPICS = List.of(
 		"TECNOLOGIA", "ENGENHARIA", "DESIGN", "PRODUTO", "LIDERANCA", "CARREIRA", "FREELANCE", "OUTROS");
