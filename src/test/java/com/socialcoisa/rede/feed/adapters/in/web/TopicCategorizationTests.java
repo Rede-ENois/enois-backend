@@ -89,11 +89,12 @@ class TopicCategorizationTests {
 	/**
 	 * Ampliação de 2026-11-17: os nichos novos (meio ambiente, animais, culinária...) precisam
 	 * nascer válidos dos dois lados — o app oferece no compositor, a API aceita no publish.
+	 * CIBERSEGURANCA entrou pela #1304, junto com o rótulo no front.
 	 */
 	@Test
 	void expandedTopicsAreAccepted() throws Exception {
 		for (String topic : List.of("MEIO_AMBIENTE", "ANIMAIS", "CULINARIA", "JARDINAGEM",
-				"ARTESANATO", "HISTORIA", "FILOSOFIA", "IDIOMAS")) {
+				"ARTESANATO", "HISTORIA", "FILOSOFIA", "IDIOMAS", "CIBERSEGURANCA")) {
 			String postId = publish(topic, "Post com o assunto " + topic + ".");
 			mockMvc.perform(get("/feed/posts/" + postId))
 				.andExpect(status().isOk())
