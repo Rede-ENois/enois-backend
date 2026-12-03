@@ -192,8 +192,9 @@ class S3MultipartTests {
 		enviarParte(chave, uploadId, 1, bytes('c', 6 * 1024 * 1024));
 		enviarParte(chave, uploadId, 2, "fim".getBytes(StandardCharsets.UTF_8));
 
-		var pequena = concluirRecusando(chave, uploadId, xmlDePartes(1, 2));
-		assertThat(pequena.getResponse().getStatus()).isEqualTo(200);
+		// A última parte pode ser curta: o Complete aceita.
+		var curta = concluirRecusando(chave, uploadId, xmlDePartes(1, 2));
+		assertThat(curta.getResponse().getStatus()).isEqualTo(200);
 
 		// Outro upload: o anterior já foi concluído, e upload que já terminou responde NoSuchUpload.
 		String outroUpload = abrir(chave);
