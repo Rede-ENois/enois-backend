@@ -1,7 +1,6 @@
 package com.socialcoisa.rede.network.adapters.in.web;
 
 import java.io.IOException;
-import java.util.List;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.Ordered;
@@ -43,17 +42,17 @@ class S3OptionsFilter extends OncePerRequestFilter {
 
 	/**
 	 * O controller entra por {@link ObjectProvider}: um filtro de servlet nasce quando o Tomcat sobe,
-	 * antes do contexto completar. Puxar o {@link S3GatewayController} no construtor arrastava a
+	 * antes do contexto completar. Puxar o {@link S3ObjectController} no construtor arrastava a
 	 * cadeia do gateway até o {@code EntityManager} — que nesse instante ainda não existe — e o
 	 * container morria no boot, sem uma requisição sequer (a armadilha já vista neste repositório
 	 * com o {@link com.socialcoisa.rede.shared.web.AdminAccessBaselineFilter}). O controller é
 	 * resolvido na hora da requisição, quando a cadeia pode ser montada.
 	 */
-	private final ObjectProvider<S3GatewayController> gateway;
+	private final ObjectProvider<S3ObjectController> gateway;
 
 	private final UrlPathHelper paths = new UrlPathHelper();
 
-	S3OptionsFilter(ObjectProvider<S3GatewayController> gateway) {
+	S3OptionsFilter(ObjectProvider<S3ObjectController> gateway) {
 		this.gateway = gateway;
 	}
 
@@ -73,7 +72,7 @@ class S3OptionsFilter extends OncePerRequestFilter {
 		}
 		String metodo = request.getMethod();
 		if (HttpMethod.OPTIONS.matches(metodo)) {
-			S3GatewayController controller = gateway.getIfAvailable();
+			S3ObjectController controller = gateway.getIfAvailable();
 			if (controller == null) {
 				// Sem o controller não há rota de gateway: deixa a resposta para quem atende.
 				chain.doFilter(request, response);
@@ -100,7 +99,7 @@ class S3OptionsFilter extends OncePerRequestFilter {
 		response.setStatus(405);
 		response.setHeader("Allow", ALLOW_DA_ROTA);
 		response.setContentType("application/xml; charset=utf-8");
-		response.getWriter().write(S3GatewayController.errorXml("MethodNotAllowed",
+		response.getWriter().write(S3GatewaySupport.errorXml("MethodNotAllowed",
 			"O metodo " + metodo + " nao e suportado nesta rota do gateway.", caminho));
 	}
 
