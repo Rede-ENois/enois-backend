@@ -75,6 +75,7 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 	private final com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes;
 	private final java.time.Clock clock;
 	private final com.socialcoisa.rede.shared.birthday.DiaDoNascimento aniversarios;
+	private final com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository profilePins;
 
 	private static final Instant DEFAULT_BEFORE = Instant.parse("9999-12-31T23:59:59Z");
 
@@ -111,7 +112,9 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 			com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate,
 			com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository identityVerifications,
 			com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes,
-			java.time.Clock clock) {
+			java.time.Clock clock,
+			com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository profilePins) {
+		this.profilePins = profilePins;
 		this.doacoes = doacoes;
 		this.clock = clock;
 		this.mediaSummaries = mediaSummaries;
@@ -284,18 +287,6 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 
 		List<Post> page = visible.stream().limit(limit).toList();
 
-		List<PostView> enriched = enrich(page, query.viewerId());
-		UserProfile ownerProfile = userProfileRepository.findById(authorId).orElse(null);
-		if (ownerProfile != null && !repostedIds.isEmpty()) {
-			enriched = enriched.stream()
-				.map(v -> repostedSet.contains(v.id()) && !v.authorId().equals(authorId)
-					? v.withRepostedBy(new PostView.RepostedByView(
-						ownerProfile.displayWithNickname(), ownerProfile.username(), ownerProfile.avatar(),
-						repostDates.get(v.id())))
-					: v)
-				.toList();
-		}
-
 		// Cursor: quando a pagina filtrada esvazia mas a janela encheu, usa o ultimo
 		// item da janela de origem como cursor pra continuar buscando na proxima pagina.
 		Instant lastPageDate = page.isEmpty() ? null
@@ -313,6 +304,41 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 			// ALL: comportamento original.
 			nextCursor = page.size() == limit && lastPageDate != null
 				? cursorCodec.encode(lastPageDate) : null;
+		}
+
+		List<PostView> enriched = enrich(page, query.viewerId());
+		UserProfile ownerProfile = userProfileRepository.findById(authorId).orElse(null);
+		if (ownerProfile != null && !repostedIds.isEmpty()) {
+			enriched = enriched.stream()
+				.map(v -> repostedSet.contains(v.id()) && !v.authorId().equals(authorId)
+					? v.withRepostedBy(new PostView.RepostedByView(
+						ownerProfile.displayWithNickname(), ownerProfile.username(), ownerProfile.avatar(),
+						repostDates.get(v.id())))
+					: v)
+				.toList();
+		}
+		String fixadoId = profilePins.findPostId(new UserId(authorId)).orElse(null);
+		java.util.Optional<PostView> naPagina = fixadoId == null ? java.util.Optional.empty()
+			: enriched.stream().filter(v -> fixadoId.equals(v.id())).findFirst();
+		if (naPagina.isPresent()) {
+			// Na primeira página o fixado abre o perfil, fora da ordem cronológica (#1139 do app). Nas
+			// seguintes ele é só marcado: puxar de novo repetiria o topo e bagunçaria o cursor.
+			if (query.primeiraPagina()) {
+				PostView fixado = naPagina.get().withPinned(true);
+				List<PostView> comTopo = new java.util.ArrayList<>();
+				comTopo.add(fixado);
+				for (PostView view : enriched) {
+					if (!fixado.id().equals(view.id())) comTopo.add(view);
+				}
+				return new FeedPage(comTopo, nextCursor);
+			}
+			return new FeedPage(enriched.stream().map(v -> v.id().equals(fixadoId) ? v.withPinned(true) : v).toList(),
+				nextCursor);
+		}
+		if (fixadoId != null && query.primeiraPagina() && tab == ProfileTab.ALL) {
+			// Fora da janela (post antigo): lido à parte e anexado ao topo. O cursor continua o da
+			// página, senão a próxima repetiria item. Nas abas filtradas fica de fora — não é daquela aba.
+			return new FeedPage(prependPinned(enriched, fixadoId, query.viewerId()), nextCursor);
 		}
 		return new FeedPage(enriched, nextCursor);
 	}
@@ -580,6 +606,26 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 		List<Post> posts = postRepository.findActiveCorporateByAuthor(
 			new com.socialcoisa.rede.feed.domain.UserId(profile.userId()), before, limit);
 		return page(enrich(posts, viewer), posts, limit);
+	}
+
+	/**
+	 * O fixado no topo, lido e enriquecido como o resto da página. Se ele saiu do ar (apagado,
+	 * arquivado, transformado em página) desde a fixação, o topo volta vazio: o perfil não quebra por
+	 * uma fixação que a pessoa mesma desfez ao editar o post.
+	 */
+	private List<PostView> prependPinned(List<PostView> page, String pinnedId, UserId viewerId) {
+		List<Post> pinnedPost = postRepository.findById(new PostId(pinnedId))
+			.filter(Post::isActive)
+			.filter(p -> p.type() != PostType.PAGE && p.type() != PostType.BLOG && p.channelId() == null)
+			.<List<Post>>map(List::of)
+			.orElse(List.of());
+		List<PostView> pinnedView = enrich(pinnedPost, viewerId);
+		if (pinnedView.isEmpty()) return page;
+		PostView view = pinnedView.getFirst().withPinned(true);
+		List<PostView> withTop = new java.util.ArrayList<>();
+		withTop.add(view);
+		withTop.addAll(page);
+		return withTop;
 	}
 
 	private List<PostView> enrich(List<Post> posts, UserId currentUserId) {

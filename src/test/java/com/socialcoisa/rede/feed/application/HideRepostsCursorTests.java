@@ -60,7 +60,7 @@ class HideRepostsCursorTests {
 		polls, reposts, media, mock(com.socialcoisa.rede.shared.sanctions.SanctionGateReader.class),
 		mock(com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository.class),
 		mock(com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository.class),
-		java.time.Clock.systemUTC());
+		java.time.Clock.systemUTC(), mock(com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository.class));
 
 	private static final UserId READER = new UserId("synthetic_reader");
 	private static final Instant NEWEST = Instant.parse("2030-01-01T12:00:00Z");
