@@ -475,9 +475,9 @@ class S3GatewayTests {
 		// `PENDING` antes.
 		StorageObject emCurso = StorageObject.current("s3o_x", bucket, "condicional/em-curso.txt", "text/plain",
 				null, null, StorageObjectState.PENDING, "u1", Instant.now(), Instant.now(), null);
-		assertThat(S3GatewayController.etagNaLista("\"" + etagDaChave + "\"", emCurso))
+		assertThat(S3ObjectDiagnostics.etagNaLista("\"" + etagDaChave + "\"", emCurso))
 				.as("o PENDING em curso nao tem ETag: a comparacao nao pode casar").isFalse();
-		assertThat(S3GatewayController.etagNaLista("*", emCurso)).as("o asterisco vale para qualquer estado").isTrue();
+		assertThat(S3ObjectDiagnostics.etagNaLista("*", emCurso)).as("o asterisco vale para qualquer estado").isTrue();
 
 		MockHttpServletRequestBuilder ifNoneMatchCerto = put("/s3/" + bucket + "/condicional/livre.txt")
 				.content("troca".getBytes(StandardCharsets.UTF_8)).contentType("text/plain")
@@ -1048,7 +1048,7 @@ class S3GatewayTests {
 		};
 		pedido.setContent(corpo);
 
-		S3GatewayController.drenarCorpo(pedido);
+		S3GatewaySupport.drenarCorpo(pedido);
 
 		assertThat(lidos.get()).as("o corpo inteiro tem que sair do fluxo de entrada").isEqualTo(corpo.length);
 	}
@@ -1952,29 +1952,36 @@ class S3GatewayTests {
 	 * <p>Ficam de fora os nomes com {@code DELETE} próprio ({@code ?delete}, do
 	 * {@code DeleteObjects}, e todo mapeamento com {@code method = DELETE}), e os de objeto
 	 * ({@code /{bucket}/{*key}}), que têm outra lista de recusa.</p>
+	 *
+	 * <p>A varredura cobre as classes do gateway que declaram rota de bucket: o {@code ?versioning},
+	 * o {@code ?lifecycle} e os {@code ?uploads}/{@code ?versions} são despachados pelo
+	 * controller de versão e pelo de multipart, e ler só a classe do bucket deixaria a guarda
+	 * verde com três nomes fora do teste.</p>
 	 */
 	private static List<String> subrecursosDeBucketDaRota() {
 		var nomes = new TreeSet<String>();
-		for (var metodo : S3GatewayController.class.getDeclaredMethods()) {
-			for (var anotacao : metodo.getDeclaredAnnotations()) {
-				// A forma do mapeamento vem do atributo da PRÓPRIA anotação (`@GetMapping`,
-				// `@RequestMapping`). Lida pelo método (`MergedAnnotations.from(metodo)`), o Spring
-				// para na primeira meta-anotação e os `@GetMapping` do bucket somem: medido, a
-				// derivação achava só `lifecycle`, `versioning` e `delete`.
-				String[] valores = atributo(anotacao, "value");
-				String[] parametros = atributo(anotacao, "params");
-				Object[] metodos = (Object[]) atributoOu(anotacao, "method", new Object[0]);
-				if (valores.length == 0) {
-					continue;
-				}
-				if (Arrays.stream(metodos).anyMatch(m -> "DELETE".equals(m.toString()))
-						|| Arrays.stream(valores).noneMatch("/{bucket}"::equals)) {
-					continue;
-				}
-				for (String param : parametros) {
-					String nome = param.replace("=", "").trim();
-					if (!nome.isEmpty()) {
-						nomes.add(nome);
+		for (var classe : List.of(S3BucketController.class, S3VersionController.class, S3MultipartController.class)) {
+			for (var metodo : classe.getDeclaredMethods()) {
+				for (var anotacao : metodo.getDeclaredAnnotations()) {
+					// A forma do mapeamento vem do atributo da PRÓPRIA anotação (`@GetMapping`,
+					// `@RequestMapping`). Lida pelo método (`MergedAnnotations.from(metodo)`), o Spring
+					// para na primeira meta-anotação e os `@GetMapping` do bucket somem: medido, a
+					// derivação achava só `lifecycle`, `versioning` e `delete`.
+					String[] valores = atributo(anotacao, "value");
+					String[] parametros = atributo(anotacao, "params");
+					Object[] metodos = (Object[]) atributoOu(anotacao, "method", new Object[0]);
+					if (valores.length == 0) {
+						continue;
+					}
+					if (Arrays.stream(metodos).anyMatch(m -> "DELETE".equals(m.toString()))
+							|| Arrays.stream(valores).noneMatch("/{bucket}"::equals)) {
+						continue;
+					}
+					for (String param : parametros) {
+						String nome = param.replace("=", "").trim();
+						if (!nome.isEmpty()) {
+							nomes.add(nome);
+						}
 					}
 				}
 			}
@@ -3812,7 +3819,7 @@ class S3GatewayTests {
 			headers.put("host", "localhost");
 			headers.put("x-amz-content-sha256", shaVazio());
 			headers.put("x-amz-date", amzDate);
-			var req = new SigV4Verifier.Request("GET", uri.substring(S3GatewayController.PREFIX.length()),
+			var req = new SigV4Verifier.Request("GET", uri.substring(S3GatewaySupport.PREFIX.length()),
 					java.util.Map.of(), headers, shaVazio());
 			var parsed = new SigV4Verifier.Parsed(accessKey, e[0], e[1], "host;x-amz-content-sha256;x-amz-date", "");
 			String sig = SigV4Verifier.signature(req, parsed, SECRET, amzDate.substring(0, 8));
@@ -3912,7 +3919,7 @@ class S3GatewayTests {
 				.replace("%2Fenois-1%2Fs3%2Faws4_request", "%2Fenois-1%2Fec2%2Faws4_request");
 		assertThat(credencial).as(q.get("X-Amz-Credential")).contains("ec2");
 		q.put("X-Amz-Credential", credencial);
-		var pedido = new SigV4Verifier.Request("GET", caminho.substring(S3GatewayController.PREFIX.length()), q,
+		var pedido = new SigV4Verifier.Request("GET", caminho.substring(S3GatewaySupport.PREFIX.length()), q,
 				java.util.Map.of("host", "localhost"), "UNSIGNED-PAYLOAD");
 		var escopoEc2 = new SigV4Verifier.Parsed(accessKeyDono, "enois-1", "ec2", "host", "");
 		String assinaturaEc2 = SigV4Verifier.signature(pedido, escopoEc2, SECRET, amzDate.substring(0, 8));
@@ -5507,7 +5514,7 @@ class S3GatewayTests {
 		// O SDK assina o caminho S3 (`/bucket/key`), sem o prefixo `/s3` da instalação.
 		String uri = builder.buildRequest(null).getRequestURI();
 		var request = new SigV4Verifier.Request(builder.buildRequest(null).getMethod(),
-				uri.startsWith(S3GatewayController.PREFIX) ? uri.substring(S3GatewayController.PREFIX.length()) : uri,
+				uri.startsWith(S3GatewaySupport.PREFIX) ? uri.substring(S3GatewaySupport.PREFIX.length()) : uri,
 				consulta(builder), headers, payloadHash);
 		var parsed = new SigV4Verifier.Parsed(accessKeyUsada, "enois-1", "s3", signedHeaders, "");
 		String signature = SigV4Verifier.signature(request, parsed, secret, dateStamp);

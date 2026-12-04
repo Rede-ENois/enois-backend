@@ -19,7 +19,7 @@ import org.springframework.context.ApplicationContext;
  * nasce. Aqui o contexto é um servlet real em porta aleatória, a mesma ordem do deploy.</p>
  *
  * <p>O mesmo modo de falha derrubou o deploy da QA em 2026-11-24: o filtro puxava o
- * {@link S3GatewayController} no construtor e o Tomcat não subia.</p>
+ * {@link S3ObjectController} no construtor e o Tomcat não subia.</p>
  */
 @Tag("critico")
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)

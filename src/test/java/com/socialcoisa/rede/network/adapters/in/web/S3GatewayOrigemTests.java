@@ -152,7 +152,7 @@ class S3GatewayOrigemTests {
 			b.content(corpo.getBytes(StandardCharsets.UTF_8));
 		}
 		var pedido = new com.socialcoisa.rede.network.application.SigV4Verifier.Request(verbo,
-			caminho.substring(S3GatewayController.PREFIX.length()), java.util.Map.of(),
+			caminho.substring(S3GatewaySupport.PREFIX.length()), java.util.Map.of(),
 			java.util.Map.of("host", "localhost", "x-amz-date", amzDate, "x-amz-content-sha256", payloadHash),
 			payloadHash);
 		var escopo = new com.socialcoisa.rede.network.application.SigV4Verifier.Parsed(accessKey, "enois-1", "s3",
