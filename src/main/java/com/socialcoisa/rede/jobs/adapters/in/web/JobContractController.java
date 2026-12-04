@@ -103,26 +103,27 @@ class JobContractController {
 
 	/** Candidaturas recebidas (somente quem publicou a vaga). */
 	@GetMapping("/{jobId}/applications")
-	List<ApplicationView> applications(@PathVariable String jobId,
+	List<JobContractViews.ApplicationView> applications(@PathVariable String jobId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestParam(defaultValue = "50") int limit) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		java.util.Map<String, JobInterview> interviews = interviewService.scheduledByApplication(jobId, user.id().value());
 		return jobService.applicationsOf(jobId, user.id().value(), limit).stream()
-			.map(application -> new ApplicationView(application.id(), application.jobId(), application.status().name(),
+			.map(application -> new JobContractViews.ApplicationView(application.id(), application.jobId(),
+				application.status().name(),
 				application.appliedAt().toString(), application.answers().size(),
 				toCandidateView(application), application.message(),
 				application.answers().stream()
-					.map(answer -> new AnswerView(answer.label(), answer.value()))
+					.map(answer -> new JobContractViews.AnswerView(answer.label(), answer.value()))
 					.toList(),
 				application.feedback(),
 				application.reviewedAt() != null ? application.reviewedAt().toString() : null,
-				interviews.containsKey(application.id()) ? InterviewView.of(interviews.get(application.id())) : null))
+				interviews.containsKey(application.id()) ? JobContractViews.InterviewView.of(interviews.get(application.id())) : null))
 			.toList();
 	}
 
 	@PostMapping
-	ResponseEntity<JobView> create(@RequestBody CreateJobRequest body,
+	ResponseEntity<JobContractViews.JobView> create(@RequestBody CreateJobRequest body,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		Job job = jobService.create(body.title(), body.company(), body.logo(), body.location(), body.type(), body.level(),
@@ -146,7 +147,7 @@ class JobContractController {
 	}
 
 	@GetMapping
-	PageResponse<JobView> jobs(@RequestParam(required = false) String query,
+	PageResponse<JobContractViews.JobView> jobs(@RequestParam(required = false) String query,
 			@RequestParam(required = false) String type, @RequestParam(required = false) String level,
 			@RequestParam(required = false) String location,
 			@RequestParam(required = false) List<String> skills,
@@ -185,7 +186,7 @@ class JobContractController {
 
 	/** As FAVORITAS: ids salvos resolvidos dos dois lados (interna e externa), na ordem do save. */
 	@GetMapping("/saved")
-	PageResponse<JobView> saved(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+	PageResponse<JobContractViews.JobView> saved(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		String viewer = viewerId(sessionToken);
 		if (viewer == null) {
 			throw new com.socialcoisa.rede.shared.web.ApiException(401, "UNAUTHENTICATED",
@@ -203,19 +204,19 @@ class JobContractController {
 		for (ExternalJob ext : externalJobRepository.findByIds(ids)) {
 			externas.put(ext.id(), ext);
 		}
-		List<JobView> views = new java.util.ArrayList<>();
+		List<JobContractViews.JobView> views = new java.util.ArrayList<>();
 		for (String id : ids) {
 			Job interna = internas.get(id);
 			if (interna != null) {
-				JobView view = toView(interna, viewer, false, true, 0);
+				JobContractViews.JobView view = toView(interna, viewer, false, true, 0);
 				views.add(view);
 				continue;
 			}
 			ExternalJob ext = externas.get(id);
 			if (ext != null) {
-				JobView base = toExternalView(ext);
-				views.add(new JobView(base.id(), base.title(), base.company(), base.logo(), base.location(),
-					base.type(), base.level(), base.salary(), base.currency(), base.skills(), base.postedAt(),
+				JobContractViews.JobView base = toExternalView(ext);
+				views.add(new JobContractViews.JobView(base.id(), base.title(), base.company(), base.logo(),
+					base.location(), base.type(), base.level(), base.salary(), base.currency(), base.skills(), base.postedAt(),
 					base.applicationsCount(), base.applied(), true, false, 0, null, base.applicationFields(),
 					base.status(), base.closedAt(), base.sourceType(), base.sourceUrl(), base.sourcePlatform(),
 					base.applyEmail(), base.description(), base.salaryMin(), base.salaryMax(),
@@ -262,7 +263,7 @@ class JobContractController {
 
 	/** As vagas externas que EU cadastrei (a tela lista e permite excluir). */
 	@GetMapping("/external/mine")
-	List<JobView> myExternalJobs(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+	List<JobContractViews.JobView> myExternalJobs(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		return externalJobSubmission.mine(user.id().value()).stream()
 			.map(job -> toExternalView(job, true))
@@ -334,7 +335,7 @@ class JobContractController {
 
 	/** Vagas publicadas pelo usuario autenticado (com o total de candidaturas recebidas). */
 	@GetMapping("/mine")
-	PageResponse<JobView> mine(@RequestParam(required = false) String cursor,
+	PageResponse<JobContractViews.JobView> mine(@RequestParam(required = false) String cursor,
 			@RequestParam(defaultValue = "20") int limit,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
@@ -346,7 +347,7 @@ class JobContractController {
 
 	/** Vagas em que o usuario autenticado se candidatou. */
 	@GetMapping("/applications")
-	PageResponse<JobView> applications(@RequestParam(required = false) String cursor,
+	PageResponse<JobContractViews.JobView> applications(@RequestParam(required = false) String cursor,
 			@RequestParam(defaultValue = "20") int limit,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
@@ -375,7 +376,7 @@ class JobContractController {
 	}
 
 	@GetMapping("/{jobId}")
-	JobView job(@PathVariable String jobId,
+	JobContractViews.JobView job(@PathVariable String jobId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		String viewer = viewerId(sessionToken);
 		// A listagem publica inclui vagas externas persistidas em tabela separada.
@@ -395,7 +396,7 @@ class JobContractController {
 	}
 
 	@PutMapping("/{jobId}")
-	ResponseEntity<JobView> update(@PathVariable String jobId, @RequestBody CreateJobRequest body,
+	ResponseEntity<JobContractViews.JobView> update(@PathVariable String jobId, @RequestBody CreateJobRequest body,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		Job job = jobService.update(jobId, body.title(), body.company(), body.logo(), body.location(), body.type(),
@@ -418,7 +419,7 @@ class JobContractController {
 	 * motivo so existia no aviso — quem quisesse reler tinha de garimpar a conversa.
 	 */
 	@GetMapping("/applications/mine")
-	List<MyApplicationView> myApplications(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+	List<JobContractViews.MyApplicationView> myApplications(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestParam(defaultValue = "50") int limit) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		var applications = jobService.myApplications(user.id().value(), Math.min(limit, 100));
@@ -430,11 +431,11 @@ class JobContractController {
 			.map(application -> {
 				Job job = jobService.getById(application.jobId());
 				JobInterview interview = interviews.get(application.id());
-				return new MyApplicationView(application.id(), application.jobId(), job.title(), job.company(),
+				return new JobContractViews.MyApplicationView(application.id(), application.jobId(), job.title(), job.company(),
 					application.status().name(), stageNames.get(application.id()), application.feedback(),
 					application.reviewedAt() != null ? application.reviewedAt().toString() : null,
 					application.appliedAt().toString(),
-					interview != null ? InterviewView.of(interview) : null);
+					interview != null ? JobContractViews.InterviewView.of(interview) : null);
 			})
 			.toList();
 	}
@@ -446,48 +447,22 @@ class JobContractController {
 	 * retorno que o candidato tem direito já vem em {@code feedback}.
 	 */
 	@GetMapping("/{jobId}/applications/{applicationId}/journey")
-	JourneyView journey(@PathVariable String jobId, @PathVariable String applicationId,
+	JobContractViews.JourneyView journey(@PathVariable String jobId, @PathVariable String applicationId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		return JourneyView.of(process.journey(jobId, applicationId, user.id().value()));
+		return JobContractViews.JourneyView.of(process.journey(jobId, applicationId, user.id().value()));
 	}
 
 	/** Uma candidatura como o CANDIDATO a ve, com a etapa atual e a entrevista quando houver. */
-	record MyApplicationView(String id, String jobId, String jobTitle, String jobCompany, String status,
-			String stageName, String feedback, String reviewedAt, String appliedAt, InterviewView interview) {
-	}
 
 	/** O fluxo da vaga e o histórico da candidatura, sem nota interna nem avaliação. */
-	record JourneyView(String applicationId, String jobId, String status, String feedback, String currentStageId,
-			List<JourneyStageView> stages, List<JourneyStepView> steps) {
-
-		static JourneyView of(com.socialcoisa.rede.jobs.application.SelectionProcessService.StageJourney journey) {
-			return new JourneyView(journey.applicationId(), journey.jobId(), journey.status().name(),
-				journey.feedback(), journey.currentStageId(),
-				journey.flow().stream().map(JourneyStageView::of).toList(),
-				journey.history().stream().map(JourneyStepView::of).toList());
-		}
-	}
 
 	/** Uma etapa do fluxo como o candidato a vê: nome e ordem, sem id interno de outro recurso. */
-	record JourneyStageView(String id, String name, int position) {
-
-		static JourneyStageView of(com.socialcoisa.rede.jobs.domain.SelectionStage stage) {
-			return new JourneyStageView(stage.id(), stage.name(), stage.position());
-		}
-	}
 
 	/** Um passo do histórico do candidato: para onde foi, de que espécie, quando e com que contexto. */
-	record JourneyStepView(String fromStageId, String toStageId, String kind, String note, String movedAt) {
-
-		static JourneyStepView of(com.socialcoisa.rede.jobs.domain.StageMovement movement) {
-			return new JourneyStepView(movement.fromStageId(), movement.toStageId(), movement.kind().name(),
-				movement.note(), movement.movedAt().toString());
-		}
-	}
 
 	@PatchMapping("/{jobId}/applications/{applicationId}")
-	ResponseEntity<ApplicationView> updateApplicationStatus(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.ApplicationView> updateApplicationStatus(@PathVariable String jobId,
 			@PathVariable String applicationId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestBody UpdateApplicationStatusRequest body) {
@@ -495,7 +470,7 @@ class JobContractController {
 		JobApplicationStatus status = parseStatus(body == null ? null : body.status());
 		JobApplication updated = jobService.updateApplicationStatus(jobId, applicationId, user.id().value(), status,
 			body == null ? null : body.feedback());
-		return ResponseEntity.ok(new ApplicationView(updated.id(), updated.jobId(), updated.status().name(),
+		return ResponseEntity.ok(new JobContractViews.ApplicationView(updated.id(), updated.jobId(), updated.status().name(),
 			updated.appliedAt().toString(), updated.answers().size(), updated.feedback(),
 			updated.reviewedAt() != null ? updated.reviewedAt().toString() : null));
 	}
@@ -505,7 +480,7 @@ class JobContractController {
 	 * A entrevista vira compromisso na agenda dos dois lados pela porta de origem do calendário.
 	 */
 	@PostMapping("/{jobId}/applications/{applicationId}/interview")
-	ResponseEntity<InterviewView> scheduleInterview(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.InterviewView> scheduleInterview(@PathVariable String jobId,
 			@PathVariable String applicationId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestBody InterviewRequest body) {
@@ -515,12 +490,12 @@ class JobContractController {
 			parseInstant(body == null ? null : body.endsAt(), "endsAt"),
 			body == null ? null : body.timeZoneId(), body == null ? null : body.notes());
 		return ResponseEntity.status(HttpStatus.CREATED)
-			.body(InterviewView.withConflicts(interview, interviewSlots.conflictsOf(user.id().value(), interview)));
+			.body(JobContractViews.InterviewView.withConflicts(interview, interviewSlots.conflictsOf(user.id().value(), interview)));
 	}
 
 	/** Reagenda uma entrevista existente. A origem não muda, então as duas entradas da agenda movem. */
 	@PatchMapping("/{jobId}/applications/{applicationId}/interview/{interviewId}")
-	ResponseEntity<InterviewView> rescheduleInterview(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.InterviewView> rescheduleInterview(@PathVariable String jobId,
 			@PathVariable String applicationId, @PathVariable String interviewId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestBody InterviewRequest body) {
@@ -530,26 +505,26 @@ class JobContractController {
 			parseInstant(body == null ? null : body.endsAt(), "endsAt"),
 			body == null ? null : body.timeZoneId(), body == null ? null : body.notes());
 		return ResponseEntity.ok(
-			InterviewView.withConflicts(interview, interviewSlots.conflictsOf(user.id().value(), interview)));
+			JobContractViews.InterviewView.withConflicts(interview, interviewSlots.conflictsOf(user.id().value(), interview)));
 	}
 
 	/** Desmarca a entrevista e cancela os dois compromissos da agenda. */
 	@DeleteMapping("/{jobId}/applications/{applicationId}/interview/{interviewId}")
-	ResponseEntity<InterviewView> cancelInterview(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.InterviewView> cancelInterview(@PathVariable String jobId,
 			@PathVariable String applicationId, @PathVariable String interviewId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		JobInterview interview = interviewService.cancel(jobId, applicationId, interviewId, user.id().value());
-		return ResponseEntity.ok(InterviewView.of(interview));
+		return ResponseEntity.ok(JobContractViews.InterviewView.of(interview));
 	}
 
 	/** Entrevistas da candidatura: o empregador e o candidato veem; mais ninguém. */
 	@GetMapping("/{jobId}/applications/{applicationId}/interview")
-	List<InterviewView> interviews(@PathVariable String jobId, @PathVariable String applicationId,
+	List<JobContractViews.InterviewView> interviews(@PathVariable String jobId, @PathVariable String applicationId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		return interviewService.ofApplication(jobId, applicationId, user.id().value()).stream()
-			.map(InterviewView::of)
+			.map(JobContractViews.InterviewView::of)
 			.toList();
 	}
 
@@ -584,7 +559,7 @@ class JobContractController {
 	 * ser "nao resolvi a sessao, entao trato como se nao fosse o dono".
 	 */
 	@PostMapping("/{jobId}/close")
-	ResponseEntity<JobView> close(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.JobView> close(@PathVariable String jobId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		Job job = jobService.close(jobId, user.id().value());
@@ -597,7 +572,7 @@ class JobContractController {
 	 * Autor comanda sempre; na vaga de página, CONFIGURE_PROCESS também.
 	 */
 	@PostMapping("/{jobId}/reopen")
-	ResponseEntity<JobView> reopen(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.JobView> reopen(@PathVariable String jobId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		Job job = jobService.reopen(jobId, user.id().value());
@@ -607,7 +582,7 @@ class JobContractController {
 
 	/** Define (ou remove, com corpo nulo/vazio) o prazo de candidaturas. */
 	@PutMapping("/{jobId}/deadline")
-	ResponseEntity<JobView> setDeadline(@PathVariable String jobId,
+	ResponseEntity<JobContractViews.JobView> setDeadline(@PathVariable String jobId,
 			@RequestBody(required = false) DeadlineRequest body,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
@@ -647,7 +622,7 @@ class JobContractController {
 			() -> {
 				var application = jobService.apply(jobId, user.id().value(), body == null ? null : body.message(),
 					toAnswerInputs(body == null ? null : body.answers()));
-				return new CommandResponse(201, new ApplicationView(application.id(), jobId, application.status().name(),
+				return new CommandResponse(201, new JobContractViews.ApplicationView(application.id(), jobId, application.status().name(),
 					application.appliedAt().toString(), application.answers().size()));
 			});
 	}
@@ -720,14 +695,14 @@ class JobContractController {
 		}
 	}
 
-	private PageResponse<JobView> page(List<Job> jobs, int limit, String viewer, PageKind kind,
+	private PageResponse<JobContractViews.JobView> page(List<Job> jobs, int limit, String viewer, PageKind kind,
 			boolean includeExternal, String externalQuery) {
 		String nextCursor = jobs.size() == limit
 			? cursorCodec.encode(jobs.get(jobs.size() - 1).postedAt()) : null;
 		return page(jobs, viewer, kind, includeExternal, externalQuery, nextCursor);
 	}
 
-	private PageResponse<JobView> page(List<Job> jobs, String viewer, PageKind kind,
+	private PageResponse<JobContractViews.JobView> page(List<Job> jobs, String viewer, PageKind kind,
 			boolean includeExternal, String externalQuery, String nextCursor) {
 		List<String> ids = jobs.stream().map(Job::id).toList();
 		boolean authenticated = viewer != null;
@@ -741,14 +716,14 @@ class JobContractController {
 		Map<String, String> slugs = companySlugs(jobs);
 		// O perfil é lido UMA vez para a página inteira: o score é o mesmo cálculo em cada linha.
 		var compat = compatibility.forViewer(viewer);
-		List<JobView> items = jobs.stream()
+		List<JobContractViews.JobView> items = jobs.stream()
 			.map(job -> {
 				boolean owner = authenticated && viewer.equals(job.postedBy());
 				int matchScore = owner ? 0
 					: compat.scoreOf(job.skills(),
 						job.title() + " " + (job.description() == null ? "" : job.description()),
 						job.location(), null, null);
-				return new JobView(job.id(), job.title(), job.company(), job.logo(), job.location(), job.type(),
+				return new JobContractViews.JobView(job.id(), job.title(), job.company(), job.logo(), job.location(), job.type(),
 					job.level(), job.salary(), job.currency(), job.skills(),
 					job.postedAt() != null ? job.postedAt().toString() : null, matchScore,
 					!owner && appliedIds.contains(job.id()), savedIds.contains(job.id()), owner,
@@ -765,7 +740,7 @@ class JobContractController {
 		if (!includeExternal || !externalListingEnabled) {
 			return new PageResponse<>(items, nextCursor);
 		}
-		List<JobView> merged = new java.util.ArrayList<>(items);
+		List<JobContractViews.JobView> merged = new java.util.ArrayList<>(items);
 		merged.addAll(externalJobViews(externalQuery, viewer));
 		return new PageResponse<>(merged, nextCursor);
 	}
@@ -776,7 +751,7 @@ class JobContractController {
 	 * A listagem geral (sem `source`) continua usando {@link #externalJobViews} — ela é um
 	 * complemento da primeira página das internas, não uma busca própria.
 	 */
-	private PageResponse<JobView> externalPage(String query, String platform, String level, String workModel,
+	private PageResponse<JobContractViews.JobView> externalPage(String query, String platform, String level, String workModel,
 			String employmentType, String city, String state, String country, java.math.BigDecimal salaryMin,
 			Boolean remoteOnly, String publishedAfter, String sort, String cursor, int limit,
 			String viewer) {
@@ -807,7 +782,7 @@ class JobContractController {
 		List<ExternalJob> found = externalJobRepository.search(search);
 		boolean showApplyEmail = viewer != null;
 		var compat = compatibility.forViewer(viewer);
-		List<JobView> items = found.stream()
+		List<JobContractViews.JobView> items = found.stream()
 			.map(job -> toExternalView(job, false, showApplyEmail, compat)).toList();
 		// Cursor só na ordenação por data: nas outras, a posição não é estável entre páginas.
 		String nextCursor = null;
@@ -859,7 +834,7 @@ class JobContractController {
 	 * Vagas externas JA SALVAS no banco (tabela propria, atualizadas pelo worker da meia-noite) —
 	 * nao buscamos a fonte a cada requisicao. Entram DEPOIS das internas.
 	 */
-	private List<JobView> externalJobViews(String query, String viewer) {
+	private List<JobContractViews.JobView> externalJobViews(String query, String viewer) {
 		// A listagem de "externas" (agregadores) NAO mistura as criadas pela comunidade: elas têm
 		// filtro próprio ("Vaga externa criada no Énóis" = plataforma Comunidade). A busca já
 		// filtra as removidas/expiradas — o complemento da primeira página não pode mostrá-las.
@@ -873,12 +848,12 @@ class JobContractController {
 			.map(job -> toExternalView(job, false, showApplyEmail, compat)).toList();
 	}
 
-	private JobView toExternalView(ExternalJob job) {
+	private JobContractViews.JobView toExternalView(ExternalJob job) {
 		return toExternalView(job, false, true);
 	}
 
 	/** `owner`: a vaga externa foi cadastrada por quem esta vendo (a tela mostra "excluir"). */
-	private JobView toExternalView(ExternalJob job, boolean owner) {
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner) {
 		return toExternalView(job, owner, true);
 	}
 
@@ -886,7 +861,7 @@ class JobContractController {
 	 * `showApplyEmail`: o e-mail de candidatura so vai para quem esta autenticado. A listagem
 	 * publica de vagas externas expunha o endereco para qualquer visitante.
 	 */
-	private JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail) {
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail) {
 		return toExternalView(job, owner, showApplyEmail, null);
 	}
 
@@ -894,23 +869,23 @@ class JobContractController {
 	 * `compat` nulo = visitante (sem perfil): o score fica 0 e a tela não mostra o selo. A vaga
 	 * externa raramente lista requisitos, então o sinal de tecnologia vem do texto do anúncio.
 	 */
-	private JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail,
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail,
 			com.socialcoisa.rede.jobs.domain.JobCompatibility compat) {
 		var details = job.details();
 		int matchScore = compat == null ? 0
 			: compat.scoreOf(List.of(), job.title() + " " + (job.description() == null ? "" : job.description()),
 				details == null ? null : details.city(), details == null ? null : details.state(),
 				details == null ? null : details.workModel());
-		return new JobView(job.id(), job.title(), job.company(), null, job.location(), null, null,
+		return new JobContractViews.JobView(job.id(), job.title(), job.company(), null, job.location(), null, null,
 			job.salary(), job.currency(), List.of(),
 			job.importedAt() != null ? job.importedAt().toString() : null, matchScore, false, false, owner, 0, null,
 			List.of(), "OPEN", null, "EXTERNAL", job.url(), job.platform(),
 			showApplyEmail ? job.applyEmail() : null,
 			job.description(), job.salaryMin(), job.salaryMax(), job.salaryPeriod(), externalSalaryLabel(job),
-			job.salaryNotInformed(), null, null, ExternalDetailsView.of(job));
+			job.salaryNotInformed(), null, null, JobContractViews.ExternalDetailsView.of(job));
 	}
 
-	private JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount) {
+	private JobContractViews.JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount) {
 		return toView(job, viewer, applied, saved, applicationsCount, compatibility.forViewer(viewer));
 	}
 
@@ -918,13 +893,13 @@ class JobContractController {
 	 * `compat` já resolvido: a listagem lê o perfil uma vez e reaproveita em todas as linhas.
 	 * O dono da vaga não recebe score — ele não é candidato na própria vaga.
 	 */
-	private JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount,
+	private JobContractViews.JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount,
 			com.socialcoisa.rede.jobs.domain.JobCompatibility compat) {
 		boolean owner = viewer != null && viewer.equals(job.postedBy());
 		int matchScore = owner || compat == null ? 0
 			: compat.scoreOf(job.skills(), job.title() + " " + (job.description() == null ? "" : job.description()),
 				job.location(), null, null);
-		return new JobView(job.id(), job.title(), job.company(), job.logo(), job.location(), job.type(), job.level(),
+		return new JobContractViews.JobView(job.id(), job.title(), job.company(), job.logo(), job.location(), job.type(), job.level(),
 			job.salary(), job.currency(), job.skills(), job.postedAt() != null ? job.postedAt().toString() : null,
 			matchScore, applied, saved, owner, applicationsCount, authorOf(job),
 			fieldViews(job), job.status().name(), job.closedAt() != null ? job.closedAt().toString() : null,
@@ -1019,18 +994,18 @@ class JobContractController {
 	}
 
 	/** Quem criou a vaga (com reputacao e verificacao): o candidato precisa saber com quem fala. */
-	private AuthorView authorOf(Job job) {
+	private JobContractViews.AuthorView authorOf(Job job) {
 		var profile = userProfileRepository.findById(job.postedBy()).orElse(null);
 		if (profile == null) {
 			return null;
 		}
-		return new AuthorView(profile.id(), profile.username(), profile.name(), profile.avatar(), profile.headline(),
+		return new JobContractViews.AuthorView(profile.id(), profile.username(), profile.name(), profile.avatar(), profile.headline(),
 			reputationService.reputationOf(profile.id()), profile.identityVerified(), NameStyleView.from(profile));
 	}
 
-	private List<ApplicationFieldView> fieldViews(Job job) {
+	private List<JobContractViews.ApplicationFieldView> fieldViews(Job job) {
 		return job.applicationFields().stream()
-			.map(field -> new ApplicationFieldView(field.id(), field.label(), field.type().name(), field.required(),
+			.map(field -> new JobContractViews.ApplicationFieldView(field.id(), field.label(), field.type().name(), field.required(),
 				field.visibleIfFieldId(), field.visibleIfValue()))
 			.toList();
 	}
@@ -1045,59 +1020,9 @@ class JobContractController {
 		}
 	}
 
-	record JobView(String id, String title, String company, String logo, String location, String type, String level,
-			String salary, String currency, List<String> skills, String postedAt, int matchScore, boolean applied,
-			boolean saved, boolean owner, int applicationsCount, AuthorView author, List<ApplicationFieldView>
-			applicationFields, String status, String closedAt, String sourceType, String sourceUrl,
-			String sourcePlatform, String applyEmail,
-			// Valor estruturado da vaga nova (item 5 do backlog). `salaryLabel` já vem pronto
-			// ("R$ 1.500 / mês" ou "de R$ 1.500 até R$ 2.000 / mês"); vagas antigas trazem só
-			// o texto livre em `salary` e nulos aqui.
-			String description, String salaryMin, String salaryMax, String salaryPeriod, String salaryLabel,
-			boolean salaryNotInformed,
-			// The company page the job is linked to (null when it is not linked).
-			String companySlug,
-			// Prazo de candidaturas (ISO-8601; nulo = sem prazo).
-			String applicationDeadline,
-			// Metadados estruturados das vagas externas (nulo nas internas): publicação, modelo de
-			// trabalho, localidade, faixa numérica, atribuição e ciclo de vida.
-			ExternalDetailsView externalDetails) {
-	}
-
-	/**
-	 * O que a fonte externa informou de estruturado. Campo nulo = a fonte não informou; nada aqui
-	 * é inferido. `lastSeenAt` é a última verificação de que a vaga ainda existe na origem.
-	 */
-	record ExternalDetailsView(String publishedAt, String lastSeenAt, String employmentType, String level,
-			String workModel, String city, String state, String country, java.math.BigDecimal salaryMinAmount,
-			java.math.BigDecimal salaryMaxAmount, String salaryCurrency, String salaryPeriodCode,
-			String attributionUrl, String expiresAt, String removedAt) {
-
-		static ExternalDetailsView of(ExternalJob job) {
-			var details = job.details();
-			if (details == null) {
-				return null;
-			}
-			return new ExternalDetailsView(
-				details.publishedAt() != null ? details.publishedAt().toString() : null,
-				details.lastSeenAt() != null ? details.lastSeenAt().toString() : null,
-				details.employmentType(), details.level(), details.workModel(), details.city(), details.state(),
-				details.country(), details.salaryMinAmount(), details.salaryMaxAmount(), details.salaryCurrency(),
-				details.salaryPeriodCode(), details.attributionUrl(),
-				details.expiresAt() != null ? details.expiresAt().toString() : null,
-				details.removedAt() != null ? details.removedAt().toString() : null);
-		}
-	}
-
 	/** Quem publicou a vaga, com o que sustenta a credibilidade dele. */
-	record AuthorView(String id, String username, String name, String avatar, String headline, int reputation,
-			boolean identityVerified, NameStyleView nameStyle) {
-	}
 
 	/** Condição vai junto: é o front que monta o formulário escondendo o campo não revelado. */
-	record ApplicationFieldView(String id, String label, String type, boolean required, String visibleIfFieldId,
-			String visibleIfValue) {
-	}
 
 	record CreateJobRequest(String title, String company, String logo, String location, String type, String level,
 			String salary, String currency, String salaryMin, String salaryMax, String salaryPeriod,
@@ -1159,70 +1084,12 @@ class JobContractController {
 	record InterviewRequest(String startsAt, String endsAt, String timeZoneId, String notes) {
 	}
 
-	/**
-	 * Entrevista como a API devolve: instantes em ISO-8601 UTC e o fuso de quem marcou.
-	 *
-	 * <p>{@code conflicts} só vem preenchido no ato de marcar/reagendar: é o aviso do que já ocupa
-	 * o horário na agenda de quem marcou. `null` quer dizer "não avaliado" (nas listas), distinto de
-	 * lista vazia ("avaliado, nada conflita").
-	 */
-	record InterviewView(String id, String applicationId, String jobId, String candidateId, String status,
-			String startsAt, String endsAt, String timeZoneId, String notes, String createdAt, String updatedAt,
-			String cancelledAt, List<ConflictView> conflicts) {
-
-		static InterviewView of(JobInterview interview) {
-			return new InterviewView(interview.id(), interview.applicationId(), interview.jobId(),
-				interview.candidateId(), interview.status().name(), interview.startsAt().toString(),
-				interview.endsAt().toString(), interview.zone().getId(), interview.notes(),
-				interview.createdAt().toString(), interview.updatedAt().toString(),
-				interview.cancelledAt() == null ? null : interview.cancelledAt().toString(), null);
-		}
-
-		static InterviewView withConflicts(JobInterview interview,
-				List<com.socialcoisa.rede.calendar.application.CalendarAgendaItem> conflicts) {
-			return new InterviewView(interview.id(), interview.applicationId(), interview.jobId(),
-				interview.candidateId(), interview.status().name(), interview.startsAt().toString(),
-				interview.endsAt().toString(), interview.zone().getId(), interview.notes(),
-				interview.createdAt().toString(), interview.updatedAt().toString(),
-				interview.cancelledAt() == null ? null : interview.cancelledAt().toString(),
-				conflicts.stream().map(ConflictView::of).toList());
-		}
-	}
-
 	/** Um compromisso que já ocupa o horário da entrevista, na agenda de quem marcou. */
-	record ConflictView(String entryId, String title, String startsAt, String endsAt) {
-
-		static ConflictView of(com.socialcoisa.rede.calendar.application.CalendarAgendaItem item) {
-			return new ConflictView(item.entry().id(), item.entry().title(), item.entry().startsAt().toString(),
-				item.entry().endsAt().toString());
-		}
-	}
 
 	record AnswerRequest(String fieldId, String value) {
 	}
 
 	/** Candidatura como o empregador ve: o retrato do candidato + as respostas. */
-	record ApplicationView(String id, String jobId, String status, String appliedAt, int answersCount,
-			CandidateView candidate, String message, List<AnswerView> answers, String feedback, String reviewedAt,
-			InterviewView interview) {
-
-		ApplicationView(String id, String jobId, String status, String appliedAt, int answersCount) {
-			this(id, jobId, status, appliedAt, answersCount, null, null, List.of(), null, null, null);
-		}
-
-		ApplicationView(String id, String jobId, String status, String appliedAt, int answersCount,
-				String feedback, String reviewedAt) {
-			this(id, jobId, status, appliedAt, answersCount, null, null, List.of(), feedback, reviewedAt, null);
-		}
-	}
-
-	record CandidateView(String userId, String name, String socialName, String username, String headline, String location, String avatar,
-			List<String> skills, int experienceYears, int experiencesCount, int reputation, boolean identityVerified,
-			String resumeUrl, String resumeName, String identity, String industry) {
-	}
-
-	record AnswerView(String label, String value) {
-	}
 
 	private List<JobService.JobFieldInput> toFieldInputs(List<ApplicationFieldRequest> fields) {
 		if (fields == null) {
@@ -1244,10 +1111,10 @@ class JobContractController {
 	}
 
 	/** Le o retrato do candidato congelado na candidatura (JSON gravado no envio). */
-	private CandidateView toCandidateView(com.socialcoisa.rede.jobs.domain.JobApplication application) {
+	private JobContractViews.CandidateView toCandidateView(com.socialcoisa.rede.jobs.domain.JobApplication application) {
 		try {
 			var snapshot = objectMapper.readTree(application.candidateSnapshot() == null ? "{}" : application.candidateSnapshot());
-			return new CandidateView(
+			return new JobContractViews.CandidateView(
 				application.userId(),
 				snapshot.path("name").asText(""),
 				snapshot.path("socialName").asText(""),
@@ -1267,7 +1134,7 @@ class JobContractController {
 				snapshot.path("industry").asText(""));
 		}
 		catch (Exception exception) {
-			return new CandidateView(application.userId(), "", "", "", "", "", "", List.of(), 0, 0, 0, false, "", "",
+			return new JobContractViews.CandidateView(application.userId(), "", "", "", "", "", "", List.of(), 0, 0, 0, false, "", "",
 				"SOCIAL", "");
 		}
 	}
