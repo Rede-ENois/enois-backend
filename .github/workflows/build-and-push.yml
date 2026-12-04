@@ -32,6 +32,8 @@ env:
 
 permissions:
   contents: read
+  # O relatorio do Trivy sobe como SARIF para a aba Security (mesmo destino do CodeQL).
+  security-events: write
 
 jobs:
   # ===========================================================================
@@ -332,6 +334,31 @@ jobs:
             echo "A chamada ao gateway vai falhar com erro de certificado. Confira o ARG do Dockerfile e o build-args do passo de build."
             exit 1
           fi
+
+      # Vulnerabilidade em biblioteca ou na imagem base é o vazamento mais barato de evitar: o
+      # scanner roda no build, antes do push, e quebra quando aparece falha CORRIGÍVEL de nível
+      # crítico/alto. O que não tem correção publicada não derruba o build — vira aviso e fica
+      # no relatório do job, porque travar tudo por uma dependência sem versão nova só empurra
+      # gente a desligar o scanner.
+      #
+      # O resultado (SARIF) vai para a aba Security do repositório, junto com o CodeQL.
+      - name: 🛡️ Escanear a imagem (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.image_tag }}
+          format: sarif
+          output: trivy-backend.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          scanners: vuln
+
+      - name: 📤 Enviar o relatório (SARIF) para o Security
+        if: always() && hashFiles('trivy-backend.sarif') != ''
+        uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
+        with:
+          sarif_file: trivy-backend.sarif
+          category: trivy-imagem-backend
 
       - name: 📤 Push para Harbor (docker push classico, tag por tag)
         env:
