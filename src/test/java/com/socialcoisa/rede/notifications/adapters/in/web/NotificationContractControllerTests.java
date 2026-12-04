@@ -225,6 +225,16 @@ class NotificationContractControllerTests {
 		unread(me, "summary_place_3", "NEW_COMMENT", "notif_place_other", false, "/api/feed/posts/" + post);
 		unread(me, "summary_place_read", "MENTION", "notif_place_friend", true, "/comunidades/" + other);
 		unread(me, "summary_place_gone", "MENTION", "notif_place_friend", false, "/comunidades/gone-" + suffix);
+		// Avisos de grupo por grupo (#1232): o menu acende em "Grupos" e a lista diz qual grupo tem
+		// novidade; um grupo fechado não tem onde abrir e fica fora.
+		String group = "summary-group-" + suffix;
+		String closedGroup = "summary-closed-" + suffix;
+		group(group, "Roda do sábado", "ACTIVE");
+		group(closedGroup, "Roda fechada", "CLOSED");
+		unread(me, "summary_group_1", "GROUP_NEW_POST", "notif_place_friend", false, "/grupos/" + group);
+		unread(me, "summary_group_2", "GROUP_COMMENT", "notif_place_friend", false, "/grupos/" + group);
+		unread(me, "summary_group_closed", "GROUP_NEW_POST", "notif_place_friend",
+			false, "/grupos/" + closedGroup);
 		LocalDate today = LocalDate.now(ZoneId.of("America/Sao_Paulo"));
 		attend(me, event("summary-today-" + suffix, today.toString()));
 		attend(me, event("summary-today-br-" + suffix,
@@ -234,9 +244,11 @@ class NotificationContractControllerTests {
 
 		mockMvc.perform(get("/notifications/unread-summary").header("X-Session-Token", session.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.total").value(4))
+			.andExpect(jsonPath("$.total").value(7))
 			.andExpect(jsonPath("$.byCommunity.length()").value(1))
 			.andExpect(jsonPath("$.byCommunity['" + community + "']").value(3))
+			.andExpect(jsonPath("$.byGroup.length()").value(1))
+			.andExpect(jsonPath("$.byGroup['id-" + group + "']").value(2))
 			.andExpect(jsonPath("$.eventsToday").value(2));
 
 		// Events are social: the professional interface has none, and no community notification.
@@ -244,6 +256,7 @@ class NotificationContractControllerTests {
 				.header("X-Session-Token", session.token()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.byCommunity.length()").value(0))
+			.andExpect(jsonPath("$.byGroup.length()").value(0))
 			.andExpect(jsonPath("$.eventsToday").value(0));
 	}
 
@@ -255,6 +268,7 @@ class NotificationContractControllerTests {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.total").value(0))
 			.andExpect(jsonPath("$.byCommunity.length()").value(0))
+			.andExpect(jsonPath("$.byGroup.length()").value(0))
 			.andExpect(jsonPath("$.eventsToday").value(0));
 	}
 
