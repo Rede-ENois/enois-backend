@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -611,7 +613,32 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 		Set<String> authorIds = visible.stream()
 			.map(p -> p.authorId().value())
 			.collect(Collectors.toSet());
-		Map<String, UserProfile> profiles = userProfileRepository.findAllByIds(authorIds).stream()
+		// Citação do repost com opinião: o post que cada pessoa repostou. O card cita ele — citar o
+		// original raiz sumia com a opinião de quem foi repostado. Um repost puro de post que já
+		// está nesta página é citado pela própria carga da página (sem consulta extra); o que não
+		// está aqui sai numa consulta a mais, e os autores dessas citações entram na MESMA leitura
+		// de perfis da página.
+		Map<String, Post> porId = new HashMap<>();
+		for (Post post : visible) {
+			porId.put(post.id().value(), post);
+		}
+		Set<String> quotedForaDaPagina = visible.stream()
+			.filter(p -> p.repostWithOpinion() && p.repostOf() != null)
+			.map(Post::repostOf)
+			.filter(id -> !porId.containsKey(id))
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+		Map<String, Post> quotedFora = quotedForaDaPagina.isEmpty() ? Map.of()
+			: postRepository.findByIds(quotedForaDaPagina.stream().map(PostId::new).toList()).stream()
+				.collect(Collectors.toMap(p -> p.id().value(), Function.identity()));
+		Map<String, Post> quotedPosts = new HashMap<>(porId);
+		quotedPosts.putAll(quotedFora);
+		Set<String> quotedAuthorIds = quotedFora.values().stream()
+			.map(p -> p.authorId().value())
+			.filter(id -> !authorIds.contains(id))
+			.collect(Collectors.toSet());
+		Set<String> idsDosPerfis = new HashSet<>(authorIds);
+		idsDosPerfis.addAll(quotedAuthorIds);
+		Map<String, UserProfile> profiles = userProfileRepository.findAllByIds(idsDosPerfis).stream()
 			.collect(Collectors.toMap(UserProfile::id, Function.identity()));
 		// Banido vira "Usuário" (issue #1021): o post/comentário continua — sumir deixava o fio
 		// desconexo — mas sem nome, @, avatar nem badges, que é a anonimização que o perfil já
@@ -668,36 +695,13 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 		// Reposts puros do viewer: batch check para marcar currentUserReposted.
 		Set<String> repostedByViewer = currentUserId == null ? Set.of()
 			: postReposts.findPostIdsRepostedByUser(currentUserId.value(), postIdValues);
-		// Citação do repost com opinião: busca em UMA consulta o post que cada pessoa repostou. É ele
-		// que o card cita — citar o original raiz sumia com a opinião de quem foi repostado.
-		java.util.Set<String> quotedIds = visible.stream()
-			.filter(p -> p.repostWithOpinion() && p.repostOf() != null)
-			.map(Post::repostOf)
-			.collect(Collectors.toSet());
-		Map<String, Post> quotedPosts = quotedIds.isEmpty() ? Map.of()
-			: postRepository.findByIds(quotedIds.stream().map(PostId::new).toList()).stream()
-				.collect(Collectors.toMap(p -> p.id().value(), Function.identity()));
-		// Autores dos posts citados: busca em lote pra exibir o avatar no crédito do repost.
-		// Variável final porque o lambda do stream abaixo referencia ela.
-		java.util.Set<String> quotedAuthorIds = quotedPosts.values().stream()
-			.map(p -> p.authorId().value())
-			.filter(id -> !profiles.containsKey(id))
-			.collect(Collectors.toSet());
-		final Map<String, UserProfile> allProfiles;
-		if (quotedAuthorIds.isEmpty()) {
-			allProfiles = profiles;
-		} else {
-			allProfiles = new java.util.HashMap<>(profiles);
-			userProfileRepository.findAllByIds(quotedAuthorIds)
-				.forEach(p -> allProfiles.put(p.id(), p));
-		}
 		// Attachments of the whole page (address, type, pixel size) in ONE query, so the card draws
 		// at its final height instead of fetching each media and growing after it loads.
 		Map<String, com.socialcoisa.rede.media.application.MediaSummaryView> mediaById = mediaSummaries
 			.visibleByIds(visible.stream().flatMap(p -> p.mediaIds().stream()).collect(Collectors.toSet()));
 		return visible.stream()
 			.map(post -> {
-				UserProfile profile = allProfiles.get(post.authorId().value());
+				UserProfile profile = profiles.get(post.authorId().value());
 				var corporateProfile = corporate.get(post.authorId().value());
 				// Conta banida (com perfil ainda no banco) ou com perfil removido: o conteúdo fica,
 				// a identidade não — o nome cai para o rótulo genérico, nunca para o id cru (#1021).
@@ -731,7 +735,7 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 				if (post.repostWithOpinion() && post.repostOf() != null) {
 					Post quoted = quotedPosts.get(post.repostOf());
 					if (quoted != null) {
-						UserProfile quotedAuthor = allProfiles.get(quoted.authorId().value());
+						UserProfile quotedAuthor = profiles.get(quoted.authorId().value());
 						withReaction = withReaction.withRepostQuote(quoted.content(), quoted.mediaIds(),
 							quotedAuthor != null ? quotedAuthor.avatar() : null);
 					}
