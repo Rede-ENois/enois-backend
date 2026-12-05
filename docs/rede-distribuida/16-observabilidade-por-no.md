@@ -492,6 +492,19 @@ agrupamento e histórico de resolução. O caminho foi em quatro passos, cada um
    `rede.network.alert-history.gone-cycles` varreduras seguidas sem vê-lo). Rotas:
    `GET /admin/network/nodes/alerts-history` e `POST /admin/network/nodes/alerts-history/{key}/resolve`.
 
+O quadro do painel (`GET /admin/network/nodes/dashboard`) traz `health` com estes campos:
+
+| campo | o que diz |
+|---|---|
+| `countedNodes`, `byStatus` | quantos nós no quadro e quantos em cada status (pendente de aprovação fica fora) |
+| `ok` / `degraded` / `failing` | por dimensão, quantos nós em cada estado |
+| `measured` | `false` quando o atraso de sincronização de algum nó não foi consultado (acima de 50 nós por ciclo) |
+| `alerts` / `alertsTotal` | um alerta por nó (ou da rede), com `nodeId`, `dimension`, `code`, `reason` e `severity` (0 a 4; 4 = incidente de dado da rede, 0 = nó fora da rede); a lista vem cortada em 50 com o total ao lado |
+
+Códigos: `NODE_SILENT`, `NODE_SUSPENDED`, `NODE_REVOKED`, `NODE_QUARANTINED`, `NODE_NO_WORK`,
+`NODE_FAILING`, `NODE_BEHIND`, `NODE_SATURATED`, `NODE_MEMORY_FULL`, `NODE_FULL`, `WORK_NO_TARGET`
+(um por tipo com fila e nenhum nó capaz), `NETWORK_DIVERGED` e `NETWORK_CAPTURE_NOT_READY`.
+
 O histórico mede o quadro a cada `rede.network.alert-history.delay-ms` (60 s) e registra em
 `network_alert_scan` quando rodou — um histórico sem varredura diz "ninguém olhou", não "está tudo bem".
 
