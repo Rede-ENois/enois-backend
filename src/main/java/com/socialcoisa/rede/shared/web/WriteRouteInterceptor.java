@@ -2,9 +2,15 @@ package com.socialcoisa.rede.shared.web;
 
 import java.util.List;
 
+import java.io.IOException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerInterceptor;
+
+import com.socialcoisa.rede.moderation.application.HoneypotGuard;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -112,15 +118,20 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/network/join/applications",
 		"/network/join/reveal");
 
+	private static final Logger LOG = LoggerFactory.getLogger(WriteRouteInterceptor.class);
+
 	private final AntPathMatcher matcher = new AntPathMatcher();
 	private final CurrentUserResolver currentUserResolver;
+	private final HoneypotGuard honeypots;
 
-	WriteRouteInterceptor(CurrentUserResolver currentUserResolver) {
+	WriteRouteInterceptor(CurrentUserResolver currentUserResolver, HoneypotGuard honeypots) {
 		this.currentUserResolver = currentUserResolver;
+		this.honeypots = honeypots;
 	}
 
 	@Override
-	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
+			throws IOException {
 		if (!isWrite(request.getMethod())) {
 			return true;
 		}
@@ -143,13 +154,56 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 
 		// O recurso da sanção tem resolução própria: a pessoa suspensa continua lendo as decisões
 		// dela e o token é conferido sem exigir o que a suspensão bloqueia.
-		if ("POST".equals(request.getMethod()) && "/me/sanctions/appeals".equals(path)) {
-			currentUserResolver.resolveSanctions(request.getHeader("X-Session-Token"));
-		}
-		else {
-			currentUserResolver.resolve(request.getHeader("X-Session-Token"));
+		CurrentUser user = "POST".equals(request.getMethod()) && "/me/sanctions/appeals".equals(path)
+			? currentUserResolver.resolveSanctions(request.getHeader("X-Session-Token"))
+			: currentUserResolver.resolve(request.getHeader("X-Session-Token"));
+
+		// Campo-armadilha preenchido (marcado pelo DecoyBodyFilter antes do controller). O cadastro
+		// declara o campo e devolve a própria resposta falsa; post e comentário declaram o campo e
+		// respondem falso no formato do app; em empresas o `website` é o site da empresa, um campo
+		// real e validado, e não se descarta. Qualquer outra escrita é descartada aqui, sem chegar
+		// ao controller, com sucesso falso.
+		if (request.getAttribute(HoneypotGuard.DECOY_ATTRIBUTE) instanceof String trap && !declaresRealWebsite(path)) {
+			honeypots.triggered(user.id().value(), trap, path);
+			if (!keepsOwnTrap(path)) {
+				faked(request, response);
+				return false;
+			}
 		}
 		return true;
+	}
+
+	/**
+	 * Rotas onde `website` é um campo real do formulário de empresas (o site da empresa): o
+	 * conteúdo ali é validado pelo serviço e não é armadilha.
+	 */
+	private static boolean declaresRealWebsite(String path) {
+		return path.startsWith("/empresas") || path.startsWith("/admin/empresas");
+	}
+
+	/**
+	 * Rotas que tratam o campo do próprio jeito: o cadastro tem a resposta falsa de sempre (e o
+	 * guarda de ataque roda antes dele); post e comentário devolvem a resposta falsa no formato do
+	 * app.
+	 */
+	private static boolean keepsOwnTrap(String path) {
+		return path.equals("/auth/signup") || path.equals("/feed/posts") || path.endsWith("/comments");
+	}
+
+	/**
+	 * A resposta que o controller teria dado: POST de criação devolve o recurso com um id que não
+	 * existe; o resto devolve sucesso vazio. Nada do corpo da tentativa é ecoado.
+	 */
+	private static void faked(HttpServletRequest request, HttpServletResponse response) throws IOException {
+		boolean creates = "POST".equalsIgnoreCase(request.getMethod())
+			&& request.getRequestURI().endsWith("s");
+		response.setStatus(creates ? 201 : 200);
+		response.setContentType("application/json");
+		response.setCharacterEncoding("UTF-8");
+		response.getWriter().write(creates
+			? "{\"id\":\"honeypot_" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"}"
+			: "{}");
+		response.getWriter().flush();
 	}
 
 	/** O prefixo do gateway S3. Um só lugar decide, para a rota e a checagem não divergirem. */
