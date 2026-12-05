@@ -7,13 +7,9 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HexFormat;
-import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,16 +23,12 @@ import com.socialcoisa.rede.network.application.port.out.StorageCatalogRepositor
 import com.socialcoisa.rede.network.application.port.out.StorageCatalogRepository.PaginaDeVersoes;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.ObjectMetadata;
-import com.socialcoisa.rede.network.domain.NodeStatus;
 import com.socialcoisa.rede.network.domain.StorageObject;
 import com.socialcoisa.rede.network.domain.StorageObjectState;
 import com.socialcoisa.rede.network.domain.StoragePlacement;
-import com.socialcoisa.rede.network.domain.TaskType;
 import com.socialcoisa.rede.network.domain.StorageBucketPolicy;
 import com.socialcoisa.rede.shared.audit.AuditTrail;
 import com.socialcoisa.rede.shared.web.ApiException;
-import org.slf4j.LoggerFactory;
-import org.slf4j.Logger;
 
 /**
  * O catálogo do Énóis Storage em funcionamento (fase 1).
@@ -77,23 +69,16 @@ public class StorageCatalogService {
 	 */
 	public static final long MIN_DISK_FREE_MB = 1024;
 
-	private static final Logger LOG = LoggerFactory.getLogger(StorageCatalogService.class);
-
 	private final StorageCatalogRepository catalog;
 	private final AuditTrail audit;
 	private final Clock clock;
+	/** Teto do corpo de um objeto, em bytes ({@code rede.storage.max-object-bytes}). */
 	private final long maxObjectBytes;
 	/**
 	 * Onde este Control Plane guarda o corpo que ele mesmo recebeu. Na fase 1 o CP faz o papel do
 	 * primeiro nó; na fase 2 o corpo vai para o nó designado e este diretório deixa de ser usado.
 	 */
 	private final String storageRoot;
-	/**
-	 * O corpo que cada gravação em curso substituiu, por id de objeto. Existe só durante o
-	 * `finishUpload`, até a gravação ser confirmada ou recusada: a recusa precisa dos bytes de antes,
-	 * não só dos metadados.
-	 */
-	private final java.util.Map<String, Path> backups = new java.util.concurrent.ConcurrentHashMap<>();
 	/**
 	 * Quem escolhe os nós que recebem cópia (fase 3). Fica aqui porque a designação é decidida no
 	 * mesmo passo em que o objeto passa a ter conteúdo: a colocação nasce com a gravação, não num
@@ -106,14 +91,16 @@ public class StorageCatalogService {
 	 * caso do Control Plane puro e da suíte.
 	 */
 	private final NodeBodyStore nodeBodies;
-	/**
-	 * Envelope do corpo (brief §10): chave de dados por objeto, embrulhada pela chave mestra.
-	 * Nulo = instalação sem chave; nesse caso o corpo é guardado em claro, e o doc 19 declara.
-	 */
-	private final EnvelopeBodyCrypto envelope;
 
 	/** O disparo dos métodos de corpo para o colega que guarda o arquivo desta instalação. */
 	private final StorageBodyStore bodyStore;
+
+	/** Medição do corpo, o arquivo do objeto e o backup do corpo de antes da gravação. */
+	private final StorageBodyFiles bodyFiles;
+
+	/** A cota de quem usa, a colocação na rede e o corpo no disco: serviços das responsabilidades. */
+	private final StorageOwnerQuota ownerQuota;
+	private final StorageReplicationService placeObjects;
 
 	/**
 	 * Contador de operação do painel (§17, V366). <b>Nulo é válido</b>: os testes de outros assuntos do
@@ -124,20 +111,6 @@ public class StorageCatalogService {
 	private final StorageOperationMetrics metrics;
 
 	/**
-	 * Cota de bytes por participante ({@code created_by}); {@code 0} desliga (doc 20 §10).
-	 *
-	 * <p>O teto de espaço que existia era o de quem <b>cede</b> (o nó). Sem a cota de quem
-	 * <b>usa</b>, um participante com credencial S3 enche o disco e a cota dos nós, e o upload dos
-	 * outros passa a responder {@code 507} — o vizinho paga pelo vizinho.</p>
-	 */
-	private final long maxBytesPerOwner;
-
-	/**
-	 * O que cada participante já ocupa, <b>nesta instância</b>, a partir do que o banco respondeu na
-	 * primeira leitura. É cache, não fonte da verdade: a fonte é {@code bytesOwnedBy}.
-	 */
-	private final Map<String, Long> usadoPorDono = new java.util.concurrent.ConcurrentHashMap<>();
-	/**
 	 * O banco, para a única conta de cota que o catálogo não consegue fazer sozinho: o que o
 	 * multipart tem <b>reservado</b> por conta, em partes abertas.
 	 *
@@ -146,8 +119,6 @@ public class StorageCatalogService {
 	 * fecha a outra ponta). Nulo = instalação sem banco para essa conta (teste unitário), e aí o
 	 * reservado é zero.</p>
 	 */
-	@Nullable
-	private final JdbcTemplate jdbc;
 
 	/**
 	 * A política do bucket e o histórico de versões (brief §14), num serviço próprio. Fica aqui só
@@ -200,8 +171,7 @@ public class StorageCatalogService {
 			@Nullable StorageOperationMetrics metrics,
 			@Value("${rede.storage.max-bytes-per-owner:0}") long maxBytesPerOwner,
 			@Nullable JdbcTemplate jdbc) {
-		this.maxBytesPerOwner = Math.max(0, maxBytesPerOwner);
-		this.jdbc = jdbc;
+		this.ownerQuota = new StorageOwnerQuota(catalog, maxBytesPerOwner, jdbc);
 		this.catalog = catalog;
 		this.audit = audit;
 		this.clock = clock;
@@ -209,9 +179,11 @@ public class StorageCatalogService {
 		this.storageRoot = storageRoot;
 		this.placement = placement;
 		this.nodeBodies = nodeBodies;
-		this.envelope = encryptionKey == null || encryptionKey.isBlank() ? null
+		EnvelopeBodyCrypto envelope = encryptionKey == null || encryptionKey.isBlank() ? null
 			: new EnvelopeBodyCrypto(java.util.Base64.getDecoder().decode(encryptionKey.trim()));
-		this.bodyStore = new StorageBodyStore(storageRoot, this.envelope);
+		this.bodyStore = new StorageBodyStore(storageRoot, envelope);
+		this.bodyFiles = new StorageBodyFiles(maxObjectBytes, envelope, this.bodyStore);
+		this.placeObjects = new StorageReplicationService(this, catalog, this.ownerQuota, audit, clock);
 		this.metrics = metrics;
 		this.versions = new StorageVersionService(catalog, audit, clock);
 	}
@@ -247,7 +219,7 @@ public class StorageCatalogService {
 		//
 		// A conta inclui as partes de multipart abertas: quem já reservou espaço em partes não
 		// passa por aqui só porque ainda não ganhou um byte no catálogo.
-		exigirCotaDoParticipante(actorId, 0, cobrarPartesReservadas ? reservadoEmPartes(actorId) : 0);
+		ownerQuota.exigir(actorId, 0, cobrarPartesReservadas ? ownerQuota.reservadoEmPartes(actorId) : 0);
 		StorageBucketPolicy policy = versions.bucketPolicy(bucket);
 
 		if (policy.versioning()) {
@@ -297,8 +269,8 @@ public class StorageCatalogService {
 			}
 			// A versão corrente saiu da conta (`superseded_by is null`): a conta mudou de dono do
 			// número, e o cache do antigo e do novo precisa reler.
-			esquecerUsoDoParticipante(existente.createdBy());
-			esquecerUsoDoParticipante(actorId);
+			ownerQuota.esquecer(existente.createdBy());
+			ownerQuota.esquecer(actorId);
 			StorageObject aberta = catalog.createPending(novoId, bucket, key, type, actorId, now);
 			catalog.setClientHeaders(aberta.id(), existente.metadata(), existente.cacheControl(),
 				existente.contentDisposition());
@@ -456,9 +428,9 @@ public class StorageCatalogService {
 				continue;
 			}
 			if (current.isPresent()) {
-				esquecerUsoDoParticipante(current.get().createdBy());
+				ownerQuota.esquecer(current.get().createdBy());
 			}
-			esquecerUsoDoParticipante(actorId);
+			ownerQuota.esquecer(actorId);
 			StorageObject created = catalog.insertVersion(id, bucket, key, type, actorId, now, version);
 			Instant expiresAt = policy.expiresAtFor(now);
 			if (expiresAt != null) {
@@ -560,7 +532,7 @@ public class StorageCatalogService {
 		if (object.state() != StorageObjectState.PENDING) {
 			throw new ApiException(409, "STORAGE_ALREADY_STORED", "O objeto ja tem copia confirmada.");
 		}
-		Spooled measured = measure(body);
+		StorageBodyFiles.Spooled measured = bodyFiles.measure(body);
 		if (measured.bytes() == 0 && !aceitaVazio) {
 			deleteQuietly(measured.temp());
 			throw new ApiException(400, "STORAGE_EMPTY_BODY", "O corpo enviado esta vazio.");
@@ -572,94 +544,31 @@ public class StorageCatalogService {
 		}
 		try {
 			// O corpo já foi medido: a cota cobra o tamanho, e não só o que já está gravado.
-			exigirCotaDoParticipante(actorId, measured.bytes(),
-				cobrarPartesReservadas ? reservadoEmPartes(actorId) : 0);
+			ownerQuota.exigir(actorId, measured.bytes(),
+				cobrarPartesReservadas ? ownerQuota.reservadoEmPartes(actorId) : 0);
 		}
 		catch (RuntimeException semCota) {
 			deleteQuietly(measured.temp());
 			throw semCota;
 		}
-		Path destination = bodyPath(object.id());
-		Path backup = guardarCorpoAnterior(destination);
-		try {
-			if (envelope == null) {
-				Files.move(measured.temp(), destination, StandardCopyOption.REPLACE_EXISTING);
-			}
-			else {
-				// O digest medido é do TEXTO CLARO, e continua sendo: o catálogo promete o sha-256 do
-				// que o cliente mandou, não do que está no disco. O arquivo é cifrado com a DEK deste
-				// objeto; o texto claro só existe no temporário, que sai logo abaixo.
-				envelope.encryptTo(measured.temp(), destination, root());
-				deleteQuietly(measured.temp());
-			}
-		}
-		catch (IOException unwritable) {
-			deleteQuietly(measured.temp());
-			restaurarBackup(object.id(), backup, destination);
-			throw new ApiException(500, "STORAGE_ROOT_UNAVAILABLE", "Nao foi possivel gravar o objeto.");
-		}
-		if (backup != null) {
-			backups.put(object.id(), backup);
-		}
+		bodyFiles.gravarCorpo(object.id(), measured);
 		Instant now = clock.instant();
 		if (!catalog.markStored(object.id(), measured.bytes(), measured.sha256(), now)) {
-			deleteQuietly(destination);
+			deleteQuietly(bodyPath(object.id()));
 			throw new ApiException(409, "STORAGE_ALREADY_STORED", "O objeto ja tem copia confirmada.");
 		}
 		// A réplica 0 é a do Control Plane — a mesma convenção do upload pelo nó.
 		catalog.savePlacement(new StoragePlacement(object.id(), 0, "control-plane", measured.bytes(),
 			measured.sha256(), StoragePlacement.State.OK, now));
 		// A cota conta o que o participante tem: a gravação que passou aumenta a conta dele.
-		somarUsoDoParticipante(actorId, measured.bytes());
-		designReplicas(object.id(), measured.bytes(), measured.sha256(), now);
+		ownerQuota.somarUso(actorId, measured.bytes());
+		placeObjects.designReplicas(object.id(), measured.bytes(), measured.sha256(), now);
 		audit.record(actorId, "STORAGE_OBJECT_STORED", object.id(),
 			"{\"bucket\":\"" + escape(object.bucket()) + "\",\"key\":\"" + escape(object.key()) + "\",\"bytes\":"
 				+ measured.bytes() + ",\"sha256\":\"" + measured.sha256() + "\",\"via\":\"s3\"}");
 		// O backup NÃO sai aqui: esta gravação ainda pode ser recusada depois de confirmada (donagem),
 		// e a recusa precisa dos bytes de antes. Quem solta é quem responde `200` (`soltarBackup`).
 		return catalog.findById(object.id()).orElse(object);
-	}
-
-	/**
-	 * Guardo o corpo que já estava na chave antes de a gravação o substituir.
-	 *
-	 * <p>Uma recusa depois da gravação (donagem, por exemplo) devolve o objeto ao que era; os
-	 * metadados sozinhos não devolvem os bytes, porque o {@code GET} serve do disco. Devolve o caminho
-	 * do backup, ou {@code null} quando não havia corpo ou ele não pôde ser movido.</p>
-	 */
-	private Path guardarCorpoAnterior(Path destination) {
-		if (!Files.exists(destination)) {
-			return null;
-		}
-		Path backup = Path.of(destination + ".antes-" + java.util.UUID.randomUUID().toString().replace("-", ""));
-		try {
-			Files.move(destination, backup, StandardCopyOption.ATOMIC_MOVE);
-			return backup;
-		}
-		catch (IOException semBackup) {
-			return null;
-		}
-	}
-
-	/**
-	 * Devolve o corpo que a gravação substituiu, se ela guardou um.
-	 *
-	 * <p>{@code restorePending} devolve os metadados, mas o {@code GET} serve do disco: sem os bytes de
-	 * antes, o {@code HEAD} do dono volta certo (12 bytes) e o {@code GET} entrega os da gravação
-	 * recusada (13). Chamado dentro de {@link #restorePending}; idempotente.</p>
-	 */
-	private void restaurarBackup(String objectId, Path backup, Path destination) {
-		if (backup == null) {
-			return;
-		}
-		try {
-			Files.move(backup, destination, StandardCopyOption.REPLACE_EXISTING);
-		}
-		catch (IOException naoRestaurou) {
-			// O backup fica no disco, com nome próprio: apagá-lo perderia o único corpo de antes. O
-			// caminho fica no log para quem for recuperar à mão.
-			LOG.warn("Corpo de antes nao voltou para `{}`; o backup esta em `{}`.", objectId, backup);
-		}
 	}
 
 	/**
@@ -671,10 +580,7 @@ public class StorageCatalogService {
 	 */
 	public boolean restorePending(String id, String contentType, Long bytes, String sha256, ObjectMetadata metadata,
 			String cacheControl, String contentDisposition, Instant expiresAt) {
-		Path backup = backups.remove(id);
-		if (backup != null) {
-			restaurarBackup(id, backup, bodyPath(id));
-		}
+		bodyFiles.restaurarBackup(id);
 		return catalog.restorePending(id, contentType, bytes, sha256, metadata, cacheControl, contentDisposition,
 			expiresAt);
 	}
@@ -686,110 +592,7 @@ public class StorageCatalogService {
 	 * isso, todo PUT sobre uma chave existente deixaria um arquivo `.antes-*` para trás.</p>
 	 */
 	public void soltarBackup(String objectId) {
-		Path backup = backups.remove(objectId);
-		if (backup != null) {
-			deleteQuietly(backup);
-		}
-	}
-
-	/**
-	 * Cota de bytes por participante (brief §10, "quotas"; §7, "não permitir que o armazenamento do
-	 * Énóis consuma espaço além do limite configurado").
-	 *
-	 * <p><b>Antes:</b> o teto de espaço existia do lado de quem <b>cede</b> (o nó: disco livre,
-	 * espaço declarado, §7) e não do lado de quem <b>usa</b>. Um único participante com credencial S3
-	 * enchia o disco, enchia a cota dos nós e os uploads dos outros passavam a responder
-	 * {@code 507 STORAGE_NO_CEDENT_SPACE} — o vizinho pagava pelo vizinho.</p>
-	 *
-	 * <p><b>Agora:</b> o que {@code actorId} já tem no catálogo ({@code created_by}, somando só as
-	 * versões correntes e sem as lápides) é comparado com {@code rede.storage.max-bytes-per-owner}.
-	 * Estourado, a resposta é {@code 507 STORAGE_OWNER_QUOTA_EXCEEDED} com o número que acabou.</p>
-	 *
-	 * <p><b>O que este número não é:</b> a cota do <b>objeto individual</b> continua sendo
-	 * {@code rede.storage.max-object-bytes}, e a conta da cota é por participante, não por bucket —
-	 * um participante com dez buckets tem dez vezes o espaço, ou nenhum, e dizer o contrário seria
-	 * uma segunda regra de espaço para quem opera descobrir.</p>
-	 */
-	void exigirCotaDoParticipante(String actorId) {
-		exigirCotaDoParticipante(actorId, 0, reservadoEmPartes(actorId));
-	}
-
-	/** O reservado em partes abertas desta conta — zero quando a instalação não tem multipart. */
-	private long reservadoEmPartes(String actorId) {
-		if (jdbc == null || maxBytesPerOwner <= 0 || actorId == null || actorId.isBlank()) {
-			return 0;
-		}
-		Long valor = jdbc.queryForObject("""
-			select coalesce(sum(p.bytes), 0) from network_storage_multipart_parts p
-			join network_storage_multipart_uploads u on u.upload_id = p.upload_id
-			where u.owner_user_id = ?
-			""", Long.class, actorId);
-		return valor == null ? 0 : Math.max(0, valor);
-	}
-
-	/**
-	 * A cota de uma conta, com o que ela ocupa e o que ela reserva.
-	 *
-	 * <p><b>Antes</b> a abertura ({@code beginUpload}) só perguntava {@code usado >= limite}: o espaço
-	 * reservado em partes de multipart aberto era invisível ali, então quem tinha a cota inteira em
-	 * partes ainda abria um upload e só descobria na conclusão — depois de o corpo ter percorrido a
-	 * rede e sido montado em disco. O {@code >=} também deixava passar a abertura de uma conta
-	 * exatamente no limite, que só podia terminar em {@code 507} de qualquer forma.</p>
-	 *
-	 * <p><b>Agora</b> a mesma conta ({@code usado + reservado + esta parte}) vale na abertura e no
-	 * envio da parte, e a abertura recusa já quando o reservado sozinho não deixa espaço. A mensagem
-	 * carrega os dois números quando há reservado — o participante precisa saber que o espaço que
-	 * falta está num upload aberto, e não em objeto gravado.</p>
-	 */
-	void exigirCotaDoParticipante(String actorId, long acrescimo, long reservado) {
-		if (maxBytesPerOwner <= 0 || actorId == null || actorId.isBlank()) {
-			return;
-		}
-		long usado = usadoPorDono.computeIfAbsent(actorId, catalog::bytesOwnedBy);
-		// `>=` no que não cresce: uma conta já cheia — ou com o espaço todo reservado em partes —
-		// não abre upload que só pode terminar em 507. Com uma gravação em curso, a conta é `>`:
-		// cabe exatamente o que sobra.
-		boolean cheio = acrescimo <= 0 ? usado + Math.max(0, reservado) >= maxBytesPerOwner
-			: usado + Math.max(0, reservado) + acrescimo > maxBytesPerOwner;
-		if (cheio) {
-			String emPartes = reservado > 0
-				? ", tem " + reservado + " em partes abertas" : "";
-			throw new ApiException(507, "STORAGE_OWNER_QUOTA_EXCEEDED",
-				"O participante ja ocupa " + usado + " bytes" + emPartes + (acrescimo > 0
-					? ", esta gravacao soma " + acrescimo : "")
-					+ " e a cota desta instalacao e " + maxBytesPerOwner + " bytes.");
-		}
-	}
-
-	/**
-	 * Quanto o participante ocupa e quanto pode ocupar — a leitura que faltava.
-	 *
-	 * <p>Até o ciclo 80 a cota só existia na <b>recusa</b>: quem recebia {@code 507} ficava sabendo os
-	 * números daquele instante, e mais ninguém. O brief §18 pede que o participante "consulte espaço
-	 * utilizado" e que a interface informe "quais recursos estão sendo utilizados"; sem esta leitura,
-	 * ele só descobria o limite ao bater nele, e não tinha como planejar (apagar antes de encher,
-	 * pedir mais cota ao operador).</p>
-	 *
-	 * <p><b>Lido do banco, não do cache.</b> O cache do {@link #usadoPorDono} é otimização do caminho
-	 * de gravação e conta só o que esta instância viu; um painel que respondesse por ele mostraria um
-	 * número diferente do que a próxima recusa vai usar, conforme a instância que atendeu. A leitura
-	 * é uma consulta indexada por {@code created_by}.</p>
-	 *
-	 * @param limite  a cota em bytes; {@code 0} quando desligada
-	 * @param usado   o que hoje conta contra ela ({@code bytesOwnedBy}: correntes, sem lápide)
-	 * @param livre   o que ainda cabe; {@code null} quando a cota está desligada, porque "sem limite"
-	 *                não é um número — {@code 0} ali diria "cheio"
-	 */
-	public record Cota(long limite, long usado, Long livre) {
-	}
-
-	/** A cota deste participante, para o painel. Ver {@link Cota}. */
-	public Cota cotaDe(String actorId) {
-		long usado = actorId == null || actorId.isBlank() ? 0L : catalog.bytesOwnedBy(actorId);
-		if (maxBytesPerOwner <= 0) {
-			return new Cota(0L, usado, null);
-		}
-		return new Cota(maxBytesPerOwner, usado, Math.max(0L, maxBytesPerOwner - usado));
+		bodyFiles.soltarBackup(objectId);
 	}
 
 	/**
@@ -802,7 +605,7 @@ public class StorageCatalogService {
 	 * continua válido).</p>
 	 */
 	void exigirCotaDoParticipante(String actorId, long acrescimo) {
-		exigirCotaDoParticipante(actorId, acrescimo, reservadoEmPartes(actorId));
+		ownerQuota.exigir(actorId, acrescimo, ownerQuota.reservadoEmPartes(actorId));
 	}
 
 	/**
@@ -819,18 +622,7 @@ public class StorageCatalogService {
 	 */
 	void exigirCotaDasPartes(String actorId, long reservedPartsBytes, long estaParte) {
 		// A conta é a mesma da abertura e da conclusão — um ponto só, para as três não divergirem.
-		exigirCotaDoParticipante(actorId, Math.max(0, estaParte), Math.max(0, reservedPartsBytes));
-	}
-
-	/**
-	 * O que o participante passou a ocupar. Chamado só quando o corpo foi de fato gravado e medido —
-	 * a cota segue os bytes do catálogo, não os tentados.
-	 */
-	private void somarUsoDoParticipante(String actorId, long bytes) {
-		if (maxBytesPerOwner <= 0 || actorId == null || actorId.isBlank()) {
-			return;
-		}
-		usadoPorDono.merge(actorId, bytes, Long::sum);
+		ownerQuota.exigirDasPartes(actorId, reservedPartsBytes, estaParte);
 	}
 
 	/**
@@ -846,17 +638,6 @@ public class StorageCatalogService {
 	 * não pode transformar o desconto em crédito para um upload futuro. Negativo é "não sei", e é
 	 * melhor esquecer o valor e reler o banco na próxima vez ({@code remove}).</p>
 	 */
-	/** O ciclo de vida marca lápide por fora deste serviço; ele avisa aqui que a conta mudou. */
-	void esquecerUsoDoParticipante(String actorId) {
-		if (maxBytesPerOwner <= 0 || actorId == null || actorId.isBlank()) {
-			return;
-		}
-		// Esquecer é mais seguro do que descontar: o que sai da conta são as bytes daquela linha, e
-		// quem descontasse pelo tamanho da versão corrente erraria na versão substituída (tamanho
-		// diferente, dono diferente). A releitura no próximo upload é uma consulta indexada por
-		// `created_by`, e acontece uma vez por participante que acabou de mudar a própria conta.
-		usadoPorDono.remove(actorId);
-	}
 
 	/**
 	 * Volta a chave para uma versão anterior: a versão escolhida vira uma <b>versão nova</b>, com
@@ -893,9 +674,9 @@ public class StorageCatalogService {
 			throw new ApiException(409, "STORAGE_VERSION_RACE", "A chave mudou durante a restauracao.");
 		}
 		if (current.isPresent()) {
-			esquecerUsoDoParticipante(current.get().createdBy());
+			ownerQuota.esquecer(current.get().createdBy());
 		}
-		esquecerUsoDoParticipante(actorId);
+		ownerQuota.esquecer(actorId);
 		catalog.insertVersion(id, bucket, key, old.contentType(), actorId, now, next);
 		// A versão restaurada é um objeto NOVO, e precisa do corpo dela. Antes, a linha era marcada
 		// STORED com o digest da antiga sem nada ser gravado: o catálogo dizia que a chave voltou a
@@ -935,253 +716,6 @@ public class StorageCatalogService {
 	 * <p>O corpo é lido uma vez. Não há cópia em memória do objeto inteiro — um arquivo de 5 GB
 	 * passaria pelo fluxo em pedaços e, se exceder o teto, o resto é descartado sem gravar.</p>
 	 */
-	@Transactional
-	public Stored store(NetworkNode node, String objectId, InputStream body) {
-		requireStorage(node);
-		StorageObject object = catalog.findById(objectId)
-			.orElseThrow(() -> new ApiException(404, "STORAGE_OBJECT_UNKNOWN", "Objeto nao encontrado no catalogo."));
-		if (object.state() != StorageObjectState.PENDING) {
-			throw new ApiException(409, "STORAGE_ALREADY_STORED", "O objeto ja tem copia confirmada.");
-		}
-		// O disco livre MEDIDO antes do corpo atravessar: um nó que declarou 2 TB e tem 40 GB passa
-		// na checagem do declarado e enche o disco no meio do arquivo — o carregador fica com um
-		// arquivo pela metade e as tarefas seguintes falham por um espaço que já se sabia escasso.
-		// Recusar antes é o mesmo critério do teto de tamanho: não escrever o que se sabe que não
-		// cabe. Sem medida (runtime antigo) não há o que comparar e o caminho segue como antes.
-		// Isto é o disco da máquina. Abaixo, a recusa pelo que ESTE recebedor cedeu: são duas
-		// réguas e a menor das duas manda, porque declarar 1,5 TB num disco de 2 TB com 500 GB de
-		// uso alheio não é espaço livre para o Énóis.
-		if (node.observedDiskFreeMb() != null && node.observedDiskFreeMb() < MIN_DISK_FREE_MB) {
-			throw new ApiException(507, "STORAGE_NO_DISK_SPACE",
-				"O no informa " + node.observedDiskFreeMb() + " MB livres, abaixo do minimo de "
-					+ MIN_DISK_FREE_MB + " MB para receber objeto.");
-		}
-		// O que o Énóis já ocupa aqui, pelo MAIOR entre o confirmado no catálogo e o medido pelo nó:
-		// os dois são limites de baixo e usar o menor esconderia o que um deles já viu ocupado.
-		long confirmadoMb = 0;
-		for (StoragePlacement placement : catalog.placementsOnNode(node.id())) {
-			if (placement.state() == StoragePlacement.State.OK) {
-				confirmadoMb += (placement.bytes() / (1024 * 1024)) + 1;
-			}
-		}
-		long usadoMb = node.observedContentUsedMb() == null ? 0 : node.observedContentUsedMb();
-		long ocupadoMb = Math.max(confirmadoMb, usadoMb);
-		// O teto só existe quando o participante declarou: declarado use zero para dizer "nada"
-		// seria recusar toda gravação a quem só não informou, e é o cadastro do enroll (V305).
-		if (node.declaredDiskMb() > 0 && node.declaredDiskMb() - ocupadoMb < MIN_DISK_FREE_MB) {
-			throw new ApiException(507, "STORAGE_NO_CEDENT_SPACE",
-				"O no cedeu " + node.declaredDiskMb() + " MB e ja ocupa " + ocupadoMb
-					+ " MB, abaixo do minimo de " + MIN_DISK_FREE_MB + " MB de folga para receber objeto.");
-		}
-		Spooled measured = measure(body);
-		if (measured.bytes() == 0) {
-			deleteQuietly(measured.temp());
-			throw new ApiException(400, "STORAGE_EMPTY_BODY", "O corpo enviado esta vazio.");
-		}
-		if (measured.bytes() > maxObjectBytes) {
-			deleteQuietly(measured.temp());
-			throw new ApiException(413, "STORAGE_OBJECT_TOO_LARGE",
-				"O objeto excede o teto desta instalacao (" + maxObjectBytes + " bytes).");
-		}
-		try {
-			// Quem paga a cota é quem criou o objeto (`created_by`), não o nó que guardou os bytes.
-			exigirCotaDoParticipante(object.createdBy(), measured.bytes());
-		}
-		catch (RuntimeException semCota) {
-			deleteQuietly(measured.temp());
-			throw semCota;
-		}
-		// O arquivo vai para o destino ANTES do catálogo: registrar "tem cópia" apontando para um
-		// arquivo que ainda não existe daria um objeto servível sem bytes.
-		Path destination = bodyPath(object.id());
-		Path backup = guardarCorpoAnterior(destination);
-		try {
-			if (envelope == null) {
-				Files.move(measured.temp(), destination, StandardCopyOption.REPLACE_EXISTING);
-			}
-			else {
-				// O digest medido é do TEXTO CLARO, e continua sendo: o catálogo promete o sha-256 do
-				// que o cliente mandou, não do que está no disco. O arquivo é cifrado com a DEK deste
-				// objeto; o texto claro só existe no temporário, que sai logo abaixo.
-				envelope.encryptTo(measured.temp(), destination, root());
-				deleteQuietly(measured.temp());
-			}
-		}
-		catch (IOException unwritable) {
-			deleteQuietly(measured.temp());
-			restaurarBackup(object.id(), backup, destination);
-			throw new ApiException(500, "STORAGE_ROOT_UNAVAILABLE", "Nao foi possivel gravar o objeto.");
-		}
-		if (backup != null) {
-			backups.put(object.id(), backup);
-		}
-		Instant now = clock.instant();
-		if (!catalog.markStored(object.id(), measured.bytes(), measured.sha256(), now)) {
-			// Corrida: outra requisição confirmou o objeto entre a leitura e o update. A transição é
-			// condicional no estado, então o perdedor descobre aqui em vez de sobrescrever o medido.
-			// O arquivo recém-escrito sai: quem venceu gravou o dele no mesmo caminho. O backup também
-			// sai — nesta corrida ele pode ser o de antes de outra gravação, e devolvê-lo passaria por
-			// cima do que venceu.
-			deleteQuietly(destination);
-			soltarBackup(object.id());
-			throw new ApiException(409, "STORAGE_ALREADY_STORED", "O objeto ja tem copia confirmada.");
-		}
-		catalog.savePlacement(new StoragePlacement(object.id(), 0, node.id(), measured.bytes(), measured.sha256(),
-			StoragePlacement.State.OK, now));
-		// Quem pagou a cota foi quem criou o objeto (`created_by`), não o nó que guardou os bytes.
-		somarUsoDoParticipante(object.createdBy(), measured.bytes());
-		// A replica 0 e a do Control Plane. As demais sao DESIGNACAO, nao copia: o objeto entra no
-		// catalogo do no escolhido como PENDING_REMOTE e so vira OK quando o no confirmar o que
-		// gravou (markReplicaStored). Contar a designacao como durabilidade seria dizer que o
-		// objeto esta em tres lugares quando esta em um e dois prometeram.
-		designReplicas(object.id(), measured.bytes(), measured.sha256(), now);
-		audit.record(node.id(), "STORAGE_OBJECT_STORED", object.id(),
-			"{\"bucket\":\"" + escape(object.bucket()) + "\",\"key\":\"" + escape(object.key()) + "\",\"bytes\":"
-				+ measured.bytes() + ",\"sha256\":\"" + measured.sha256() + "\"}");
-		return new Stored(object.id(), measured.bytes(), measured.sha256());
-	}
-
-	/**
-	 * A réplica confirma a cópia: o nó que recebeu um objeto designado avisa que gravou. Só vale se
-	 * a colocação daquele nó existir e estiver {@code PENDING_REMOTE} — confirmação de cópia que
-	 * ninguém designou é um nó dizendo que tem um arquivo que o catálogo não pediu.
-	 *
-	 * <p>O que o nó declara (sha-256 e tamanho) é <b>conferido contra o medido no Control Plane</b>.
-	 * Divergência é cópia corrompida: a linha fica {@code STALE} e responde 409, em vez de vender
-	 * uma cópia íntegra que tem outro conteúdo.</p>
-	 */
-	public StoragePlacement confirmReplica(NetworkNode node, String objectId, long bytes, String sha256) {
-		requireStorage(node);
-		StorageObject object = catalog.findById(objectId)
-			.orElseThrow(() -> new ApiException(404, "STORAGE_OBJECT_UNKNOWN", "Objeto nao encontrado no catalogo."));
-		StoragePlacement placement = catalog.placementOn(objectId, node.id())
-			.orElseThrow(() -> new ApiException(403, "STORAGE_REPLICA_NOT_DESIGNATED",
-				"Este no nao foi designado para este objeto."));
-		if (placement.state() != StoragePlacement.State.PENDING_REMOTE) {
-			throw new ApiException(409, "STORAGE_REPLICA_ALREADY_CONFIRMED",
-				"Esta copia ja foi confirmada ou nao esta mais designada.");
-		}
-		if (object.sha256() == null || !object.sha256().equalsIgnoreCase(sha256) || object.bytes() != bytes) {
-			// A marcacao de STALE tem de sobreviver ao 409. Com a confirmacao dentro de uma transacao,
-			// o rollback desfazia esta gravacao e a linha voltava a PENDING_REMOTE: o no que gravou
-			// lixo nunca aparecia como STALE para a varredura, e a divergencia ficava invisivel
-			// justamente no registro dela. Por isso confirmReplica NAO e transacional: cada escrita
-			// aqui e uma instrucao unica, e o que precisa persistir persistir antes do 409.
-			marcarDivergente(objectId, placement, node.id(), bytes, sha256);
-			throw new ApiException(409, "STORAGE_REPLICA_MISMATCH",
-				"A copia declarada nao confere com o medido no Control Plane.");
-		}
-		Instant now = clock.instant();
-		exigirCedeParaConfirmar(node, now);
-		StoragePlacement confirmed = new StoragePlacement(objectId, placement.replica(), node.id(), bytes,
-			object.sha256(), StoragePlacement.State.OK, now);
-		catalog.savePlacement(confirmed);
-		audit.record(node.id(), "STORAGE_REPLICA_CONFIRMED", objectId,
-			"{\"replica\":" + placement.replica() + ",\"bytes\":" + bytes + "}");
-		return confirmed;
-	}
-
-	/**
-	 * A confirmação respeita o teto que o nó declarou — a mesma régua da designação, aplicada no
-	 * lugar onde o dado é <b>registrado</b> (doc 13 §5.4.1).
-	 *
-	 * <p>A checagem do runtime do nó protege o <b>disco</b> de quem cede; esta protege a <b>verdade
-	 * do catálogo</b>. Sem ela, um nó que teve o cede reduzido depois da designação — ou um runtime
-	 * antigo, sem o `disk_make_room` do §5.4.1 — gravava e confirmava a cópia, e o catálogo passava
-	 * a afirmar durabilidade num espaço que o participante não autorizou. A colocação em
-	 * {@code PENDING_REMOTE} já conta como reservada, então a folga é a que sobra para esta
-	 * confirmação: acima de zero, cabe.</p>
-	 */
-	private void exigirCedeParaConfirmar(NetworkNode node, Instant now) {
-		if (placement == null) {
-			return;
-		}
-		Long folga = placement.cedentHeadroomMb(node, now);
-		if (folga != null && folga < 0) {
-			throw new ApiException(507, "STORAGE_NO_CEDENT_SPACE",
-				"O no cedeu " + node.declaredDiskMb() + " MB e esta copia nao cabe no que resta; "
-					+ "a copia nao foi confirmada.");
-		}
-	}
-
-	/**
-	 * O nó relê o próprio disco e devolve o que mediu: a lista de cópias suas que <b>não</b> conferem
-	 * com o catálogo.
-	 *
-	 * <p>É o fecho do último ponto cego da varredura. A varredura do Control Plane só relê o disco
-	 * <b>desta</b> instalação (§5.7): as cópias dos demais nós só podem ser conferidas pelo próprio
-	 * nó, que é o único que tem acesso ao disco delas (NAT — o brief proíbe cadastrar endereço).</p>
-	 *
-	 * <p>O nó declara o medido; o Control Plane <b>confere</b> contra a colocação e só marca as
-	 * cópias que <b>são</b> dele. Um nó não rebaixa a cópia de outro: a lista é filtrada por
-	 * {@code node.id()} antes de qualquer escrita. O estado vai para {@code STALE} pelo mesmo caminho
-	 * da confirmação divergente — a ação é a mesma (re-replicar, nunca apagar).</p>
-	 *
-	 * <p>Idempotente: cópia já {@code STALE} ou {@code GONE} não é regravada nem re-auditada. Um nó
-	 * que reenvia o mesmo relatório não infla a auditoria nem muda o estado de novo.</p>
-	 *
-	 * @return quantas cópias foram marcadas {@code STALE} nesta chamada
-	 */
-	public int reportDirtyReplicas(NetworkNode node, List<Divergente> declaradas) {
-		requireStorage(node);
-		if (declaradas == null) {
-			return 0;
-		}
-		int marcadas = 0;
-		for (Divergente declarada : declaradas) {
-			if (declarada == null || declarada.objectId() == null || declarada.objectId().isBlank()) {
-				continue;
-			}
-			// Só a cópia DESTE nó. O filtro por dono é o que impede um nó de rebaixar a cópia de
-			// outro: sem ele, a lista de entradas de qualquer nó serviria para derrubar o cluster.
-			StoragePlacement minha = catalog.placementOn(declarada.objectId(), node.id()).orElse(null);
-			if (minha == null || minha.state() != StoragePlacement.State.OK) {
-				continue;
-			}
-			// O nó declara o que mediu; o digest esperado vem do catálogo, nunca do relatório. Um
-			// nó não escolhe contra o que é comparado.
-			marcarDivergente(declarada.objectId(), minha, node.id(), minha.bytes(),
-				declarada.actualSha256() == null ? "" : declarada.actualSha256());
-			marcadas++;
-		}
-		return marcadas;
-	}
-
-	/** O que um nó mediu no próprio disco e que não confere com o catálogo. */
-	public record Divergente(String objectId, String actualSha256) {
-	}
-
-	/**
-	 * Grava a cópia como divergente numa transação <b>própria</b> ({@code REQUIRES_NEW}): o chamador
-	 * lança logo em seguida, e sem transação separada o rollback apagaria este registro. É a mesma
-	 * razão pela qual o desfecho de tarefa do módulo grava antes de responder erro — o que deu errado
-	 * precisa ficar registrado mesmo quando a operação falha.
-	 */
-	private void marcarDivergente(String objectId, StoragePlacement placement, String nodeId, long bytes,
-			String sha256) {
-		Instant now = clock.instant();
-		catalog.savePlacement(new StoragePlacement(objectId, placement.replica(), nodeId, bytes, sha256,
-			StoragePlacement.State.STALE, now));
-		audit.record(nodeId, "STORAGE_REPLICA_MISMATCH", objectId,
-			"{\"declaredSha256\":\"" + escape(sha256) + "\",\"declaredBytes\":" + bytes + "}");
-	}
-
-	/**
-	 * Registra quem deve receber cópia do objeto. Não falha quando não há nó adequado: o objeto já
-	 * está gravado e servível com uma cópia, e a réplica que falta é uma pendência de durabilidade,
-	 * não um erro do upload. A colocação fica visível em {@code /placements} como PENDING_REMOTE,
-	 * e é essa linha que uma varredura ou uma retomada encontra.
-	 */
-	private void designReplicas(String objectId, long bytes, String sha256, Instant now) {
-		List<NetworkNode> chosen = placement.chooseReplicas(objectId, bytes, now);
-		int replica = 1;
-		for (NetworkNode node : chosen) {
-			catalog.savePlacement(new StoragePlacement(objectId, replica++, node.id(), bytes, sha256,
-				StoragePlacement.State.PENDING_REMOTE, now));
-			audit.record("system", "STORAGE_REPLICA_DESIGNATED", objectId,
-				"{\"node\":\"" + escape(node.id()) + "\",\"bytes\":" + bytes + "}");
-		}
-	}
 
 	/**
 	 * O objeto só é servível com cópia conferida; {@code PENDING} e vencido respondem 404 como se não
@@ -1323,21 +857,11 @@ public class StorageCatalogService {
 		if (removed) {
 			// A lápide sai da conta do banco (`bytesOwnedBy` exclui `DELETED`): o cache tem de
 			// esquecer o número dele, senão o participante que apagou continua barrado pela cota.
-			esquecerUsoDoParticipante(object.createdBy());
+			ownerQuota.esquecer(object.createdBy());
 			audit.record(actorId, "STORAGE_OBJECT_DELETED", object.id(),
 				"{\"bucket\":\"" + escape(object.bucket()) + "\",\"key\":\"" + escape(object.key()) + "\"}");
 		}
 		return removed;
-	}
-
-	/** Um nó só grava objeto se carrega o perfil de storage — disco não dá permissão. */
-	private static void requireStorage(NetworkNode node) {
-		if (node.status() != NodeStatus.ACTIVE) {
-			throw new ApiException(403, "NODE_NOT_OPERABLE", "O no precisa estar ativo.");
-		}
-		if (!TaskType.OBJECT_PUT.allowedFor(node.profiles())) {
-			throw new ApiException(403, "NODE_PROFILE_REQUIRED", "O no nao tem o perfil de armazenamento.");
-		}
 	}
 
 	/** Os nomes do bucket e da chave são os mesmos de todo caminho do Storage — ver {@link StorageNames}. */
@@ -1351,59 +875,6 @@ public class StorageCatalogService {
 	}
 
 	/**
-	 * Grava o corpo num temporário e o devolve medido. O leitor não guarda o objeto inteiro em
-	 * memória: 5 GB passariam em pedaços de 64 KiB. O temporário só vira o arquivo do objeto se
-	 * tudo der certo — upload interrompido deixa lixo apagável, nunca um objeto pela metade.
-	 */
-	/**
-	 * Lê o corpo para um temporário, medindo o digest e o tamanho — <b>parando no teto</b>.
-	 *
-	 * <p><b>Antes:</b> o corpo inteiro era copiado para o disco e o teto só era conferido depois, em
-	 * {@code doFinishUpload}. Um cliente que mandasse 50 GiB num limite de 5 GiB fazia o servidor
-	 * <b>escrever 50 GiB em {@code /tmp}</b> para então responder {@code 413}. O custo não é só o
-	 * espaço: é o upload longo que já ia ser recusado ocupando o disco de quem está gravando de
-	 * verdade.</p>
-	 *
-	 * <p><b>Agora:</b> a conta é feita ao longo da leitura, e a primeira leitura que passar do teto
-	 * interrompe — o temporário é apagado e a resposta é {@code 413 STORAGE_OBJECT_TOO_LARGE}, antes
-	 * de qualquer byte virar corpo. O limite é lido no começo do corpo, mais o tamanho de um bloco:
-	 * ler "só o teto" e parar deixaria passar um corpo de exatamente {@code teto + 1} como se fosse
-	 * o teto.</p>
-	 */
-	private Spooled measure(InputStream body) {
-		MessageDigest digest = sha256();
-		long total = 0;
-		Path temp;
-		try {
-			temp = Files.createTempFile(root(), ".upload-", ".part");
-		}
-		catch (IOException unusable) {
-			throw new ApiException(500, "STORAGE_ROOT_UNAVAILABLE", "Diretorio de armazenamento indisponivel.");
-		}
-		byte[] buffer = new byte[64 * 1024];
-		try (InputStream input = body; OutputStream sink = Files.newOutputStream(temp)) {
-			int read;
-			while ((read = lerNoMaximo(input, buffer, maxObjectBytes - total + 1)) != -1) {
-				total += read;
-				if (total > maxObjectBytes) {
-					// O corpo passou do teto: nada dele será guardado, e continuar lendo só gastaria
-					// disco para a mesma recusa.
-					deleteQuietly(temp);
-					throw new ApiException(413, "STORAGE_OBJECT_TOO_LARGE",
-						"O objeto excede o teto desta instalacao (" + maxObjectBytes + " bytes).");
-				}
-				digest.update(buffer, 0, read);
-				sink.write(buffer, 0, read);
-			}
-		}
-		catch (IOException unreadable) {
-			deleteQuietly(temp);
-			throw new ApiException(400, "STORAGE_UPLOAD_FAILED", "Nao foi possivel ler o corpo enviado.");
-		}
-		return new Spooled(temp, total, HexFormat.of().formatHex(digest.digest()));
-	}
-
-	/**
 	 * Mede um fluxo sem guardar nada: o sha-256 e o tamanho do que passou.
 	 *
 	 * <p>É o medidor da verificação por releitura — reler o corpo de uma cópia para conferir se ele
@@ -1412,7 +883,7 @@ public class StorageCatalogService {
 	 * formas diferentes daria um digest que não bate com o guardado.</p>
 	 */
 	public static Measured measureStream(InputStream body) {
-		MessageDigest digest = sha256();
+		java.security.MessageDigest digest = StorageBodyFiles.sha256();
 		long total = 0;
 		byte[] buffer = new byte[64 * 1024];
 		try (InputStream input = body) {
@@ -1433,21 +904,12 @@ public class StorageCatalogService {
 	}
 
 	/** Apaga sem transformar erro de limpeza em erro da requisição: o lixo é recuperável, o upload não. */
-	private static void deleteQuietly(Path path) {
+	static void deleteQuietly(Path path) {
 		try {
 			Files.deleteIfExists(path);
 		}
 		catch (IOException ignored) {
 			// O temporário fica para a coleta do diretório; falhar aqui mudaria o erro que o cliente vê.
-		}
-	}
-
-	private static MessageDigest sha256() {
-		try {
-			return MessageDigest.getInstance("SHA-256");
-		}
-		catch (NoSuchAlgorithmException impossible) {
-			throw new IllegalStateException("SHA-256 ausente na JVM");
 		}
 	}
 
@@ -1477,24 +939,8 @@ public class StorageCatalogService {
 	}
 
 	/** JSON de auditoria: aspas e barra invertida da chave sao escapadas como no restante do modulo. */
-	private static String escape(String raw) {
+	static String escape(String raw) {
 		return raw.replace("\\", "\\\\").replace("\"", "\\\"");
-	}
-
-	/** O temporário recém-gravado e o que foi medido nele. O declarado não é lido. */
-	/**
-	 * Lê no máximo {@code limite} bytes — um byte além do teto basta para saber que ele passou.
-	 *
-	 * <p>Sem isto, um bloco de 64 KiB inteiro era lido (e descartado) mesmo quando só faltavam dois
-	 * bytes para o teto. Não é o custo do disco — nada dele era escrito —, é o do corpo: o servidor
-	 * pede 64 KiB a mais ao cliente para recusar.</p>
-	 */
-	private static int lerNoMaximo(InputStream input, byte[] buffer, long limite) throws IOException {
-		int pedido = (int) Math.min(buffer.length, Math.max(1, limite));
-		return input.read(buffer, 0, pedido);
-	}
-
-	private record Spooled(Path temp, long bytes, String sha256) {
 	}
 
 	/** O resultado do PUT: as duas medidas que o cliente pode conferir com o que ele enviou. */
@@ -1669,6 +1115,41 @@ public class StorageCatalogService {
 	/** Onde este Control Plane guarda o corpo que ele mesmo recebeu (papel de primeiro nó, fase 1). */
 	public Path bodyPath(String objectId) {
 		return bodyStore.bodyPath(objectId);
+	}
+
+	/** A cota de quem usa — a leitura do painel mora com a conta, e o testeunitário a pede aqui. */
+	StorageOwnerQuota ownerQuota() {
+		return ownerQuota;
+	}
+
+	/** O teto do corpo de um objeto, em bytes — a mesma régua da abertura e da conclusão. */
+	long maxObjectBytes() {
+		return maxObjectBytes;
+	}
+
+	/** O corpo medido no temporário, para quem grava pelo nó ou confere a restauração. */
+	StorageBodyFiles.Spooled measureBody(InputStream body) {
+		return bodyFiles.measure(body);
+	}
+
+	/** Põe o corpo medido no arquivo do objeto, com o backup do corpo de antes. */
+	void storeBody(String objectId, StorageBodyFiles.Spooled measured) {
+		bodyFiles.gravarCorpo(objectId, measured);
+	}
+
+	/** Descarta o arquivo recém-escrito na corrida de gravação perdida. */
+	void dropBody(String objectId) {
+		deleteQuietly(bodyPath(objectId));
+	}
+
+	/** O teto que resta ao nó ceder, em MB ({@code null} quando a colocação não mede). */
+	Long cedentHeadroomMb(NetworkNode node, Instant now) {
+		return placement.cedentHeadroomMb(node, now);
+	}
+
+	/** Os nós que a colocação escolhe para as cópias deste objeto. */
+	List<NetworkNode> chooseReplicas(String objectId, long bytes, Instant now) {
+		return placement.chooseReplicas(objectId, bytes, now);
 	}
 
 	private Path root() {

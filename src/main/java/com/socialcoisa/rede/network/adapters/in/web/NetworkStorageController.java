@@ -26,6 +26,7 @@ import com.socialcoisa.rede.network.application.NodeKeyService;
 import com.socialcoisa.rede.network.application.NodeStorageInventory;
 import com.socialcoisa.rede.network.application.StorageCatalogService;
 import com.socialcoisa.rede.network.application.StorageContentService;
+import com.socialcoisa.rede.network.application.StorageReplicationService;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.ByteRange;
 import com.socialcoisa.rede.network.domain.CachePolicy;
@@ -50,11 +51,14 @@ import com.socialcoisa.rede.shared.web.ApiException;
 class NetworkStorageController {
 
 	private final StorageCatalogService storage;
+	private final StorageReplicationService replication;
 	private final NodeStorageInventory inventory;
 	private final NodeKeyService keys;
 
-	NetworkStorageController(StorageCatalogService storage, NodeStorageInventory inventory, NodeKeyService keys) {
+	NetworkStorageController(StorageCatalogService storage, StorageReplicationService replication,
+			NodeStorageInventory inventory, NodeKeyService keys) {
 		this.storage = storage;
+		this.replication = replication;
 		this.inventory = inventory;
 		this.keys = keys;
 	}
@@ -68,7 +72,7 @@ class NetworkStorageController {
 			@RequestHeader(value = "X-Node-Key", required = false) String nodeKey, @PathVariable String objectId,
 			HttpServletRequest request) {
 		NetworkNode node = keys.authenticate(nodeId, nodeKey);
-		StorageCatalogService.Stored stored = storage.store(node, objectId, requestBody(request));
+		StorageCatalogService.Stored stored = replication.store(node, objectId, requestBody(request));
 		return Map.of("objectId", stored.objectId(), "bytes", stored.bytes(), "sha256", stored.sha256(),
 			"status", "STORED");
 	}
@@ -272,7 +276,7 @@ class NetworkStorageController {
 		if (request == null) {
 			throw new ApiException(400, "STORAGE_REPLICA_BODY_MISSING", "Corpo da confirmacao ausente.");
 		}
-		StoragePlacement confirmed = storage.confirmReplica(node, objectId, request.bytes(), request.sha256());
+		StoragePlacement confirmed = replication.confirmReplica(node, objectId, request.bytes(), request.sha256());
 		return Map.of("objectId", confirmed.objectId(), "replica", confirmed.replica(),
 			"state", confirmed.state().name());
 	}
@@ -337,8 +341,8 @@ class NetworkStorageController {
 		if (divergentes == null) {
 			throw new ApiException(400, "STORAGE_SCRUB_BODY_MISSING", "Corpo do relatorio ausente.");
 		}
-		int marcadas = storage.reportDirtyReplicas(node, divergentes.stream()
-			.map(e -> new StorageCatalogService.Divergente(e.objectId(), e.actualSha256()))
+		int marcadas = replication.reportDirtyReplicas(node, divergentes.stream()
+			.map(e -> new StorageReplicationService.Divergente(e.objectId(), e.actualSha256()))
 			.toList());
 		return Map.of("nodeId", node.id(), "stale", marcadas);
 	}

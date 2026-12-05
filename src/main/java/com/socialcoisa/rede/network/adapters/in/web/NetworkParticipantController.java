@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.socialcoisa.rede.network.application.NetworkNodeService;
 import com.socialcoisa.rede.network.application.NetworkParticipantService;
-import com.socialcoisa.rede.network.application.StorageCatalogService;
+import com.socialcoisa.rede.network.application.StorageOwnerQuota;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NodeAvailability;
 import com.socialcoisa.rede.shared.web.CurrentUser;
@@ -37,13 +37,13 @@ class NetworkParticipantController {
 
 	private final NetworkParticipantService participant;
 	private final CurrentUserResolver currentUserResolver;
-	private final StorageCatalogService storage;
+	private final StorageOwnerQuota storageQuota;
 
 	NetworkParticipantController(NetworkParticipantService participant, CurrentUserResolver currentUserResolver,
-			StorageCatalogService storage) {
+			StorageOwnerQuota storageQuota) {
 		this.participant = participant;
 		this.currentUserResolver = currentUserResolver;
-		this.storage = storage;
+		this.storageQuota = storageQuota;
 	}
 
 	/**
@@ -60,9 +60,9 @@ class NetworkParticipantController {
 	 * próxima recusa vai usar.</p>
 	 */
 	@GetMapping("/storage/quota")
-	StorageCatalogService.Cota myQuota(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+	StorageOwnerQuota.Cota myQuota(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		return storage.cotaDe(user.id().value());
+		return storageQuota.cotaDe(user.id().value());
 	}
 
 	/**
