@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.socialcoisa.rede.network.application.StorageCatalogService;
+import com.socialcoisa.rede.network.application.StorageVersionService;
 import com.socialcoisa.rede.network.application.port.out.StorageCatalogRepository;
 import com.socialcoisa.rede.network.domain.S3Credential;
 import com.socialcoisa.rede.network.domain.StorageBucketPolicy;
@@ -43,11 +43,15 @@ import static com.socialcoisa.rede.network.adapters.in.web.S3XmlText.trechosDe;
 @RequestMapping("/s3")
 class S3VersionController {
 
-	private final StorageCatalogService storage;
+	/**
+	 * A política do bucket e o histórico de versões — tudo o que este controller lê e grava. Serviço
+	 * próprio (e não o catálogo): são as duas operações que não tocam em byte de objeto.
+	 */
+	private final StorageVersionService versions;
 	private final S3GatewayAuth auth;
 
-	S3VersionController(StorageCatalogService storage, S3GatewayAuthBean authBean) {
-		this.storage = storage;
+	S3VersionController(StorageVersionService versions, S3GatewayAuthBean authBean) {
+		this.versions = versions;
 		this.auth = authBean.gatewayAuth();
 	}
 
@@ -67,7 +71,7 @@ class S3VersionController {
 		S3Credential credential = auth.authenticate(request, "LIST");
 		S3GatewayAuth.requireBucket(credential, bucket);
 		auth.requireBucketDoDono(credential, bucket);
-		StorageBucketPolicy politica = storage.bucketPolicy(bucket);
+		StorageBucketPolicy politica = versions.bucketPolicy(bucket);
 		S3Xml xml = new S3Xml();
 		xml.root("VersioningConfiguration");
 		// `updatedBy` nulo é "nunca houve política": o S3 responde o elemento vazio, não Suspended.
@@ -111,11 +115,11 @@ class S3VersionController {
 			throw s3Error(400, "MalformedXML",
 				"O <Status> do versionamento tem de ser Enabled ou Suspended.");
 		}
-		StorageBucketPolicy atual = storage.bucketPolicy(bucket);
+		StorageBucketPolicy atual = versions.bucketPolicy(bucket);
 		boolean ligado = "Enabled".equals(status);
 		// A retenção de versão substituída só vale com o versionamento ligado (regra do serviço).
 		// Ele já recusa a combinação inconsistente; aqui a retenção é zerada ao suspender.
-		storage.putBucketPolicy(credential.ownerUserId(), bucket, ligado,
+		versions.putBucketPolicy(credential.ownerUserId(), bucket, ligado,
 			ligado ? atual.retainSupersededDays() : null, atual.expireAfterDays());
 		return ResponseEntity.ok().build();
 	}
@@ -151,7 +155,7 @@ class S3VersionController {
 					"O version-id-marker do ListObjectVersions e o numero da versao.");
 			}
 		}
-		var pagina = storage.versionsNoBucket(bucket, consulta.get("prefix"), consulta.get("key-marker"),
+		var pagina = versions.versionsNoBucket(bucket, consulta.get("prefix"), consulta.get("key-marker"),
 			versionMarker, teto);
 		S3Xml xml = new S3Xml();
 		xml.root("ListVersionsResult").element("Name", bucket)
@@ -196,7 +200,7 @@ class S3VersionController {
 		S3Credential credential = auth.authenticate(request, "LIST");
 		S3GatewayAuth.requireBucket(credential, bucket);
 		auth.requireBucketDoDono(credential, bucket);
-		StorageBucketPolicy politica = storage.bucketPolicy(bucket);
+		StorageBucketPolicy politica = versions.bucketPolicy(bucket);
 		S3Xml xml = new S3Xml();
 		xml.root("LifecycleConfiguration");
 		if (politica.expireAfterDays() != null || politica.retainSupersededDays() != null) {
@@ -261,8 +265,8 @@ class S3VersionController {
 		if (dias == null && diasNaoCorrente == null && !texto.contains("<Rule>")) {
 			throw s3Error(400, "MalformedXML", "LifecycleConfiguration sem <Rule>.");
 		}
-		StorageBucketPolicy atual = storage.bucketPolicy(bucket);
-		storage.putBucketPolicy(credential.ownerUserId(), bucket, atual.versioning(),
+		StorageBucketPolicy atual = versions.bucketPolicy(bucket);
+		versions.putBucketPolicy(credential.ownerUserId(), bucket, atual.versioning(),
 			diasNaoCorrente, dias);
 		return ResponseEntity.ok().build();
 	}

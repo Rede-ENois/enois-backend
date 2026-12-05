@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.socialcoisa.rede.network.application.StorageCatalogService;
+import com.socialcoisa.rede.network.application.StorageVersionService;
 import com.socialcoisa.rede.network.application.port.out.S3CredentialRepository;
 import com.socialcoisa.rede.network.application.port.out.StorageCatalogRepository;
 import com.socialcoisa.rede.network.domain.S3Credential;
@@ -54,13 +55,19 @@ class S3BucketController {
 	private final S3CredentialRepository credentials;
 	private final StorageCatalogRepository catalog;
 	private final StorageCatalogService storage;
+	/**
+	 * A política do bucket: o {@code CreateBucket} grava a linha que registra o criador como dono
+	 * (é ali que o nome é conferido), e ela é lida de novo para reconhecer o dono do bucket.
+	 */
+	private final StorageVersionService versions;
 	private final S3GatewayAuth auth;
 
 	S3BucketController(S3CredentialRepository credentials, StorageCatalogRepository catalog,
-			StorageCatalogService storage, S3GatewayAuthBean authBean) {
+			StorageCatalogService storage, StorageVersionService versions, S3GatewayAuthBean authBean) {
 		this.credentials = credentials;
 		this.catalog = catalog;
 		this.storage = storage;
+		this.versions = versions;
 		this.auth = authBean.gatewayAuth();
 	}
 
@@ -384,7 +391,7 @@ class S3BucketController {
 			// O nome é conferido aqui — e não só no primeiro objeto (§4.55): `PUT /com_underline`
 			// respondia 200 e registrava o bucket com um nome que o S3 recusa como host.
 			try {
-				storage.putBucketPolicy(credential.ownerUserId(), bucket, false, null, null);
+				versions.putBucketPolicy(credential.ownerUserId(), bucket, false, null, null);
 			}
 			catch (com.socialcoisa.rede.shared.web.ApiException recusado) {
 				throw noVocabularioDoS3(recusado);
