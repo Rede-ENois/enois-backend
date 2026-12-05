@@ -1,0 +1,779 @@
+package com.socialcoisa.rede.jobs.adapters.in.web;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.socialcoisa.rede.idempotency.application.CommandResponse;
+import com.socialcoisa.rede.idempotency.application.IdempotencyApplicationService;
+import com.socialcoisa.rede.jobs.application.ExternalJobApplicationService;
+import com.socialcoisa.rede.jobs.application.port.out.CompanyDirectoryReader;
+import com.socialcoisa.rede.jobs.application.port.out.ExternalJobRepository;
+import com.socialcoisa.rede.jobs.domain.ExternalJob;
+import com.socialcoisa.rede.jobs.application.JobService;
+import com.socialcoisa.rede.jobs.domain.Job;
+import com.socialcoisa.rede.profile.application.NameStyleView;
+import com.socialcoisa.rede.shared.web.ApiException;
+import com.socialcoisa.rede.shared.web.CurrentUser;
+import com.socialcoisa.rede.shared.web.CurrentUserResolver;
+import com.socialcoisa.rede.shared.web.CursorCodec;
+import com.socialcoisa.rede.shared.web.PageResponse;
+
+/**
+ * As vagas: publicar, listar (interna, favoritas e por empregador), buscar e cadastrar as externas,
+ * e o ciclo de vida da vaga (encerrar, reabrir, prazo, excluir).
+ *
+ * <p>Mesma superfície de {@link JobContractController} (`/jobs/...`), arquivo próprio por recurso:
+ * a candidatura (o envio, o rascunho, a triagem e a entrevista) é de
+ * {@link JobApplicationController}. Os tipos de resposta ficam em {@link JobContractViews}: o JSON
+ * sai deles, e a forma é o contrato.</p>
+ */
+@RestController
+@RequestMapping("/jobs")
+class JobPostingController {
+
+	private final IdempotencyApplicationService idempotency;
+	private final CurrentUserResolver currentUserResolver;
+	private final JobService jobService;
+	private final CursorCodec cursorCodec;
+	private final com.socialcoisa.rede.profile.application.port.out.UserProfileRepository userProfileRepository;
+	private final com.socialcoisa.rede.profile.application.ReputationService reputationService;
+	private final List<com.socialcoisa.rede.jobs.application.port.out.JobImportSource> jobImportSources;
+	private final ExternalJobRepository externalJobRepository;
+	private final com.socialcoisa.rede.jobs.application.port.out.CompanyDirectoryReader companyDirectory;
+	private final com.socialcoisa.rede.jobs.application.ExternalJobSubmissionService externalJobSubmission;
+	private final boolean externalListingEnabled;
+	private final int externalListingLimit;
+	private final tools.jackson.databind.ObjectMapper objectMapper;
+	private final com.socialcoisa.rede.companies.application.CompanyService companyService;
+	private final com.socialcoisa.rede.jobs.application.JobCompatibilityService compatibility;
+	private final ExternalJobApplicationService externalJobApplication;
+
+	JobPostingController(IdempotencyApplicationService idempotency, CurrentUserResolver currentUserResolver,
+			JobService jobService, CursorCodec cursorCodec,
+			com.socialcoisa.rede.profile.application.port.out.UserProfileRepository userProfileRepository,
+			com.socialcoisa.rede.profile.application.ReputationService reputationService,
+			tools.jackson.databind.ObjectMapper objectMapper,
+			List<com.socialcoisa.rede.jobs.application.port.out.JobImportSource> jobImportSources,
+			ExternalJobRepository externalJobRepository,
+			@org.springframework.beans.factory.annotation.Value("${rede.jobs.import.external-listing-enabled:false}") boolean externalListingEnabled,
+			@org.springframework.beans.factory.annotation.Value("${rede.jobs.import.external-listing-limit:20}") int externalListingLimit,
+			com.socialcoisa.rede.jobs.application.port.out.CompanyDirectoryReader companyDirectory,
+			com.socialcoisa.rede.jobs.application.ExternalJobSubmissionService externalJobSubmission,
+			com.socialcoisa.rede.jobs.application.ExternalJobApplicationService externalJobApplication,
+			com.socialcoisa.rede.companies.application.CompanyService companyService,
+			com.socialcoisa.rede.jobs.application.JobCompatibilityService compatibility) {
+		this.companyService = companyService;
+		this.compatibility = compatibility;
+		this.idempotency = idempotency;
+		this.currentUserResolver = currentUserResolver;
+		this.jobService = jobService;
+		this.cursorCodec = cursorCodec;
+		this.userProfileRepository = userProfileRepository;
+		this.reputationService = reputationService;
+		this.objectMapper = objectMapper;
+		this.companyDirectory = companyDirectory;
+		this.jobImportSources = jobImportSources;
+		this.externalJobRepository = externalJobRepository;
+		this.externalListingEnabled = externalListingEnabled;
+		this.externalListingLimit = externalListingLimit;
+		this.externalJobSubmission = externalJobSubmission;
+		this.externalJobApplication = externalJobApplication;
+	}
+
+	@PostMapping
+	ResponseEntity<JobContractViews.JobView> create(@RequestBody CreateJobRequest body,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		Job job = jobService.create(body.title(), body.company(), body.logo(), body.location(), body.type(), body.level(),
+			body.salary(), body.currency(), body.salaryMin(), body.salaryMax(), body.salaryPeriod(),
+			body.description(), body.skills(), toFieldInputs(body.applicationFields()), user.id().value(),
+			body.communityAgreement(), body.companyId(), parseDeadline(body.applicationDeadline()));
+		return ResponseEntity.status(HttpStatus.CREATED).body(toView(job, user.id().value(), false, false, 0));
+	}
+
+	/** Prazo de candidaturas: ausente/nulo = sem prazo; presente precisa ser ISO-8601 válido. */
+	private static java.time.Instant parseDeadline(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return null;
+		}
+		try {
+			return java.time.Instant.parse(raw.trim());
+		}
+		catch (java.time.format.DateTimeParseException exception) {
+			throw new ApiException(422, "INVALID_DEADLINE", "Data/hora de prazo inválida: " + raw);
+		}
+	}
+
+	@GetMapping
+	PageResponse<JobContractViews.JobView> jobs(@RequestParam(required = false) String query,
+			@RequestParam(required = false) String type, @RequestParam(required = false) String level,
+			@RequestParam(required = false) String location,
+			@RequestParam(required = false) List<String> skills,
+			@RequestParam(required = false) String source, @RequestParam(required = false) String platform,
+			@RequestParam(required = false) String workModel,
+			@RequestParam(required = false) String employmentType,
+			@RequestParam(required = false) String city, @RequestParam(required = false) String state,
+			@RequestParam(required = false) String country,
+			@RequestParam(required = false) java.math.BigDecimal salaryMin,
+			@RequestParam(required = false) Boolean remoteOnly,
+			@RequestParam(required = false) String publishedAfter,
+			@RequestParam(required = false) String sort,
+			@RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") int limit,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		limit = pageLimit(limit);
+		// As ABAS: EXTERNAL devolve SO as externas (com filtro de agregador); INTERNAL nunca
+		// mistura. Sem `source` mantem o comportamento antigo (internas + externas na 1a pagina).
+		boolean soExternas = "EXTERNAL".equalsIgnoreCase(source);
+		boolean soInternas = "INTERNAL".equalsIgnoreCase(source);
+		String viewer = viewerId(sessionToken);
+		if (soExternas) {
+			return externalPage(query, platform, level, workModel, employmentType, city, state, country,
+				salaryMin, remoteOnly, publishedAfter, sort, cursor, limit, viewer);
+		}
+		Instant before = cursorCodec.decode(cursor).orElse(null);
+		List<Job> jobs = jobService.list(query, type, level, location, skills, before, limit);
+		// Externas nao tem tipo/nivel/local/skills: se o usuario filtrou por isso, elas nao entram.
+		boolean structuralFilters = org.springframework.util.StringUtils.hasText(type)
+			|| org.springframework.util.StringUtils.hasText(level)
+			|| org.springframework.util.StringUtils.hasText(location)
+			|| (skills != null && !skills.isEmpty());
+		boolean firstPage = cursor == null;
+		return page(jobs, limit, viewer, PageKind.LIST,
+			!soInternas && firstPage && !structuralFilters, query);
+	}
+
+
+	@GetMapping("/saved")
+	PageResponse<JobContractViews.JobView> saved(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		String viewer = viewerId(sessionToken);
+		if (viewer == null) {
+			throw new com.socialcoisa.rede.shared.web.ApiException(401, "UNAUTHENTICATED",
+				"Sessao obrigatoria para ver as vagas favoritas.");
+		}
+		List<String> ids = jobService.savedJobIds(viewer);
+		if (ids.isEmpty()) {
+			return new PageResponse<>(List.of(), null);
+		}
+		java.util.Map<String, Job> internas = new java.util.HashMap<>();
+		for (Job job : jobService.findByIds(ids)) {
+			internas.put(job.id(), job);
+		}
+		java.util.Map<String, ExternalJob> externas = new java.util.HashMap<>();
+		for (ExternalJob ext : externalJobRepository.findByIds(ids)) {
+			externas.put(ext.id(), ext);
+		}
+		List<JobContractViews.JobView> views = new java.util.ArrayList<>();
+		for (String id : ids) {
+			Job interna = internas.get(id);
+			if (interna != null) {
+				JobContractViews.JobView view = toView(interna, viewer, false, true, 0);
+				views.add(view);
+				continue;
+			}
+			ExternalJob ext = externas.get(id);
+			if (ext != null) {
+				JobContractViews.JobView base = toExternalView(ext);
+				views.add(new JobContractViews.JobView(base.id(), base.title(), base.company(), base.logo(),
+					base.location(), base.type(), base.level(), base.salary(), base.currency(), base.skills(), base.postedAt(),
+					base.applicationsCount(), base.applied(), true, false, 0, null, base.applicationFields(),
+					base.status(), base.closedAt(), base.sourceType(), base.sourceUrl(), base.sourcePlatform(),
+					base.applyEmail(), base.description(), base.salaryMin(), base.salaryMax(),
+					base.salaryPeriod(), base.salaryLabel(), base.salaryNotInformed(), null, null,
+					base.externalDetails()));
+			}
+		}
+		return new PageResponse<>(views, null);
+	}
+
+	@GetMapping("/platforms")
+	List<String> platforms() {
+		// "Comunidade" é a origem das cadastradas no Énóis: tem filtro próprio e não entra na
+		// lista de agregadores.
+		return externalJobRepository.distinctPlatforms().stream()
+			.filter(name -> !com.socialcoisa.rede.jobs.application.ExternalJobSubmissionService.COMMUNITY_PLATFORM
+				.equals(name))
+			.toList();
+	}
+
+	@PostMapping("/external")
+	ResponseEntity<String> createExternal(@RequestBody CreateExternalJobRequest body,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		String hash = idempotency.hash(Map.of(
+			"title", body.title() == null ? "" : body.title(),
+			"company", body.company() == null ? "" : body.company(),
+			"location", body.location() == null ? "" : body.location(),
+			"url", body.url() == null ? "" : body.url()));
+		return idempotency.execute(user.id(), "POST", "/api/jobs/external", idempotencyKey, hash, () -> {
+			ExternalJob job = externalJobSubmission.submit(user.id().value(), body.title(), body.company(),
+				body.location(), body.url(), body.description(), body.salaryMin(), body.salaryMax(),
+				body.salaryPeriod(), body.applyEmail(), body.communityAgreement(),
+				Boolean.TRUE.equals(body.salaryNotInformed()));
+			return new CommandResponse(201, toExternalView(job, true));
+		});
+	}
+
+	@GetMapping("/external/mine")
+	List<JobContractViews.JobView> myExternalJobs(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		return externalJobSubmission.mine(user.id().value()).stream()
+			.map(job -> toExternalView(job, true))
+			.toList();
+	}
+
+	@GetMapping("/external/{externalJobId}/application")
+	ExternalApplicationDraftView externalApplicationDraft(@PathVariable String externalJobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		var draft = externalJobApplication.draft(externalJobId, user.id().value());
+		return new ExternalApplicationDraftView(draft.recipientEmail(), draft.subject(), draft.body(),
+			draft.resumeAvailable(), draft.resumeName(), draft.jobTitle(), draft.company(), draft.jobUrl());
+	}
+
+	@PostMapping("/external/{externalJobId}/application")
+	ResponseEntity<String> applyExternal(@PathVariable String externalJobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@RequestBody(required = false) ExternalApplyRequest body) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		String hash = idempotency.hash(Map.of("externalJobId", externalJobId,
+			"confirmed", body != null && Boolean.TRUE.equals(body.confirmed()),
+			"message", body == null || body.message() == null ? "" : body.message()));
+		return idempotency.execute(user.id(), "POST", "/api/jobs/external/{externalJobId}/application",
+			idempotencyKey, hash, () -> {
+				var application = externalJobApplication.apply(externalJobId, user.id().value(),
+					body != null && Boolean.TRUE.equals(body.confirmed()),
+					body == null ? null : body.message());
+				return new CommandResponse(201, new ExternalApplicationView(application.id(),
+					application.externalJobId(), application.recipientEmail(), application.subject(),
+					application.resumeAttached(), application.resumeName(), application.status(),
+					application.appliedAt().toString()));
+			});
+	}
+
+	@GetMapping("/external/applications/mine")
+	List<ExternalApplicationView> myExternalApplications(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestParam(defaultValue = "50") int limit) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		return externalJobApplication.mine(user.id().value(), limit).stream()
+			.map(application -> new ExternalApplicationView(application.id(), application.externalJobId(),
+				application.recipientEmail(), application.subject(), application.resumeAttached(),
+				application.resumeName(), application.status(), application.appliedAt().toString()))
+			.toList();
+	}
+
+	@DeleteMapping("/external/{externalJobId}")
+	ResponseEntity<Void> deleteExternal(@PathVariable String externalJobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		externalJobSubmission.remove(user.id().value(), externalJobId);
+		return ResponseEntity.noContent().build();
+	}
+
+	@GetMapping("/mine")
+	PageResponse<JobContractViews.JobView> mine(@RequestParam(required = false) String cursor,
+			@RequestParam(defaultValue = "20") int limit,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		limit = pageLimit(limit);
+		Instant before = cursorCodec.decode(cursor).orElse(null);
+		List<Job> jobs = jobService.listMine(user.id().value(), before, limit);
+		return page(jobs, limit, user.id().value(), PageKind.MINE, false, null);
+	}
+
+	@GetMapping("/companies")
+	List<Map<String, Object>> companies(@RequestParam(required = false) String query,
+			@RequestParam(defaultValue = "60") int limit) {
+		// A `origem` separa as duas abas da tela de empresas (Énóis × plataformas externas):
+		// sem ela no corpo, a aba "Plataformas externas" ficava sempre vazia, porque o front
+		// filtra por `c.origem === "externa"` — e um campo ausente nunca é "externa".
+		return companyDirectory.directory(query, Math.min(Math.max(limit, 1), 200)).stream()
+			.map(c -> Map.<String, Object>of(
+				"name", c.name(),
+				"logo", c.logo() == null ? "" : c.logo(),
+				"openJobs", c.openJobs(),
+				"origem", c.origem() == null ? CompanyDirectoryReader.ORIGEM_ENOIS : c.origem()))
+			.toList();
+	}
+
+	@GetMapping("/{jobId}")
+	JobContractViews.JobView job(@PathVariable String jobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		String viewer = viewerId(sessionToken);
+		// A listagem publica inclui vagas externas persistidas em tabela separada.
+		// Seus identificadores pertencem ao namespace ext_; elas nao aceitam candidatura interna.
+		if (externalListingEnabled && jobId.startsWith("ext_")) {
+			var external = externalJobRepository.findById(jobId);
+			if (external.isPresent()) return toExternalView(external.get(), false, viewer != null);
+		}
+		Job job = jobService.getById(jobId);
+		boolean owner = viewer != null && viewer.equals(job.postedBy());
+		// O dono NUNCA e candidato na propria vaga (o apply bloqueia isso). Se houver uma
+		// candidatura orfa (criada antes da regra), ela nao pode marcar o dono como "Inscrito".
+		boolean applied = !owner && viewer != null
+			&& jobService.appliedJobIds(viewer, List.of(job.id())).contains(job.id());
+		boolean saved = viewer != null && jobService.savedJobIds(viewer, List.of(job.id())).contains(job.id());
+		return toView(job, viewer, applied, saved, owner ? jobService.applicationsCount(job.id()) : 0);
+	}
+
+	@PutMapping("/{jobId}")
+	ResponseEntity<JobContractViews.JobView> update(@PathVariable String jobId, @RequestBody CreateJobRequest body,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		Job job = jobService.update(jobId, body.title(), body.company(), body.logo(), body.location(), body.type(),
+			body.level(), body.salary(), body.currency(), body.salaryMin(), body.salaryMax(), body.salaryPeriod(),
+			body.description(), body.skills(), toFieldInputs(body.applicationFields()), user.id().value());
+		return ResponseEntity.ok(toView(job, user.id().value(), false, false, jobService.applicationsCount(job.id())));
+	}
+
+	@PostMapping("/{jobId}/close")
+	ResponseEntity<JobContractViews.JobView> close(@PathVariable String jobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		Job job = jobService.close(jobId, user.id().value());
+		return ResponseEntity.ok(
+			toView(job, user.id().value(), false, false, jobService.applicationsCount(job.id())));
+	}
+
+	@PostMapping("/{jobId}/reopen")
+	ResponseEntity<JobContractViews.JobView> reopen(@PathVariable String jobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		Job job = jobService.reopen(jobId, user.id().value());
+		return ResponseEntity.ok(
+			toView(job, user.id().value(), false, false, jobService.applicationsCount(job.id())));
+	}
+
+	@PutMapping("/{jobId}/deadline")
+	ResponseEntity<JobContractViews.JobView> setDeadline(@PathVariable String jobId,
+			@RequestBody(required = false) DeadlineRequest body,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		Job job = jobService.setDeadline(jobId, user.id().value(), parseDeadline(body == null ? null : body.deadline()));
+		return ResponseEntity.ok(toView(job, user.id().value(), false, false,
+			jobService.applicationsCount(job.id())));
+	}
+
+	@DeleteMapping("/{jobId}")
+	ResponseEntity<DeleteResultView> delete(@PathVariable String jobId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		JobService.DeleteResult result = jobService.delete(jobId, user.id().value());
+		// O aviso volta na resposta: quem excluiu com candidatos sem resposta precisa saber
+		// na hora que a credibilidade é afetada (item 7 do backlog).
+		return ResponseEntity.ok(new DeleteResultView(result.jobId(), result.unanswered(), result.penalized()));
+	}
+
+	/** As três listagens: dá para ver quais são as candidaturas de quem pede. */
+	enum PageKind {
+		LIST, MINE, APPLICATIONS
+	}
+
+	/** Teto das listagens de vagas (inclusive a aba de externas). */
+	private static int pageLimit(int limit) {
+		return Math.clamp(limit, 1, 100);
+	}
+
+	private static Long parseCursorId(String tieBreak) {
+		try {
+			return tieBreak == null ? null : Long.valueOf(tieBreak);
+		}
+		catch (NumberFormatException invalid) {
+			throw new ApiException(400, "INVALID_CURSOR", "Cursor inválido.");
+		}
+	}
+
+	private PageResponse<JobContractViews.JobView> page(List<Job> jobs, int limit, String viewer, PageKind kind,
+			boolean includeExternal, String externalQuery) {
+		String nextCursor = jobs.size() == limit
+			? cursorCodec.encode(jobs.get(jobs.size() - 1).postedAt()) : null;
+		return page(jobs, viewer, kind, includeExternal, externalQuery, nextCursor);
+	}
+
+	/** A página das vagas; a do candidato (só as que ele pediu) é montada em {@link JobApplicationController}. */
+	PageResponse<JobContractViews.JobView> page(List<Job> jobs, String viewer, PageKind kind,
+			boolean includeExternal, String externalQuery, String nextCursor) {
+		List<String> ids = jobs.stream().map(Job::id).toList();
+		boolean authenticated = viewer != null;
+		Set<String> appliedIds = switch (kind) {
+			case APPLICATIONS -> Set.copyOf(ids);
+			case MINE -> Set.of();
+			case LIST -> authenticated ? jobService.appliedJobIds(viewer, ids) : Set.of();
+		};
+		Set<String> savedIds = authenticated ? jobService.savedJobIds(viewer, ids) : Set.of();
+		Map<String, Integer> counts = authenticated ? jobService.applicationsCountByJobIds(ids) : Map.of();
+		Map<String, String> slugs = companySlugs(jobs);
+		// O perfil é lido UMA vez para a página inteira: o score é o mesmo cálculo em cada linha.
+		var compat = compatibility.forViewer(viewer);
+		List<JobContractViews.JobView> items = jobs.stream()
+			.map(job -> {
+				boolean owner = authenticated && viewer.equals(job.postedBy());
+				int matchScore = owner ? 0
+					: compat.scoreOf(job.skills(),
+						job.title() + " " + (job.description() == null ? "" : job.description()),
+						job.location(), null, null);
+				return new JobContractViews.JobView(job.id(), job.title(), job.company(), job.logo(), job.location(), job.type(),
+					job.level(), job.salary(), job.currency(), job.skills(),
+					job.postedAt() != null ? job.postedAt().toString() : null, matchScore,
+					!owner && appliedIds.contains(job.id()), savedIds.contains(job.id()), owner,
+					owner ? counts.getOrDefault(job.id(), 0) : 0, authorOf(job), fieldViews(job),
+					job.status().name(), job.closedAt() != null ? job.closedAt().toString() : null,
+					"INTERNAL", null, null, null,
+					job.description(), formatAmount(job.salaryMin()), formatAmount(job.salaryMax()),
+					job.salaryPeriod(), salaryLabel(job), false, slugs.get(job.companyId()),
+					job.applicationDeadline() != null ? job.applicationDeadline().toString() : null, null);
+			})
+			.toList();
+		if (!includeExternal || !externalListingEnabled) {
+			return new PageResponse<>(items, nextCursor);
+		}
+		List<JobContractViews.JobView> merged = new java.util.ArrayList<>(items);
+		merged.addAll(externalJobViews(externalQuery, viewer));
+		return new PageResponse<>(merged, nextCursor);
+	}
+
+	/**
+	 * Aba de vagas externas: busca com filtros combinados, ordenação e cursor.
+	 *
+	 * A listagem geral (sem `source`) continua usando {@link #externalJobViews} — ela é um
+	 * complemento da primeira página das internas, não uma busca própria.
+	 */
+	private PageResponse<JobContractViews.JobView> externalPage(String query, String platform, String level, String workModel,
+			String employmentType, String city, String state, String country, java.math.BigDecimal salaryMin,
+			Boolean remoteOnly, String publishedAfter, String sort, String cursor, int limit,
+			String viewer) {
+		Instant before = cursorCodec.decode(cursor).orElse(null);
+		Instant after = null;
+		if (org.springframework.util.StringUtils.hasText(publishedAfter)) {
+			try {
+				after = Instant.parse(publishedAfter.trim());
+			}
+			catch (RuntimeException exception) {
+				throw new ApiException(400, "INVALID_DATE", "Data de publicação inválida.");
+			}
+		}
+		String normalizedSort = normalizeSort(sort);
+		String requestedPlatform = blankToNull(platform);
+		// A aba de externas não mistura as vagas cadastradas pela comunidade (têm aba própria) —
+		// MAS, quando a própria comunidade é a plataforma pedida, excluí-la daria lista vazia.
+		String excludedPlatform = requestedPlatform == null
+			? com.socialcoisa.rede.jobs.application.ExternalJobSubmissionService.COMMUNITY_PLATFORM
+			: null;
+		var search = new com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch(
+			org.springframework.util.StringUtils.hasText(query) ? query.trim() : null,
+			requestedPlatform, excludedPlatform,
+			normalizeLevel(level), normalizeWorkModel(workModel),
+			org.springframework.util.StringUtils.hasText(employmentType) ? employmentType.trim().toUpperCase() : null,
+			blankToNull(city), blankToNull(state), blankToNull(country), salaryMin, remoteOnly, after,
+			normalizedSort, before, limit);
+		List<ExternalJob> found = externalJobRepository.search(search);
+		boolean showApplyEmail = viewer != null;
+		var compat = compatibility.forViewer(viewer);
+		List<JobContractViews.JobView> items = found.stream()
+			.map(job -> toExternalView(job, false, showApplyEmail, compat)).toList();
+		// Cursor só na ordenação por data: nas outras, a posição não é estável entre páginas.
+		String nextCursor = null;
+		if (found.size() == limit
+				&& com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.SORT_RECENT
+					.equals(normalizedSort)) {
+			var last = found.getLast();
+			nextCursor = last.details() == null ? null : cursorCodec.encode(last.details().publishedAt());
+		}
+		return new PageResponse<>(items, nextCursor);
+	}
+
+	private static String blankToNull(String value) {
+		return org.springframework.util.StringUtils.hasText(value) ? value.trim() : null;
+	}
+
+	/** Ordenação desconhecida cai no padrão em vez de dar 400: é preferência, não filtro. */
+	private static String normalizeSort(String sort) {
+		if (!org.springframework.util.StringUtils.hasText(sort)) {
+			return com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.SORT_RECENT;
+		}
+		String value = sort.trim().toLowerCase(java.util.Locale.ROOT);
+		return switch (value) {
+			case com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.SORT_SALARY,
+				com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.SORT_RELEVANCE -> value;
+			default -> com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.SORT_RECENT;
+		};
+	}
+
+	/** Nível fora do conjunto aceito é ignorado (não é erro do usuário, é filtro sem efeito). */
+	private static String normalizeLevel(String level) {
+		if (!org.springframework.util.StringUtils.hasText(level)) {
+			return null;
+		}
+		String value = level.trim().toUpperCase(java.util.Locale.ROOT);
+		return com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.LEVELS.contains(value) ? value : null;
+	}
+
+	private static String normalizeWorkModel(String workModel) {
+		if (!org.springframework.util.StringUtils.hasText(workModel)) {
+			return null;
+		}
+		String value = workModel.trim().toUpperCase(java.util.Locale.ROOT);
+		return com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.WORK_MODELS.contains(value)
+			? value : null;
+	}
+
+	/**
+	 * Vagas externas JA SALVAS no banco (tabela propria, atualizadas pelo worker da meia-noite) —
+	 * nao buscamos a fonte a cada requisicao. Entram DEPOIS das internas.
+	 */
+	List<JobContractViews.JobView> externalJobViews(String query, String viewer) {
+		// A listagem de "externas" (agregadores) NAO mistura as criadas pela comunidade: elas têm
+		// filtro próprio ("Vaga externa criada no Énóis" = plataforma Comunidade). A busca já
+		// filtra as removidas/expiradas — o complemento da primeira página não pode mostrá-las.
+		var search = com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch.recent(
+			org.springframework.util.StringUtils.hasText(query) ? query.trim() : null, null,
+			com.socialcoisa.rede.jobs.application.ExternalJobSubmissionService.COMMUNITY_PLATFORM,
+			externalListingLimit);
+		var compat = compatibility.forViewer(viewer);
+		boolean showApplyEmail = viewer != null;
+		return externalJobRepository.search(search).stream()
+			.map(job -> toExternalView(job, false, showApplyEmail, compat)).toList();
+	}
+
+	private JobContractViews.JobView toExternalView(ExternalJob job) {
+		return toExternalView(job, false, true);
+	}
+
+	/** `owner`: a vaga externa foi cadastrada por quem esta vendo (a tela mostra "excluir"). */
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner) {
+		return toExternalView(job, owner, true);
+	}
+
+	/**
+	 * `showApplyEmail`: o e-mail de candidatura so vai para quem esta autenticado. A listagem
+	 * publica de vagas externas expunha o endereco para qualquer visitante.
+	 */
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail) {
+		return toExternalView(job, owner, showApplyEmail, null);
+	}
+
+	/**
+	 * `compat` nulo = visitante (sem perfil): o score fica 0 e a tela não mostra o selo. A vaga
+	 * externa raramente lista requisitos, então o sinal de tecnologia vem do texto do anúncio.
+	 */
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail,
+			com.socialcoisa.rede.jobs.domain.JobCompatibility compat) {
+		var details = job.details();
+		int matchScore = compat == null ? 0
+			: compat.scoreOf(List.of(), job.title() + " " + (job.description() == null ? "" : job.description()),
+				details == null ? null : details.city(), details == null ? null : details.state(),
+				details == null ? null : details.workModel());
+		return new JobContractViews.JobView(job.id(), job.title(), job.company(), null, job.location(), null, null,
+			job.salary(), job.currency(), List.of(),
+			job.importedAt() != null ? job.importedAt().toString() : null, matchScore, false, false, owner, 0, null,
+			List.of(), "OPEN", null, "EXTERNAL", job.url(), job.platform(),
+			showApplyEmail ? job.applyEmail() : null,
+			job.description(), job.salaryMin(), job.salaryMax(), job.salaryPeriod(), externalSalaryLabel(job),
+			job.salaryNotInformed(), null, null, JobContractViews.ExternalDetailsView.of(job));
+	}
+
+	private JobContractViews.JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount) {
+		return toView(job, viewer, applied, saved, applicationsCount, compatibility.forViewer(viewer));
+	}
+
+	/**
+	 * `compat` já resolvido: a listagem lê o perfil uma vez e reaproveita em todas as linhas.
+	 * O dono da vaga não recebe score — ele não é candidato na própria vaga.
+	 */
+	private JobContractViews.JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount,
+			com.socialcoisa.rede.jobs.domain.JobCompatibility compat) {
+		boolean owner = viewer != null && viewer.equals(job.postedBy());
+		int matchScore = owner || compat == null ? 0
+			: compat.scoreOf(job.skills(), job.title() + " " + (job.description() == null ? "" : job.description()),
+				job.location(), null, null);
+		return new JobContractViews.JobView(job.id(), job.title(), job.company(), job.logo(), job.location(), job.type(), job.level(),
+			job.salary(), job.currency(), job.skills(), job.postedAt() != null ? job.postedAt().toString() : null,
+			matchScore, applied, saved, owner, applicationsCount, authorOf(job),
+			fieldViews(job), job.status().name(), job.closedAt() != null ? job.closedAt().toString() : null,
+			"INTERNAL", null, null, null,
+			job.description(), formatAmount(job.salaryMin()), formatAmount(job.salaryMax()),
+			job.salaryPeriod(), salaryLabel(job), false, companySlugs(List.of(job)).get(job.companyId()),
+			job.applicationDeadline() != null ? job.applicationDeadline().toString() : null, null);
+	}
+
+	/** Slug of the company page each job is linked to, in one read (jobs without a page are left out). */
+	Map<String, String> companySlugs(List<Job> jobs) {
+		Set<String> ids = jobs.stream().map(Job::companyId).filter(java.util.Objects::nonNull)
+			.collect(java.util.stream.Collectors.toSet());
+		Map<String, String> slugs = new java.util.HashMap<>();
+		if (!ids.isEmpty()) {
+			companyService.byIds(ids).forEach(company -> slugs.put(company.id(), company.slug()));
+		}
+		return slugs;
+	}
+
+	/** Faixa da vaga nova em pt-BR: "R$ 1.500 / mês" ou "de R$ 1.500 até R$ 2.000 / mês". */
+	private String salaryLabel(Job job) {
+		if (job.salaryMin() == null) {
+			return null;
+		}
+		String symbol = currencySymbol(job.currency());
+		String min = symbol + " " + formatAmount(job.salaryMin());
+		if (job.salaryMax() != null) {
+			return "de " + min + " até " + symbol + " " + formatAmount(job.salaryMax()) + " / "
+				+ periodLabel(job.salaryPeriod());
+		}
+		return min + " / " + periodLabel(job.salaryPeriod());
+	}
+
+	/** Faixa da vaga externa cadastrada à mão ("de R$ 1.500 até R$ 2.000 / mês"). */
+	private static String externalSalaryLabel(ExternalJob job) {
+		if (job.salaryNotInformed()) {
+			return "Salário não informado";
+		}
+		if (!org.springframework.util.StringUtils.hasText(job.salaryMin())) {
+			return null;
+		}
+		String symbol = currencySymbol(job.currency());
+		String min = symbol + " " + amountText(job.salaryMin());
+		if (org.springframework.util.StringUtils.hasText(job.salaryMax())) {
+			return "de " + min + " até " + symbol + " " + amountText(job.salaryMax()) + " / "
+				+ periodLabel(job.salaryPeriod());
+		}
+		return min + " / " + periodLabel(job.salaryPeriod());
+	}
+
+	private static String amountText(String value) {
+		try {
+			return formatAmount(new java.math.BigDecimal(value.trim().replace(",", ".")));
+		}
+		catch (RuntimeException invalid) {
+			return value.trim();
+		}
+	}
+
+	private static String currencySymbol(String currency) {
+		return switch (currency == null ? "BRL" : currency.toUpperCase(java.util.Locale.ROOT)) {
+			case "USD" -> "US$";
+			case "EUR" -> "€";
+			default -> "R$";
+		};
+	}
+
+	/** Inteiro sem centavos ("1.500"); com centavos, sempre dois dígitos ("2.500,50"). */
+	private static String formatAmount(java.math.BigDecimal value) {
+		if (value == null) {
+			return null;
+		}
+		java.text.NumberFormat nf = java.text.NumberFormat
+			.getNumberInstance(new java.util.Locale("pt", "BR"));
+		if (value.stripTrailingZeros().scale() <= 0) {
+			nf.setMaximumFractionDigits(0);
+		} else {
+			nf.setMinimumFractionDigits(2);
+			nf.setMaximumFractionDigits(2);
+		}
+		return nf.format(value);
+	}
+
+	private static String periodLabel(String period) {
+		return switch (period == null ? "MONTH" : period) {
+			case "HOUR" -> "hora";
+			case "DAY" -> "dia";
+			case "YEAR" -> "ano";
+			default -> "mês";
+		};
+	}
+
+	/** Quem criou a vaga (com reputacao e verificacao): o candidato precisa saber com quem fala. */
+	JobContractViews.AuthorView authorOf(Job job) {
+		var profile = userProfileRepository.findById(job.postedBy()).orElse(null);
+		if (profile == null) {
+			return null;
+		}
+		return new JobContractViews.AuthorView(profile.id(), profile.username(), profile.name(), profile.avatar(), profile.headline(),
+			reputationService.reputationOf(profile.id()), profile.identityVerified(), NameStyleView.from(profile));
+	}
+
+	List<JobContractViews.ApplicationFieldView> fieldViews(Job job) {
+		return job.applicationFields().stream()
+			.map(field -> new JobContractViews.ApplicationFieldView(field.id(), field.label(), field.type().name(), field.required(),
+				field.visibleIfFieldId(), field.visibleIfValue()))
+			.toList();
+	}
+
+	/** A compatibilidade do visitante, para a lista do candidato ler o perfil uma vez só. */
+	com.socialcoisa.rede.jobs.application.JobCompatibilityService compatibilidade() {
+		return compatibility;
+	}
+
+	/** Resolve o usuario quando ha sessao; listas publicas seguem funcionando sem login. */
+	String viewerId(String sessionToken) {
+		try {
+			return currentUserResolver.resolve(sessionToken).id().value();
+		}
+		catch (RuntimeException exception) {
+			return null;
+		}
+	}
+
+	private List<JobService.JobFieldInput> toFieldInputs(List<JobApplicationController.ApplicationFieldRequest> fields) {
+		if (fields == null) {
+			return List.of();
+		}
+		return fields.stream()
+			.map(field -> new JobService.JobFieldInput(field.label(), field.type(), field.required(),
+				field.visibleIfFieldId(), field.visibleIfValue()))
+			.toList();
+	}
+	record CreateJobRequest(String title, String company, String logo, String location, String type, String level,
+			String salary, String currency, String salaryMin, String salaryMax, String salaryPeriod,
+			String description, List<String> skills, boolean communityAgreement,
+			List<JobApplicationController.ApplicationFieldRequest> applicationFields,
+			// Optional on create: post for this company page (RECRUITER or above). Ignored on edit.
+			String companyId,
+			// Prazo para candidaturas, ISO-8601 (nulo = sem prazo). Mudar depois é
+			// PUT /{jobId}/deadline, não recriar a vaga.
+			String applicationDeadline) {
+	}
+
+	/** Cadastro de vaga EXTERNA: so o que a listagem mostra e o link para onde a candidatura vai. */
+	record CreateExternalJobRequest(String title, String company, String location, String url,
+			String description, String salaryMin, String salaryMax, String salaryPeriod, String applyEmail,
+			boolean communityAgreement, Boolean salaryNotInformed) {
+	}
+
+	/** O e-mail de candidatura pronto para revisão (nada foi enviado ainda). */
+	record ExternalApplicationDraftView(String recipientEmail, String subject, String body,
+			boolean resumeAvailable, String resumeName, String jobTitle, String company, String jobUrl) {
+	}
+
+	/** Corpo do envio: a confirmação é obrigatória e o texto extra é opcional. */
+	record ExternalApplyRequest(Boolean confirmed, String message) {
+	}
+
+	/** Comprovante da candidatura enviada: para onde foi, com que assunto e se o anexo foi junto. */
+	record ExternalApplicationView(String id, String externalJobId, String recipientEmail, String subject,
+			boolean resumeAttached, String resumeName, String status, String appliedAt) {
+	}
+
+	record DeadlineRequest(String deadline) {
+	}
+
+	record DeleteResultView(String jobId, int unanswered, boolean penalized) {
+	}
+
+
+}

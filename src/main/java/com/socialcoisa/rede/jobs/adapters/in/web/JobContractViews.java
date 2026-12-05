@@ -2,6 +2,9 @@ package com.socialcoisa.rede.jobs.adapters.in.web;
 
 import java.util.List;
 
+import com.socialcoisa.rede.jobs.domain.ExternalJob;
+import com.socialcoisa.rede.jobs.domain.Job;
+
 import com.socialcoisa.rede.profile.application.NameStyleView;
 
 /**
@@ -168,4 +171,76 @@ final class JobContractViews {
 		}
 	}
 
+	/** Faixa da vaga nova em pt-BR: "R$ 1.500 / mês" ou "de R$ 1.500 até R$ 2.000 / mês". */
+	static String salaryLabel(Job job) {
+		if (job.salaryMin() == null) {
+			return null;
+		}
+		String symbol = currencySymbol(job.currency());
+		String min = symbol + " " + formatAmount(job.salaryMin());
+		if (job.salaryMax() != null) {
+			return "de " + min + " até " + symbol + " " + formatAmount(job.salaryMax()) + " / "
+				+ periodLabel(job.salaryPeriod());
+		}
+		return min + " / " + periodLabel(job.salaryPeriod());
+	}
+
+	/** Faixa da vaga externa cadastrada à mão ("de R$ 1.500 até R$ 2.000 / mês"). */
+	static String externalSalaryLabel(ExternalJob job) {
+		if (job.salaryNotInformed()) {
+			return "Salário não informado";
+		}
+		if (!org.springframework.util.StringUtils.hasText(job.salaryMin())) {
+			return null;
+		}
+		String symbol = currencySymbol(job.currency());
+		String min = symbol + " " + amountText(job.salaryMin());
+		if (org.springframework.util.StringUtils.hasText(job.salaryMax())) {
+			return "de " + min + " até " + symbol + " " + amountText(job.salaryMax()) + " / "
+				+ periodLabel(job.salaryPeriod());
+		}
+		return min + " / " + periodLabel(job.salaryPeriod());
+	}
+
+	private static String amountText(String value) {
+		try {
+			return formatAmount(new java.math.BigDecimal(value.trim().replace(",", ".")));
+		}
+		catch (RuntimeException invalid) {
+			return value.trim();
+		}
+	}
+
+	private static String currencySymbol(String currency) {
+		return switch (currency == null ? "BRL" : currency.toUpperCase(java.util.Locale.ROOT)) {
+			case "USD" -> "US$";
+			case "EUR" -> "€";
+			default -> "R$";
+		};
+	}
+
+	/** Inteiro sem centavos ("1.500"); com centavos, sempre dois dígitos ("2.500,50"). */
+	static String formatAmount(java.math.BigDecimal value) {
+		if (value == null) {
+			return null;
+		}
+		java.text.NumberFormat nf = java.text.NumberFormat
+			.getNumberInstance(new java.util.Locale("pt", "BR"));
+		if (value.stripTrailingZeros().scale() <= 0) {
+			nf.setMaximumFractionDigits(0);
+		} else {
+			nf.setMinimumFractionDigits(2);
+			nf.setMaximumFractionDigits(2);
+		}
+		return nf.format(value);
+	}
+
+	private static String periodLabel(String period) {
+		return switch (period == null ? "MONTH" : period) {
+			case "HOUR" -> "hora";
+			case "DAY" -> "dia";
+			case "YEAR" -> "ano";
+			default -> "mês";
+		};
+	}
 }
