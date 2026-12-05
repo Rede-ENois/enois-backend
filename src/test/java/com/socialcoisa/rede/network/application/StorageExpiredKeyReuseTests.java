@@ -61,6 +61,7 @@ class StorageExpiredKeyReuseTests {
 
 	private Catalogo catalogo;
 	private StorageCatalogService service;
+	private StorageReplicationService replication;
 
 	@BeforeEach
 	void setUp() {
@@ -70,6 +71,8 @@ class StorageExpiredKeyReuseTests {
 			.thenReturn(List.of());
 		service = new StorageCatalogService(catalogo, mock(AuditTrail.class), Clock.fixed(AGORA, ZoneOffset.UTC),
 			10_000, root.toString(), "", new StoragePlacementService(nodes, catalogo, 0, 90), null);
+		replication = new StorageReplicationService(service, catalogo, service.ownerQuota(), mock(AuditTrail.class),
+			Clock.fixed(AGORA, ZoneOffset.UTC));
 	}
 
 	private static byte[] body(String texto) {
@@ -86,7 +89,7 @@ class StorageExpiredKeyReuseTests {
 	private StorageObject vencido(String chave) {
 		String __x = "";
 		StorageObject object = service.beginUpload("user_1", "fotos", chave, "image/jpeg");
-		service.store(storageNode(), object.id(), new ByteArrayInputStream(body("antigo")));
+		replication.store(storageNode(), object.id(), new ByteArrayInputStream(body("antigo")));
 		catalogo.setExpiresAt(object.id(), ONTEM);
 		return catalogo.findById(object.id()).orElseThrow();
 	}
@@ -114,7 +117,7 @@ class StorageExpiredKeyReuseTests {
 		vencido("gato.jpg");
 
 		StorageObject novo = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
-		service.store(storageNode(), novo.id(), new ByteArrayInputStream(body("novo")));
+		replication.store(storageNode(), novo.id(), new ByteArrayInputStream(body("novo")));
 
 		StorageObject baixado = service.requireDownloadable("fotos", "gato.jpg");
 		assertThat(baixado.id()).isEqualTo(novo.id());
@@ -137,7 +140,7 @@ class StorageExpiredKeyReuseTests {
 	@Test
 	void o_reenvio_de_um_objeto_vivo_nao_lapida_nem_aposenta_o_objeto() {
 		StorageObject vivo = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
-		service.store(storageNode(), vivo.id(), new ByteArrayInputStream(body("vivo")));
+		replication.store(storageNode(), vivo.id(), new ByteArrayInputStream(body("vivo")));
 
 		// O caso comum do cliente: a resposta do primeiro PUT se perdeu e ele reenvia. A abertura
 		// devolve o MESMO objeto; nada é removido por causa de uma requisição que não traz corpo novo.
@@ -152,11 +155,11 @@ class StorageExpiredKeyReuseTests {
 	@Test
 	void a_chave_lapidada_recebe_upload_novo_sem_ressuscitar_o_removido() throws Exception {
 		StorageObject removido = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
-		service.store(storageNode(), removido.id(), new ByteArrayInputStream(body("antigo")));
+		replication.store(storageNode(), removido.id(), new ByteArrayInputStream(body("antigo")));
 		service.delete("user_1", "fotos", "gato.jpg");
 
 		StorageObject novo = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
-		service.store(storageNode(), novo.id(), new ByteArrayInputStream(body("novo")));
+		replication.store(storageNode(), novo.id(), new ByteArrayInputStream(body("novo")));
 
 		assertThat(novo.id()).isNotEqualTo(removido.id());
 		assertThat(service.requireDownloadable("fotos", "gato.jpg").id())
@@ -166,13 +169,13 @@ class StorageExpiredKeyReuseTests {
 	@Test
 	void objeto_vivo_nao_e_lapidado_por_outro_upload_e_a_gravacao_nova_recusa() {
 		StorageObject vivo = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
-		service.store(storageNode(), vivo.id(), new ByteArrayInputStream(body("vivo")));
+		replication.store(storageNode(), vivo.id(), new ByteArrayInputStream(body("vivo")));
 
 		// Sem vencimento, o comportamento é o de sempre: `beginUpload` devolve o mesmo objeto (o retry
 		// do cliente é o caso comum) e quem recusa é a gravação, porque já há cópia confirmada.
 		StorageObject deNovo = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 		assertThat(deNovo.id()).as("objeto vivo não é duplicado").isEqualTo(vivo.id());
-		assertThatThrownBy(() -> service.store(storageNode(), deNovo.id(), new ByteArrayInputStream(body("outro"))))
+		assertThatThrownBy(() -> replication.store(storageNode(), deNovo.id(), new ByteArrayInputStream(body("outro"))))
 			.isInstanceOfSatisfying(ApiException.class, erro -> {
 				assertThat(erro.status()).isEqualTo(409);
 				assertThat(erro.code()).isEqualTo("STORAGE_ALREADY_STORED");
