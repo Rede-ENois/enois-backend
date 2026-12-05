@@ -365,6 +365,37 @@ jobs:
             exit 1
           fi
 
+      # O gate de vulnerabilidade do deploy. Ele roda AQUI, no push, e não no job de PR, por uma
+      # razão medida: a varredura do PR é informativa (não bloqueia), então uma CVE corrigível que
+      # aparecesse de repente — base image atualizada, dependência transitiva — passaria pelo PR
+      # verde e barrava o deploy sem ninguém ter visto. Falhar antes do push mantém a imagem de fora
+      # do registro, em vez de depender do deploy não subir.
+      #
+      # `ignore-unfixed`: dependência sem versão corrigida não barra — travar tudo por ela só
+      # ensina a desligar o scanner. `sarif` + `output`: o arquivo é o que o upload lê; com `table`
+      # e sem `output` o relatório ia só para o log.
+      - name: 🛡️ Escanear a imagem (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.image_tag }}
+          format: sarif
+          output: trivy-backend.sarif
+          severity: CRITICAL,HIGH
+          # Sem esta chave a action DESCARTA o `severity` acima quando gera SARIF (o entrypoint faz
+          # `unset TRIVY_SEVERITY` se `format: sarif` e esta flag é falsa) — e o `exit-code: 1`
+          # contaria toda severidade: 26 medium corrigíveis barrariam o deploy.
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: "1"
+          scanners: vuln
+
+      - name: 📤 Relatório da imagem (SARIF) para o Security
+        if: always() && hashFiles('trivy-backend.sarif') != ''
+        uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
+        with:
+          sarif_file: trivy-backend.sarif
+          category: trivy-imagem-backend
+
       - name: 📤 Push para Harbor (docker push classico, tag por tag)
         env:
           IMAGE_TAG: ${{ steps.vars.outputs.image_tag }}
