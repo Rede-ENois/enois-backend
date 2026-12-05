@@ -100,6 +100,51 @@ class DecoyWriteTests {
 	}
 
 	@Test
+	void rotaDeComentarioQueNaoLeOcampoEDescartadaSemGravar() throws Exception {
+		var autor = autenticar("decoy_comentario_editar");
+		String publicacao = criarPost(autor, "Texto sintetico para o comentario.");
+		MvcResult comentario = mvc.perform(post("/feed/posts/{id}/comments", publicacao)
+			.header("X-Session-Token", autor.token()).header("X-Client-Origin", ORIGIN)
+			.header("Idempotency-Key", "decoy-comentario-1").contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("content", "comentario de gente"))))
+			.andExpect(status().isCreated()).andReturn();
+		String comentarioId = json.readTree(comentario.getResponse().getContentAsString()).path("id").asString();
+
+		// Editar comentário termina em /comments mas não lê o campo: tem de ser descartado.
+		MvcResult edicao = mvc.perform(patch("/feed/posts/{id}/comments/{commentId}", publicacao, comentarioId)
+			.header("X-Session-Token", autor.token()).header("X-Client-Origin", ORIGIN)
+			.header("Idempotency-Key", "decoy-comentario-2").contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("content", "editado por bot", "website", "x"))))
+			.andReturn();
+		assertThat(edicao.getResponse().getStatus()).isEqualTo(200);
+		assertThat(edicao.getResponse().getContentAsString()).doesNotContain("editado por bot");
+		assertThat(banco.queryForObject("select content from comments where id = ?", String.class, comentarioId))
+			.as("comentario de bot nao gravado").isEqualTo("comentario de gente");
+		org.mockito.Mockito.verify(sanctions).banAuthor(org.mockito.ArgumentMatchers.any(),
+			org.mockito.ArgumentMatchers.eq(autor.userId()),
+			org.mockito.ArgumentMatchers.eq("honeypot"), org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void reacaoComOcampoNaoResponde201NemGrava() throws Exception {
+		var autor = autenticar("decoy_reacao");
+		String publicacao = criarPost(autor, "Texto sintetico para reagir.");
+
+		MvcResult reacao = mvc.perform(post("/feed/posts/{id}/reactions", publicacao)
+			.header("X-Session-Token", autor.token()).header("X-Client-Origin", ORIGIN)
+			.header("Idempotency-Key", "decoy-reacao-1").contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("type", "LIKE", "website", "x"))))
+			.andReturn();
+
+		// Reação não cria recurso com id: 201 aqui denunciaria o descarte.
+		assertThat(reacao.getResponse().getStatus()).isEqualTo(200);
+		assertThat(reacao.getResponse().getContentAsString()).doesNotContain("honeypot_");
+		assertThat(banco.queryForObject(
+			"select count(*) from reactions where post_id = ?", Integer.class, publicacao))
+			.as("reacao de bot nao gravada").isZero();
+	}
+
+	@Test
 	void empresasTemWebsiteDeVerdadeENaoDisparaAArmadilha() throws Exception {
 		var dono = autenticar("decoy_empresa");
 		MvcResult empresa = mvc.perform(post("/empresas").header("X-Session-Token", dono.token())

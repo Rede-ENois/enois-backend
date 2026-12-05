@@ -175,28 +175,36 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 
 	/**
 	 * Rotas onde `website` é um campo real do formulário de empresas (o site da empresa): o
-	 * conteúdo ali é validado pelo serviço e não é armadilha.
+	 * conteúdo ali é validado pelo serviço e não é armadilha. Comparação por segmento inteiro:
+	 * `/empresasXYZ` não é uma rota de empresa.
 	 */
 	private static boolean declaresRealWebsite(String path) {
-		return path.startsWith("/empresas") || path.startsWith("/admin/empresas");
+		return path.equals("/empresas") || path.startsWith("/empresas/")
+			|| path.startsWith("/admin/empresas/");
 	}
 
 	/**
-	 * Rotas que tratam o campo do próprio jeito: o cadastro tem a resposta falsa de sempre (e o
-	 * guarda de ataque roda antes dele); post e comentário devolvem a resposta falsa no formato do
-	 * app.
+	 * Rotas cujo controller lê o próprio `website` e devolve a resposta falsa: o cadastro, o post
+	 * e o comentário de post. As outras escritas que terminam em `/comments` (editar, fixar,
+	 * reagir) NÃO leem o campo e precisam do descarte aqui — senão bane e grava.
 	 */
 	private static boolean keepsOwnTrap(String path) {
-		return path.equals("/auth/signup") || path.equals("/feed/posts") || path.endsWith("/comments");
+		return path.equals("/auth/signup") || path.equals("/feed/posts")
+			|| path.matches("/feed/posts/[^/]+/comments");
+	}
+
+	/** As escritas que criam recurso com id (quem responde 201 `{"id":...}` no sucesso). */
+	private static boolean criaRecurso(String path) {
+		return path.equals("/feed/posts") || path.equals("/auth/signup")
+			|| path.matches("/feed/posts/[^/]+/comments");
 	}
 
 	/**
-	 * A resposta que o controller teria dado: POST de criação devolve o recurso com um id que não
-	 * existe; o resto devolve sucesso vazio. Nada do corpo da tentativa é ecoado.
+	 * A resposta que o controller teria dado: escrita de criação devolve o recurso com um id que
+	 * não existe; o resto devolve sucesso vazio. Nada do corpo da tentativa é ecoado.
 	 */
-	private static void faked(HttpServletRequest request, HttpServletResponse response) throws IOException {
-		boolean creates = "POST".equalsIgnoreCase(request.getMethod())
-			&& request.getRequestURI().endsWith("s");
+	private void faked(HttpServletRequest request, HttpServletResponse response) throws IOException {
+		boolean creates = "POST".equalsIgnoreCase(request.getMethod()) && criaRecurso(path(request));
 		response.setStatus(creates ? 201 : 200);
 		response.setContentType("application/json");
 		response.setCharacterEncoding("UTF-8");
