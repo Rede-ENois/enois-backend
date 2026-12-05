@@ -49,18 +49,23 @@ class HideRepostsCursorTests {
 	private final PostCommunityReader communities = mock(PostCommunityReader.class);
 	private final SubscribedBlogAuthorsReader blogs = mock(SubscribedBlogAuthorsReader.class);
 	private final ReaderPreferencesReader preferences = mock(ReaderPreferencesReader.class);
-	private final PostNoteService notes = mock(PostNoteService.class);
-	private final PollRepository polls = mock(PollRepository.class);
 	private final BlockedUsersReader blockedUsers = mock(BlockedUsersReader.class);
 	private final PostRepostRepository reposts = mock(PostRepostRepository.class);
 	private final GetMediaSummariesUseCase media = mock(GetMediaSummariesUseCase.class);
 
+	private final com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate =
+		mock(com.socialcoisa.rede.shared.sanctions.SanctionGateReader.class);
+	private final com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository identities =
+		mock(com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository.class);
+	private final com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes =
+		mock(com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository.class);
 	private final GetFeedService feed = new GetFeedService(posts, null, null, connections, profiles, seals,
-		interactions, null, new CursorCodec(), blockedUsers, communities, null, blogs, null, preferences, notes,
-		polls, reposts, media, mock(com.socialcoisa.rede.shared.sanctions.SanctionGateReader.class),
-		mock(com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository.class),
-		mock(com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository.class),
-		java.time.Clock.systemUTC(), mock(com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository.class));
+		interactions, null, new CursorCodec(), blockedUsers, communities, null, blogs, null, preferences,
+		reposts, sanctionGate, identities, doacoes, java.time.Clock.systemUTC(),
+		mock(com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository.class),
+		new FeedPageAssembler(interactions, posts, profiles, seals, blockedUsers, communities,
+			mock(PostNoteService.class), mock(PollRepository.class), reposts, media, sanctionGate, identities,
+			doacoes, null, new CursorCodec(), java.time.Clock.systemUTC()));
 
 	private static final UserId READER = new UserId("synthetic_reader");
 	private static final Instant NEWEST = Instant.parse("2030-01-01T12:00:00Z");
