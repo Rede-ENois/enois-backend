@@ -54,6 +54,8 @@ class NetworkModesTests {
 
 	@Autowired
 	private JdbcTemplate jdbc;
+	@Autowired
+	private com.socialcoisa.rede.network.application.NetworkAlertHistoryService history;
 
 	@Autowired
 	private NetworkTaskService tasks;
@@ -485,36 +487,96 @@ class NetworkModesTests {
 		assertThat(alertas.get(1).get("code").asString()).isEqualTo("NODE_SILENT");
 	}
 
-	// ---------------------------------------------------------------- helpers
+	// ---------------------------------------------------------------- o histórico pela rota
 
-	private tools.jackson.databind.JsonNode dashboard(String token) throws Exception {
-		return objectMapper.readTree(mockMvc.perform(get("/admin/network/nodes/dashboard").header("X-Session-Token", token))
+	/**
+	 * §8.8, histórico de resolução pela rota real: duas varreduras do MESMO alerta viram uma linha no
+	 * histórico (deduplicação), o admin fecha com motivo (auditado) e sem motivo é recusado, e a
+	 * chave de um alerta que já não está aberto é 404 — "resolvi" um alerta inexistente é engano.
+	 *
+	 * <p>As regras de contagem e de resolução automática são do
+	 * {@link com.socialcoisa.rede.network.application.NetworkAlertHistoryServiceTests}, que roda o
+	 * banco de verdade; aqui se prova a porta HTTP.</p>
+	 */
+	@Test
+	void historicoDedupPorVarreduraEResolucaoHumanaPelaRotaComMotivoObrigatorio() throws Exception {
+		var admin = adminSession();
+		// O nó sai do quadro de alertas por uma falta MEDIDA: quarentena nele, sem heartbeat. A
+		// quarentena é decisão administrativa e o quadro diz isso — não é preciso quebrar o nó para
+		// o histórico ter de onde fechar o alerta.
+		Node no = activeNode(admin.token(), "no-no-historico", List.of("NODE_MEDIA"));
+		jdbc.update("update network_nodes set quarantined_until = timestampadd(second, 600, current_timestamp), "
+			+ "quarantine_reason = 'historico' where id = ?", no.id());
+		jdbc.update("delete from network_tasks");
+		history.runOnce();
+		history.runOnce();
+
+		var aberto = objectMapper.readTree(mockMvc
+			.perform(get("/admin/network/nodes/alerts-history").header("X-Session-Token", admin.token()))
 			.andExpect(status().isOk())
 			.andReturn()
 			.getResponse()
 			.getContentAsString());
-	}
+		assertThat(aberto.get("lastScanAt").isNull()).isFalse();
+		// `open` é global: a lista pode trazer alertas deixados por outra classe de teste no mesmo
+		// contexto (a suíte roda Java em classes que compartilham o H2). O que este caso prova é o
+		// alerta DESTE nó — filtrar pelo sujeito é o mesmo que a tela faz por nó.
+		tools.jackson.databind.JsonNode meu = null;
+		for (var item : aberto.get("open")) {
+			if (no.id().equals(item.get("subject").asString())) {
+				meu = item;
+			}
+		}
+		assertThat(meu).as("o alerta do nó no quadro").isNotNull();
+		assertThat(meu.get("code").asString()).isEqualTo("NODE_QUARANTINED");
+		assertThat(meu.get("occurrences").asInt()).isEqualTo(2);
+		String chave = meu.get("key").asString();
 
-	private void heartbeat(Node node) throws Exception {
 		mockMvc
-			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", node.id()).header("X-Node-Key", node.key())
-				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0", "observed",
-					Map.of("cpuPercent", 5.0, "runningTasks", 0)))))
+			.perform(post("/admin/network/nodes/alerts-history/" + chave + "/resolve").header("X-Session-Token",
+				admin.token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("ALERT_RESOLUTION_REASON_REQUIRED"));
+
+		mockMvc
+			.perform(post("/admin/network/nodes/alerts-history/" + chave + "/resolve").header("X-Session-Token",
+				admin.token()).contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "liberado do balanceamento com causa"))))
 			.andExpect(status().isOk());
+
+		assertThat(jdbc.queryForObject(
+			"select count(*) from audit_logs where action = 'NETWORK_ALERT_RESOLVED' and target_id = ?",
+			Long.class, chave)).isEqualTo(1L);
+		var depois = objectMapper.readTree(mockMvc
+			.perform(get("/admin/network/nodes/alerts-history").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+		// O alerta DESTE nó sumiu dos abertos (a lista global pode ter os de outra classe, noutro nó).
+		assertThat(depois.get("open").toString()).doesNotContain(chave);
+		// O histórico do sujeito, pela rota: deduplicado por sujeito, com quem fechou e por quê.
+		var doNo = objectMapper.readTree(mockMvc
+			.perform(get("/admin/network/nodes/alerts-history").header("X-Session-Token", admin.token())
+				.param("subject", no.id()))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+		assertThat(doNo.get("entries").size()).isEqualTo(1);
+		assertThat(doNo.get("entries").get(0).get("resolutionNote").asString())
+			.isEqualTo("liberado do balanceamento com causa");
+		assertThat(doNo.get("entries").get(0).get("resolvedBy").asString()).isNotEqualTo("auto: sem reaparecer");
+
+		mockMvc
+			.perform(post("/admin/network/nodes/alerts-history/" + chave + "/resolve").header("X-Session-Token",
+				admin.token()).contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "de novo"))))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("ALERT_NOT_OPEN"));
 	}
 
-	private record Node(String id, String key) {
-	}
-
-	private record Session(String token, String userId) {
-	}
-
-	private Session adminSession() throws Exception {
-		var session = auth.authenticate("net_mode_admin");
-		TestDatabase.setAdmin(session.userId());
-		return new Session(session.token(), session.userId());
-	}
+	// ---------------------------------------------------------------- helpers
 
 	private Node activeNode(String admin, String name, List<String> profiles) throws Exception {
 		return activeNode(admin, name, profiles, 4);
@@ -558,6 +620,35 @@ class NetworkModesTests {
 					Map.of("cpuPercent", 5.0, "memoryMb", 1024, "memoryAvailableMb", 7168, "runningTasks", 0)))))
 			.andExpect(status().isOk());
 		return node;
+	}
+
+	private Session adminSession() throws Exception {
+		var session = auth.authenticate("net_mode_admin");
+		TestDatabase.setAdmin(session.userId());
+		return new Session(session.token(), session.userId());
+	}
+
+	private tools.jackson.databind.JsonNode dashboard(String token) throws Exception {
+		return objectMapper.readTree(mockMvc.perform(get("/admin/network/nodes/dashboard").header("X-Session-Token", token))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+	}
+
+	private void heartbeat(Node node) throws Exception {
+		mockMvc
+			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", node.id()).header("X-Node-Key", node.key())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0", "observed",
+					Map.of("cpuPercent", 5.0, "runningTasks", 0)))))
+			.andExpect(status().isOk());
+	}
+
+	private record Node(String id, String key) {
+	}
+
+	private record Session(String token, String userId) {
 	}
 
 	private void enqueue(String prefix, int count) {

@@ -286,6 +286,13 @@ janela de 24 h separando hoje de anteontem. Mutação (V386 vazia) derruba **6**
 
 ## 12. DLQ por fila (ciclo 161)
 
+> **Nota de 2026-12-05.** As seções 12 a 14 deste documento (DLQ, taxa de rede, as quatro dimensões
+> de saúde, `WORK_NO_TARGET`, `NETWORK_DIVERGED`/`NETWORK_CAPTURE_NOT_READY` e o histórico de
+> resolução com `network_alert_history`) foram removidas no commit `fdd62a46`, que trouxe a `main`
+> para a `qa` e resolveu o conflito da promoção — a `main` não tinha este documento. O conteúdo
+> desses ciclos está descrito no [doc 16 §12](16-observabilidade-por-no.md) e o código está na `qa`.
+
+
 O `dead` do `/admin/network/tasks/overview` dizia **que** havia tarefa esgotada, não **qual fila**.
 `deadByQueue` abre a conta por tipo de tarefa, só nos estados terminais sem sucesso (`DEAD`,
 `FAILED`, `CANCELLED`): "8 mortas em `OBJECT_PUT`" (replicação) e "8 mortas em `MEDIA_THUMBNAIL`"
