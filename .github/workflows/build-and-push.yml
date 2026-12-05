@@ -163,7 +163,10 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: enois/backend:pr-check
-          format: table
+          # `sarif` + `output` é o que faz o arquivo existir para o passo de upload; com `table`
+          # e sem `output` o relatório vai só para o log e o upload é pulado calado.
+          format: sarif
+          output: trivy-pr.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "0"
