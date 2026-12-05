@@ -49,20 +49,20 @@ class ScheduledPoolsTests {
 				}
 			}
 		}
-		// Registro real do contexto de teste: 72 tarefas (13 cron + 59 delay). O código declara 77
-		// `@Scheduled`; 4 são de classe que a suíte desliga e 1 é comentário de javadoc. O piso vem
-		// do catálogo de decisão (74) e protege contra job sumido por configuração de executor.
+		// Contexto de teste de hoje: 72 tarefas (13 cron + 59 delay). O código declara 77
+		// `@Scheduled`; a diferença é de classe que a suíte não liga e de referência em javadoc. O
+		// piso é o medido: se a configuração de executor tirar job do ar, a soma cai abaixo dele.
 		assertThat(cron + delay + rate).as("tarefas registradas (cron=%s, delay=%s, rate=%s)", cron, delay, rate)
 			.isGreaterThanOrEqualTo(72);
 	}
 
 	@Test
-	void o_executor_de_manutencao_sobe_separado_com_o_prefixo_da_thread() {
-		var nativo = agendadorManutencao.getScheduledThreadPoolExecutor();
-		org.assertj.core.api.Assertions.assertThat(nativo.getThreadFactory()).isNotNull();
-		String fabrica = nativo.getThreadFactory().newThread(() -> {
+	void o_executor_de_manutencao_sobe_separado_com_a_thread_do_pool() {
+		// O prefixo vem de spring.task.scheduling.thread-name-prefix (pode ser trocado por ambiente);
+		// o que não muda é a thread terminar dizendo o pool.
+		assertThat(agendadorManutencao.getThreadNamePrefix()).endsWith("manutencao-");
+		String thread = agendadorManutencao.getScheduledThreadPoolExecutor().getThreadFactory().newThread(() -> {
 		}).getName();
-		assertThat(fabrica).startsWith("rede-sched-manutencao-");
-		assertThat(agendadorManutencao.getThreadNamePrefix()).isEqualTo("rede-sched-manutencao-");
+		assertThat(thread).contains("manutencao-");
 	}
 }
