@@ -44,15 +44,23 @@ class SavedFeedOrderingTests {
 
 	private final PostRepository posts = mock(PostRepository.class);
 	private final PostInteractionRepository interactions = mock(PostInteractionRepository.class);
-	private final GetFeedService feed = new GetFeedService(posts, null, null, null,
-		mock(UserProfileRepository.class), mock(UserSealRepository.class), interactions, null, null,
-		mock(BlockedUsersReader.class), mock(PostCommunityReader.class), null, null, null, null,
-		mock(PostNoteService.class), mock(PollRepository.class), mock(PostRepostRepository.class),
-		mock(GetMediaSummariesUseCase.class),
+	private final UserProfileRepository profiles = mock(UserProfileRepository.class);
+	private final BlockedUsersReader blockedUsers = mock(BlockedUsersReader.class);
+	private final GetFeedService feed = new GetFeedService(posts, null, null, null, profiles,
+		mock(UserSealRepository.class), interactions, null, null, blockedUsers,
+		mock(PostCommunityReader.class), null, null, null, null, mock(PostRepostRepository.class),
 		mock(com.socialcoisa.rede.shared.sanctions.SanctionGateReader.class),
 		mock(IdentityVerificationRepository.class),
 		mock(com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository.class),
-		Clock.fixed(AGORA, ZoneOffset.UTC));
+		Clock.fixed(AGORA, ZoneOffset.UTC),
+		mock(com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository.class),
+		new FeedPageAssembler(interactions, posts, profiles, mock(UserSealRepository.class), blockedUsers,
+			mock(PostCommunityReader.class), mock(PostNoteService.class), mock(PollRepository.class),
+			mock(PostRepostRepository.class), mock(GetMediaSummariesUseCase.class),
+			mock(com.socialcoisa.rede.shared.sanctions.SanctionGateReader.class),
+			mock(IdentityVerificationRepository.class),
+			mock(com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository.class), null, null,
+			Clock.fixed(AGORA, ZoneOffset.UTC)));
 
 	@Test
 	void preservaAOrdemSemPercorrerOsEnriquecidosParaCadaId() {

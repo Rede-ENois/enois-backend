@@ -46,12 +46,13 @@ public class SanctionService {
 	private final BanCleanupService banCleanup;
 	private final UserProfileRepository profiles;
 	private final ProvaDaPunicao prova;
+	private final SanctionCacheInvalidator vetoes;
 	private final Clock clock;
 
 	public SanctionService(SanctionRepository sanctions, AppealRepository appeals, ReportRepository reports,
 			ReportedContentAuthorReader contentAuthors, ReportedContentRemover contentRemover,
 			NotificationService notificationService, BanCleanupService banCleanup, UserProfileRepository profiles,
-			ProvaDaPunicao prova, Clock clock) {
+			ProvaDaPunicao prova, SanctionCacheInvalidator vetoes, Clock clock) {
 		this.profiles = profiles;
 		this.sanctions = sanctions;
 		this.appeals = appeals;
@@ -61,6 +62,7 @@ public class SanctionService {
 		this.notificationService = notificationService;
 		this.banCleanup = banCleanup;
 		this.prova = prova;
+		this.vetoes = vetoes;
 		this.clock = clock;
 	}
 
@@ -115,6 +117,8 @@ public class SanctionService {
 			report.autoPenalize(motive);
 		}
 		reports.save(report);
+		// A conta restrita sai das vitrines que filtram por sanção já no próximo pedido.
+		vetoes.sancaoAplicada();
 		notificationService.create(authorId, "SANCAO", human ? reviewerId : "sistema", "Conta restrita",
 			notificacao(report, trecho,
 				(human ? "Sua conta foi restringida apos revisao de uma denuncia por uma pessoa do time: "
@@ -195,6 +199,7 @@ public class SanctionService {
 			// Sem isto, "banir" pelo painel deixava os posts da pessoa publicados — que é
 			// exatamente o que o painel promete fazer.
 			banCleanup.cleanup(saved.id(), authorId);
+			vetoes.sancaoAplicada();
 			return saved;
 		}
 		UserSanction saved = sanctions.save(sanction);
@@ -204,6 +209,7 @@ public class SanctionService {
 			: sanctions.save(saved.escalateToBan());
 		sessions.revokeAllByUser(authorId, Instant.now(clock));
 		banCleanup.cleanup(banned.id(), authorId);
+		vetoes.sancaoAplicada();
 		return banned;
 	}
 
@@ -265,6 +271,7 @@ public class SanctionService {
 		UserSanction banned = sanctions.save(sanction.escalateToBan());
 		sessions.revokeAllByUser(sanction.userId(), Instant.now(clock));
 		banCleanup.cleanup(banned.id(), sanction.userId());
+		vetoes.sancaoAplicada();
 		notificationService.create(sanction.userId(), "RECURSO", reviewerId, "Recurso negado",
 			"Uma pessoa do time revisou seu recurso e manteve a penalidade. A conta agora esta banida.",
 			"/api/penalidades", "Ver");
@@ -323,6 +330,7 @@ public class SanctionService {
 		}
 		if (!sanction.isBan() && updated.isBan()) {
 			banCleanup.cleanup(updated.id(), sanction.userId());
+			vetoes.sancaoAplicada();
 		}
 		notificationService.create(sanction.userId(), "SANCAO", adminId, "Penalidade atualizada",
 			"Uma pessoa do time revisou a penalidade da sua conta: " + cleanReason,

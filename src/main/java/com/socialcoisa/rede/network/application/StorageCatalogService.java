@@ -112,6 +112,9 @@ public class StorageCatalogService {
 	 */
 	private final EnvelopeBodyCrypto envelope;
 
+	/** O disparo dos métodos de corpo para o colega que guarda o arquivo desta instalação. */
+	private final StorageBodyStore bodyStore;
+
 	/**
 	 * Contador de operação do painel (§17, V366). <b>Nulo é válido</b>: os testes de outros assuntos do
 	 * catálogo constroem o serviço sem o contador, e a métrica é observação — não pode ser pré-requisito
@@ -145,6 +148,15 @@ public class StorageCatalogService {
 	 */
 	@Nullable
 	private final JdbcTemplate jdbc;
+
+	/**
+	 * A política do bucket e o histórico de versões (brief §14), num serviço próprio. Fica aqui só
+	 * para os dois pontos do catálogo que dependem dela — a abertura do upload, que decide se a
+	 * gravação vira versão nova, e a restauração, que lê o prazo do bucket. Construído dos mesmos
+	 * colaboradores ({@code catalog}, {@code audit}, {@code clock}); a restauração continua no
+	 * catálogo porque grava corpo.
+	 */
+	private final StorageVersionService versions;
 
 	/**
 	 * A forma anterior, sem chave: instalação que ainda não configurou a mestra grava em claro. Os
@@ -199,7 +211,9 @@ public class StorageCatalogService {
 		this.nodeBodies = nodeBodies;
 		this.envelope = encryptionKey == null || encryptionKey.isBlank() ? null
 			: new EnvelopeBodyCrypto(java.util.Base64.getDecoder().decode(encryptionKey.trim()));
+		this.bodyStore = new StorageBodyStore(storageRoot, this.envelope);
 		this.metrics = metrics;
+		this.versions = new StorageVersionService(catalog, audit, clock);
 	}
 
 	/**
@@ -234,7 +248,7 @@ public class StorageCatalogService {
 		// A conta inclui as partes de multipart abertas: quem já reservou espaço em partes não
 		// passa por aqui só porque ainda não ganhou um byte no catálogo.
 		exigirCotaDoParticipante(actorId, 0, cobrarPartesReservadas ? reservadoEmPartes(actorId) : 0);
-		StorageBucketPolicy policy = bucketPolicy(bucket);
+		StorageBucketPolicy policy = versions.bucketPolicy(bucket);
 
 		if (policy.versioning()) {
 			// Bucket com versionamento: cada upload é uma versão nova. A corrente anterior sai da
@@ -844,67 +858,15 @@ public class StorageCatalogService {
 		usadoPorDono.remove(actorId);
 	}
 
-	/** A política do bucket, ou os padrões quando ninguém configurou. */
-	public StorageBucketPolicy bucketPolicy(String bucket) {
-		validateBucket(bucket);
-		return catalog.bucketPolicy(bucket).orElseGet(() -> StorageBucketPolicy.padrao(bucket));
-	}
-
-	/**
-	 * Configura o ciclo de vida do bucket (brief §14). Retenção e expiração são validadas aqui, não
-	 * só no banco: a <code>check</code> do banco devolve erro de SQL, e o cliente precisa de um 400
-	 * com o campo errado.
-	 */
-	@Transactional
-	public StorageBucketPolicy putBucketPolicy(String actorId, String bucket, boolean versioning,
-			Integer retainSupersededDays, Integer expireAfterDays) {
-		validateBucket(bucket);
-		if (retainSupersededDays != null && retainSupersededDays < 0) {
-			throw new ApiException(400, "STORAGE_POLICY_INVALID", "A retencao nao pode ser negativa.");
-		}
-		if (expireAfterDays != null && expireAfterDays <= 0) {
-			throw new ApiException(400, "STORAGE_POLICY_INVALID", "A expiracao precisa ser de ao menos um dia.");
-		}
-		if (!versioning && retainSupersededDays != null) {
-			// Retenção existe para versão substituída. Guardar o número num bucket sem versionamento
-			// seria configurar algo que nunca vai agir — aceitar calado é o pior dos dois mundos.
-			throw new ApiException(400, "STORAGE_POLICY_INVALID",
-				"Retencao so faz sentido em bucket com versionamento.");
-		}
-		Instant now = clock.instant();
-		// `ownerUserId` só é gravado se a coluna ainda estiver vazia (o `coalesce` do UPSERT): o
-		// primeiro a tocar na linha é o criador do bucket, e as políticas seguintes não o trocam.
-		StorageBucketPolicy saved = catalog.saveBucketPolicy(new StorageBucketPolicy(bucket, versioning,
-			retainSupersededDays, expireAfterDays, actorId, now, actorId));
-		audit.record(actorId, "STORAGE_BUCKET_POLICY", bucket,
-			"{\"versioning\":" + versioning + ",\"retainSupersededDays\":" + json(retainSupersededDays)
-				+ ",\"expireAfterDays\":" + json(expireAfterDays) + "}");
-		return saved;
-	}
-
-	/**
-	 * O histórico de <b>todas</b> as chaves do bucket — o {@code ListObjectVersions} do gateway S3.
-	 *
-	 * <p><b>Antes:</b> só existia o histórico de uma chave. O {@code GET /{bucket}?versions} caía no
-	 * {@code ListObjects}, que ignora o subrecurso, e o cliente recebia os objetos correntes com
-	 * {@code 200} — nem erro, nem versão.</p>
-	 */
-	public PaginaDeVersoes versionsNoBucket(String bucket, String prefix, String keyMarker, Long versionMarker,
-			int maxKeys) {
-		validateBucket(bucket);
-		return catalog.paginaDeVersoes(bucket, prefix, keyMarker, versionMarker, maxKeys);
-	}
-
-	/** O histórico da chave, da versão mais antiga para a mais nova. */
-	public List<StorageObject> versions(String bucket, String key) {
-		validateBucket(bucket);
-		validateKey(key);
-		return catalog.versions(bucket, key);
-	}
-
 	/**
 	 * Volta a chave para uma versão anterior: a versão escolhida vira uma <b>versão nova</b>, com
 	 * conteúdo copiado da antiga, e a versão que estava na frente é substituída.
+	 *
+	 * <p><b>Por que fica aqui e não no {@link StorageVersionService}.</b> Restaurar é uma gravação —
+	 * o corpo da versão antiga é lido por {@code openReplicaZeroBody} e gravado por
+	 * {@code doFinishUpload}, o mesmo caminho do upload —, e ela mexe na conta de cota do
+	 * participante. A política e o histórico, que saíram para o serviço de versões, não tocam em
+	 * byte nenhum.</p>
 	 *
 	 * <p>Não há "des-substituir" porque isso mudaria o passado: quem baixou a versão corrente
 	 * continua com o que baixou, e o histórico segue contando o que aconteceu. Restaurar é uma
@@ -959,16 +921,12 @@ public class StorageCatalogService {
 			catalog.discardPending(id);
 			throw recusado;
 		}
-		catalog.setExpiresAt(id, bucketPolicy(bucket).expiresAtFor(now));
+		catalog.setExpiresAt(id, versions.bucketPolicy(bucket).expiresAtFor(now));
 		audit.record(actorId, "STORAGE_VERSION_RESTORED", id,
 			"{\"bucket\":\"" + escape(bucket) + "\",\"key\":\"" + escape(key) + "\",\"restoredFrom\":"
 				+ version + ",\"version\":" + next + "}");
 		return catalog.findById(id).orElseThrow(() -> new ApiException(500, "STORAGE_VERSION_LOST",
 			"A versao restaurada desapareceu do catalogo."));
-	}
-
-	private static String json(Integer value) {
-		return value == null ? "null" : value.toString();
 	}
 
 	/**
@@ -1281,7 +1239,7 @@ public class StorageCatalogService {
 	 * <p>{@code catalog.versions} devolve o histórico da chave — inclusive linhas de outras contas no
 	 * mesmo bucket —; aqui a escolha é pela versão. Não filtra por dono porque não conhece a
 	 * credencial: quem confere é o chamador, em
-	 * {@code S3GatewayController.objetoPedido}, que recusa com {@code 403 AccessDenied} (§4.68).</p>
+	 * {@code S3ObjectController.objetoPedido}, que recusa com {@code 403 AccessDenied} (§4.68).</p>
 	 */
 	private StorageObject doRequireVersao(String bucket, String key, long versao) {
 		StorageObject object = catalog.versions(bucket, key).stream()
@@ -1382,72 +1340,15 @@ public class StorageCatalogService {
 		}
 	}
 
-	/**
-	 * A chave S3 não é normalizada: é byte a byte o que o cliente mandou. O que se valida é o que o
-	 * contrato S3 proíbe (vazio, longo demais, barra inicial) — mudar o nome seria devolver um
-	 * objeto diferente do que o cliente pediu para guardar.
-	 */
+	/** Os nomes do bucket e da chave são os mesmos de todo caminho do Storage — ver {@link StorageNames}. */
 	private static void validateKey(String key) {
-		if (key == null || key.isBlank()) {
-			throw new ApiException(400, "STORAGE_KEY_INVALID", "A chave do objeto e obrigatoria.");
-		}
-		// 700 é o teto da coluna (V319): o índice composto com o bucket tem de caber nos 3072 bytes
-		// do InnoDB. Recusar aqui dá um erro claro em vez de um truncamento silencioso no banco.
-		if (key.length() > 700) {
-			throw new ApiException(400, "STORAGE_KEY_INVALID", "A chave do objeto e longa demais.");
-		}
-		if (key.startsWith("/")) {
-			throw new ApiException(400, "STORAGE_KEY_INVALID", "A chave do objeto nao comeca com barra.");
-		}
+		StorageNames.validateKey(key);
 	}
 
-	/**
-	 * O nome do bucket como o S3 o aceita — e não só "curto e sem maiúscula".
-	 *
-	 * <p><b>Antes:</b> bastava ter até 63 caracteres e nenhuma maiúscula. {@code com_underline},
-	 * {@code com espaço}, {@code traco-no-fim-}, {@code -traco-no-inicio} e {@code dois..pontos} criavam
-	 * bucket com {@code 200}; o S3 recusa os cinco. O nome do bucket é o <b>host</b> do virtual-host
-	 * ({@code <bucket>.s3...}), e rótulo DNS não tem {@code _}, espaço, ponto consecutivo, hífen nas
-	 * pontas — o bucket criado assim só falharia no DNS de quem apontasse um cliente de verdade.</p>
-	 *
-	 * <p><b>Agora:</b> 3 a 63 caracteres, começando e terminando por letra ou dígito, só minúscula,
-	 * dígito, hífen e ponto, sem {@code ..}, sem {@code .-}, e sem a forma de um IPv4 (que o S3 reserva
-	 * para o TLS do caminho virtual-host). A mensagem diz qual regra foi violada.</p>
-	 */
+	/** Ver {@link StorageNames#validateBucket(String)}: a mesma régua que o serviço de política usa. */
 	private static void validateBucket(String bucket) {
-		if (bucket == null || bucket.isBlank()) {
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID", "Nome de bucket invalido.");
-		}
-		if (bucket.length() < 3 || bucket.length() > 63) {
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID",
-				"Nome de bucket deve ter de 3 a 63 caracteres.");
-		}
-		if (!bucket.equals(bucket.toLowerCase(java.util.Locale.ROOT))) {
-			// S3 proíbe maiúscula em bucket: aceitar aqui daria duas grafias para o mesmo bucket, e a
-			// única de `bucket` na tabela passaria a esconder colisão.
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID", "O nome do bucket deve ser minusculo.");
-		}
-		if (!bucket.matches("[a-z0-9.\\-]+")) {
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID",
-				"O nome do bucket aceita apenas minuscula, digito, hifen e ponto.");
-		}
-		if (!bucket.matches("[a-z0-9].*[a-z0-9]")) {
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID",
-				"O nome do bucket deve comecar e terminar com letra ou digito.");
-		}
-		if (bucket.contains("..") || bucket.contains(".-")) {
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID",
-				"O nome do bucket nao aceita ponto consecutivo nem ponto antes de hifen.");
-		}
-		if (IPV4.matcher(bucket).matches()) {
-			throw new ApiException(400, "STORAGE_BUCKET_INVALID",
-				"O nome do bucket nao pode ter a forma de um endereco IPv4.");
-		}
+		StorageNames.validateBucket(bucket);
 	}
-
-	/** A forma de um IPv4, que o S3 reserva: um bucket assim colidiria com um host de TLS. */
-	private static final java.util.regex.Pattern IPV4 =
-		java.util.regex.Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
 
 	/**
 	 * Grava o corpo num temporário e o devolve medido. O leitor não guarda o objeto inteiro em
@@ -1758,137 +1659,20 @@ public class StorageCatalogService {
 	 * Aqui o tamanho medido é o do texto claro, que é justamente o que o catálogo promete.</p>
 	 */
 	private InputStream openVerifiedDecifrado(NodeBodyStore store, Optional<StorageObject> object) {
-		InputStream clear;
-		try {
-			clear = store.read(object.map(StorageObject::id).orElse(null));
-		}
-		catch (IOException unreadable) {
-			throw new ApiException(410, "STORAGE_BODY_MISSING",
-				"O catalogo registra a copia, mas o corpo nao esta neste no.");
-		}
-		Long expected = object.map(StorageObject::bytes).orElse(null);
-		if (expected == null) {
-			return clear;
-		}
-		// Confere o tamanho ANTES de entregar o fluxo, sem reter o objeto: o arquivo local já está no
-		// disco, então a conferência é o tamanho medido no disco MENOS o que o cabeçalho cifrado e a
-		// tag do GCM acrescentam — do mesmo jeito que o caminho do envelope confere o arquivo. O que
-		// percorre o fluxo e segura o objeto na memória não é opção: o teto é 5 GiB.
-		try {
-			long textoClaro = store.plainBytesOf(object.map(StorageObject::id).orElse(null));
-			if (textoClaro != expected) {
-				throw new ApiException(410, "STORAGE_BODY_SIZE_MISMATCH",
-					"O corpo tem " + textoClaro + " bytes, mas o catalogo registra " + expected + ".");
-			}
-		}
-		catch (IOException semTamanho) {
-			throw new ApiException(410, "STORAGE_BODY_MISSING",
-				"O catalogo registra a copia, mas o corpo nao esta neste no.");
-		}
-		// O contador fica de guarda mesmo assim: se o arquivo tiver o tamanho certo mas a decifra
-		// entregar mais que o prometido, o cliente não recebe o excedente.
-		return new TamanhoConferido(clear, expected);
+		return bodyStore.openVerifiedDecifrado(store, object);
 	}
 
-	private static final class TamanhoConferido extends java.io.FilterInputStream {
-
-		private final long limite;
-		private long entregues;
-
-		TamanhoConferido(InputStream fonte, long limite) {
-			super(fonte);
-			this.limite = limite;
-		}
-
-		@Override
-		public int read() throws IOException {
-			int byteLido = super.read();
-			if (byteLido >= 0) {
-				excedeu(1);
-			}
-			return byteLido;
-		}
-
-		@Override
-		public int read(byte[] buffer, int inicio, int tamanho) throws IOException {
-			int lidos = super.read(buffer, inicio, tamanho);
-			if (lidos > 0) {
-				excedeu(lidos);
-			}
-			return lidos;
-		}
-
-		private void excedeu(int bytes) throws IOException {
-			entregues += bytes;
-			if (entregues > limite) {
-				throw new IOException("corpo maior que os " + limite + " bytes registrados no catalogo");
-			}
-		}
-	}
-
-	/**
-	 * Abre o corpo depois de conferir que ele tem o tamanho que o catálogo promete.
-	 *
-	 * <p>O download responde com o {@code Content-Length} medido no upload. Servir um arquivo
-	 * truncado com esse comprimento é um 200 que se rompe no fim — e o cliente não tem como saber
-	 * se perdeu bytes da rede ou do disco. Divergência de tamanho responde 410, com os dois números
-	 * no erro; divergência de conteúdo com o mesmo tamanho é o que a varredura encontra pelo
-	 * sha-256, não o caminho de download.</p>
-	 */
 	private InputStream openVerified(Path body, Optional<StorageObject> object) {
-		try {
-			long size = Files.size(body);
-			Long expected = object.map(StorageObject::bytes).orElse(null);
-			if (expected != null) {
-				if (envelope != null && envelope.isEnvelope(body)) {
-					// Corpo cifrado: o arquivo carrega cabeçalho do envelope + tag do GCM, e o tamanho
-					// prometido é o do texto claro. Comparar os dois diretamente daria 410 em todo
-					// objeto cifrado. O que se confere aqui é que o arquivo não é MENOR do que o
-					// possível para o tamanho prometido: truncamento aparece, e a integridade real é a
-					// tag do GCM, conferida ao fim do fluxo.
-					long minimo = expected + EnvelopeBodyCrypto.headerBytes() + 16;
-					if (size < minimo) {
-						throw new ApiException(410, "STORAGE_BODY_SIZE_MISMATCH",
-							"O corpo cifrado tem " + size + " bytes, menos que o minimo " + minimo
-								+ " para o objeto de " + expected + " bytes.");
-					}
-				}
-				else if (expected != size) {
-					throw new ApiException(410, "STORAGE_BODY_SIZE_MISMATCH",
-						"O corpo tem " + size + " bytes, mas o catalogo registra " + expected + ".");
-				}
-			}
-			if (envelope != null) {
-				// Envelope = DEK própria deste objeto. Arquivo em claro (gravado antes da chave)
-				// continua legível: ligar o envelope não pode reprovar o que já existe.
-				return envelope.isEnvelope(body) ? envelope.decrypt(body) : Files.newInputStream(body);
-			}
-			return Files.newInputStream(body);
-		}
-		catch (IOException unreadable) {
-			throw new ApiException(410, "STORAGE_BODY_MISSING",
-				"O catalogo registra a copia, mas o corpo nao esta neste no.");
-		}
+		return bodyStore.openVerified(body, object);
 	}
 
 	/** Onde este Control Plane guarda o corpo que ele mesmo recebeu (papel de primeiro nó, fase 1). */
 	public Path bodyPath(String objectId) {
-		// O id vem do catálogo, mas ainda assim é validado: um id com "/" ou ".." escreveria fora do
-		// diretório autorizado, e o diretório de storage é do participante.
-		if (!objectId.matches("[A-Za-z0-9_-]{1,40}")) {
-			throw new ApiException(400, "STORAGE_OBJECT_ID_INVALID", "Identificador de objeto invalido.");
-		}
-		return root().resolve(objectId);
+		return bodyStore.bodyPath(objectId);
 	}
 
-	/** Diretório autorizado deste CP, criado na primeira escrita. */
 	private Path root() {
-		Path root = Path.of(storageRoot);
-		try {
-			return Files.createDirectories(root);
-		}
-		catch (IOException unusable) {
-			throw new ApiException(500, "STORAGE_ROOT_UNAVAILABLE", "Diretorio de armazenamento indisponivel.");
-		}
+		return bodyStore.root();
 	}
+
 }

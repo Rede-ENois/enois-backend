@@ -232,7 +232,11 @@ class IntelligentCacheTests {
 			CacheConfig.GITHUB_REPOSITORIES, CacheConfig.GITHUB_README, CacheConfig.LINK_PREVIEWS);
 
 		CaffeineCache eventsCache = (CaffeineCache) manager.getCache(CacheConfig.EVENTS);
-		assertThat(ttlOf(eventsCache)).isEqualTo(CacheProperties.defaultDynamicTtl());
+		// A vitrine de eventos tem invalidador direto (a escrita limpa), entao o TTL e declarado.
+		assertThat(ttlOf(eventsCache)).isEqualTo(new CacheProperties().getEvents().getTtl());
+		// A vitrine de vagas nao tem: ela continua no piso dinamico.
+		assertThat(ttlOf((CaffeineCache) manager.getCache(CacheConfig.JOBS)))
+			.isEqualTo(CacheProperties.defaultDynamicTtl());
 		// Cada categoria pode ter o seu numero; o contador da landing nao segue os 20 s das vitrines.
 		assertThat(ttlOf((CaffeineCache) manager.getCache(CacheConfig.COMMUNITY_STATS)))
 			.isEqualTo(Duration.ofMinutes(10));
