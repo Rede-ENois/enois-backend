@@ -32,6 +32,8 @@ env:
 
 permissions:
   contents: read
+  # O relatorio do Trivy (PR e deploy) sobe como SARIF para a aba Security.
+  security-events: write
 
 jobs:
   # ===========================================================================
@@ -137,15 +139,45 @@ jobs:
       - name: ⚙️ Configurar Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: 🧪 Build sem push
+      - name: 🚀 Build e carga da imagem no runner
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
           push: false
+          # `load` é o que deixa a imagem no daemon para o scanner ler: sem ela o `docker
+          # run`/Trivy do passo seguinte não encontra `enois/backend:pr-check`.
+          load: true
           tags: enois/backend:pr-check
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # O mesmo scanner do deploy, rodando ONDE A SUJEIRA APARECE PRIMEIRO: no PR. Sem isso a
+      # primeira varredura de uma base image nova acontece no push, na frente do deploy — e uma
+      # CVE corrigível derruba a qa por um achado que nenhum PR mostrou.
+      #
+      # Não bloqueia o PR: aqui o relatório é informação (`exit-code: 0`); o gate vermelho é o do
+      # push, depois desta mesma varredura. `ignore-unfixed` pelo mesmo motivo do deploy: falha só
+      # o que tem correção publicada.
+      - name: 🛡️ Escanear a imagem do PR (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: enois/backend:pr-check
+          # `sarif` + `output` é o que faz o arquivo existir para o passo de upload; com `table`
+          # e sem `output` o relatório vai só para o log e o upload é pulado calado.
+          format: sarif
+          output: trivy-pr.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+          scanners: vuln
+
+      - name: 📤 Relatório do PR (SARIF) para o Security
+        if: always() && hashFiles('trivy-pr.sarif') != ''
+        uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
+        with:
+          sarif_file: trivy-pr.sarif
+          category: trivy-imagem-pr
 
   # ===========================================================================
   # Critérios, não a suíte inteira: `qa` e `main` são protegidas, então TODO código que chega
