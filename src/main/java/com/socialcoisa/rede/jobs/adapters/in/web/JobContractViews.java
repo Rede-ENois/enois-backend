@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.jobs.adapters.in.web;
 
 import java.util.List;
+import java.util.Map;
 
 import com.socialcoisa.rede.profile.application.NameStyleView;
 
@@ -71,6 +72,15 @@ final class JobContractViews {
 		}
 	}
 
+	/** Corpo do envio: a confirmação é obrigatória e o texto extra é opcional. */
+	record ExternalApplyRequest(Boolean confirmed, String message) {
+	}
+
+	/** Comprovante da candidatura enviada: para onde foi, com que assunto e se o anexo foi junto. */
+	record ExternalApplicationView(String id, String externalJobId, String recipientEmail, String subject,
+			boolean resumeAttached, String resumeName, String status, String appliedAt) {
+	}
+
 	/** Candidatura como o empregador ve: o retrato do candidato + as respostas. */
 	record ApplicationView(String id, String jobId, String status, String appliedAt, int answersCount,
 			CandidateView candidate, String message, List<AnswerView> answers, String feedback, String reviewedAt,
@@ -93,6 +103,29 @@ final class JobContractViews {
 	}
 
 	record AnswerView(String label, String value) {
+	}
+
+	record ApplyRequest(String message, List<AnswerRequest> answers) {
+	}
+
+	/** Corpo do autosave: as respostas digitadas até agora, por fieldId. */
+	record DraftRequest(Map<String, String> answers) {
+	}
+
+	record DraftView(String updatedAt) {
+	}
+
+	record DraftBodyView(Map<String, String> answers, String updatedAt) {
+	}
+
+	/** `feedback` e obrigatorio ao reprovar (o dominio recusa sem ele). */
+	record UpdateApplicationStatusRequest(String status, String feedback) {
+	}
+
+	record InterviewRequest(String startsAt, String endsAt, String timeZoneId, String notes) {
+	}
+
+	record AnswerRequest(String fieldId, String value) {
 	}
 
 	/** Uma candidatura como o CANDIDATO a ve, com a etapa atual e a entrevista quando houver. */
