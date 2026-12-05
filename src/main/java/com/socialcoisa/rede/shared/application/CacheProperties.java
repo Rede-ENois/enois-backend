@@ -9,13 +9,18 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *
  * <p>O TTL e o tempo MAXIMO de validade de uma entrada — nao um intervalo de atualizacao. Nada aqui
  * agenda consulta ao banco: a entrada expira e a proxima requisicao que precisar dela paga a
- * consulta de novo (ver {@link CacheConfig}). Por isso o padrao dos dados dinamicos e curto: 20
- * segundos de atraso no pior caso, contra uma consulta por requisicao quando ninguem mexe.</p>
+ * consulta de novo (ver {@link CacheConfig}). Por isso o padrao dos dados dinamicos e curto: o
+ * atraso no pior caso e o TTL, contra uma consulta por requisicao quando ninguem mexe.</p>
  *
- * <p>Os caches dinamicos herdam o mesmo numero de `REDE_CACHE_DYNAMIC_TTL` em
- * `application.properties`; cada categoria pode sobrescrever o seu
- * (`rede.cache.public-profiles.ttl=5s`, por exemplo) sem tocar em codigo. Os valores aqui sao o
- * padrao de execucao sem `application.properties` (testes, por exemplo).</p>
+ * <p><b>O numero de cada categoria depende de quem derruba a entrada na escrita</b>, e nao do
+ * gosto: com invalidação direta (a escrita limpa a vitrine, ou a entrada do dono do dado) o TTL
+ * pode ser longo, porque ele so cobre o que escapou — o sinal perdido, o pod que nao recebeu o
+ * aviso. Sem invalidação direta, o TTL e a UNICA garantia de convergencia e fica curto. Cada
+ * categoria abaixo diz, no comentario, quem e o invalidador e o que o TTL protege. A decisao e os
+ * testes de prova estao em `docs/PERFORMANCE.md` e `docs/CACHE.md`.</p>
+ *
+ * <p>Os valores aqui sao o padrao de execucao sem `application.properties` (testes, por exemplo);
+ * em producao valem os de `application.properties`.</p>
  */
 @ConfigurationProperties(prefix = "rede.cache")
 public class CacheProperties {
@@ -48,26 +53,75 @@ public class CacheProperties {
 		}
 	}
 
-	/** Frescor padrao dos dados dinamicos: 20 segundos de atraso no pior caso. */
+	/**
+	 * Frescor padrao dos dados dinamicos que NAO tem invalidação direta: 20 segundos de atraso no
+	 * pior caso. Categoria com invalidador proprio declara o seu numero, menor so quando o TTL e a
+	 * unica garantia e maior quando a escrita ja limpa a entrada.
+	 */
 	public static final Duration DEFAULT_DYNAMIC_TTL = Duration.ofSeconds(20);
 
 	public static Duration defaultDynamicTtl() {
 		return DEFAULT_DYNAMIC_TTL;
 	}
 
-	/** Perfil publico por username/id: projecao publica, igual para todo mundo que abre a pagina. */
-	private final Category publicProfiles = new Category(DEFAULT_DYNAMIC_TTL, 5_000);
+	/**
+	 * Perfil publico por username/id.
+	 *
+	 * <p>Invalidador: edicao de perfil, aparencia, ranking proprio e declaracao de idade derrubam a
+	 * entrada DESTA pessoa (por id e pelos dois nomes), depois do commit
+	 * ({@code ProfileService.invalidarPerfilPublico}, {@code ProfileAppearanceService}). A conta
+	 * visivel/banida e decidida a cada leitura, fora do cache.</p>
+	 *
+	 * <p>TTL de 2 min: cobre o que a invalidação nao alcanca — contagem de credibilidade e de
+	 * posts que muda por publicação de outra pessoa — e absorve recarga de pagina. O tempo de
+	 * atraso aceito e a penalidade/contador, nunca o nome ou a foto que a pessoa acabou de editar.</p>
+	 */
+	private final Category publicProfiles = new Category(Duration.ofMinutes(2), 5_000);
 
-	/** Vitrine "quem esta chegando agora" (ranking publico). */
-	private final Category publicRanking = new Category(DEFAULT_DYNAMIC_TTL, 64);
+	/**
+	 * Vitrine "quem esta chegando agora" (ranking publico).
+	 *
+	 * <p>Invalidador: toda escrita de perfil limpa a vitrine inteira
+	 * ({@code ProfileService.invalidarPerfilPublico}) e a punicao tambem
+	 * ({@code SanctionCacheInvalidator}).</p>
+	 *
+	 * <p>TTL de 60 s: cadastro novo e punicao nao passam pelo invalidador, entao o TTL e a
+	 * garantia desse caminho — por isso continua curto.</p>
+	 */
+	private final Category publicRanking = new Category(Duration.ofSeconds(60), 64);
 
-	/** Vitrine de comunidades (filtros + paginacao), antes do "sou membro" de cada leitor. */
-	private final Category communities = new Category(DEFAULT_DYNAMIC_TTL, 500);
+	/**
+	 * Vitrine de comunidades (filtros + paginacao), antes do "sou membro" de cada leitor.
+	 *
+	 * <p>Invalidador: criar, editar, entrar, sair e apagar comunidade limpam a vitrine inteira
+	 * ({@code CommunityService}); a punicao do criador tambem ({@code SanctionCacheInvalidator}).</p>
+	 *
+	 * <p>TTL de 45 s: o numero de membros e o recorte por sanção ja convergem pela escrita; o que
+	 * sobra e o texto suspeito, que depende de configuracao e ainda nao tem invalidador.</p>
+	 */
+	private final Category communities = new Category(Duration.ofSeconds(45), 500);
 
-	/** Vitrine de eventos (filtros + paginacao), antes do "vou participar" de cada leitor. */
-	private final Category events = new Category(DEFAULT_DYNAMIC_TTL, 500);
+	/**
+	 * Vitrine de eventos (filtros + paginacao), antes do "vou participar" de cada leitor.
+	 *
+	 * <p>Invalidador: criar, editar, recorrência, presenca e apagar limpam a vitrine inteira
+	 * ({@code EventService}); a punicao do anfitriao tambem ({@code SanctionCacheInvalidator}).</p>
+	 *
+	 * <p>TTL de 45 s: evento que vence "agora" sai da lista so no TTL (o filtro de "ja passou" e
+	 * por leitura), entao ele nao pode ser longo.</p>
+	 */
+	private final Category events = new Category(Duration.ofSeconds(45), 500);
 
-	/** Vitrine de vagas (filtros + paginacao), antes do estado do leitor (salva/candidatada). */
+	/**
+	 * Vitrine de vagas (filtros + paginacao), antes do estado do leitor (salva/candidatada).
+	 *
+	 * <p>Invalidador: publicar, editar, prazo, reabrir, fechar e apagar limpam a vitrine
+	 * ({@code JobService}). <b>Lacuna declarada:</b> a listagem NAO filtra por sancao, entao
+	 * banir o autor de uma vaga nao derruba nada — o TTL e a unica garantia desse caminho.</p>
+	 *
+	 * <p>TTL de 20 s: mantido curto de proposito enquanto a comunidade nao decidir se a vaga de
+	 * conta banida deve sair da vitrine. Subir sem a invalidação faria a vaga ficar no ar.</p>
+	 */
 	private final Category jobs = new Category(DEFAULT_DYNAMIC_TTL, 500);
 
 	/** Contador da landing: varre sessao, post e comentario; 10 min e irrelevante para o numero. */
