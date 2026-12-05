@@ -1,0 +1,99 @@
+package com.socialcoisa.rede.shared.scheduling;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * O critério de divisão dos {@code @Scheduled} por pool, num lugar só.
+ *
+ * <p>Hoje todos os jobs dividem o pool do agendador do Boot. Um job lento (varredura de mídia,
+ * importação, recálculo) segura a thread e atrasa o próximo — inclusive entrega de mensagem e
+ * expiração de punição. A divisão separa o pool por <b>criticidade para o usuário</b>, não por
+ * módulo:</p>
+ *
+ * <ul>
+ * <li><b>entrega</b> — o que o usuário percebe em segundos: outbox (push, e-mail, notificação, aviso
+ * de mensagem), sinal entre pods, presença em conversa, heartbeat do stream de mensagens, expiração
+ * de chamada, mensagem agendada, lembrete e recorrência de agenda/evento, flush do painel de
+ * monitoração. Job que atrasa aqui vira mensagem que não chega.</li>
+ * <li><b>moderação</b> — o que protege a comunidade: triagem de denúncia, varredura de conteúdo,
+ * mídia e link, auto-banimento, expiração de suspensão, limpeza de denúncias, aprendizado de peso e
+ * triagem por IA. Atraso aqui é conteúdo impróprio no ar por mais tempo.</li>
+ * <li><b>manutenção</b> — todo o resto: retenção, sincronização de rede/storage/GitHub, importações,
+ * backfill de mídia, cálculo de economia e reputação, digest semanal, apologia. Pode atrasar sem o
+ * usuário notar.</li>
+ * </ul>
+ *
+ * <p>A tabela abaixo é o catálogo do que existe hoje. O executor por pool é a etapa seguinte: o
+ * critério, a classificação da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de
+ * manutenção já existem; a troca dos {@code @Scheduled} de pool não está ligada nesta entrega e está
+ * registrada em {@code docs/PERFORMANCE.md}.</p>
+ */
+public final class PoolDeAgendamento {
+
+	/** O que o usuário percebe em segundos (mensagem, push, chamada, agenda). */
+	public static final String ENTREGA = "entrega";
+
+	/** O que protege a comunidade (denúncia, conteúdo, sanção). */
+	public static final String MODERACAO = "moderacao";
+
+	/** Retenção, sincronização, importação, cálculo — pode esperar. */
+	public static final String MANUTENCAO = "manutencao";
+
+	/** Classes donas de jobs de entrega. */
+	public static final List<String> ENTREGA_CLASSES = List.of("OutboxWorker", "InstanceSignalPoller",
+		"ConversationViewers", "MessageStreamHub", "CallExpiryWorker", "CalendarReminderWorker",
+		"CalendarRecurrenceService", "EventRecurrenceService", "ScheduledPostPublishWorker", "MomentExpiryScheduler",
+		"MonitoringService");
+
+	/** Classes donas de jobs de moderação. */
+	public static final List<String> MODERACAO_CLASSES = List.of("ReportAiTriageScheduler",
+		"ContentAutomationSweepWorker", "LinkSafetySweepWorker", "MediaSafetySweepWorker", "SuspiciousContentSweepWorker",
+		"SuspiciousAutoBanWorker", "SuspensionExpiryWorker", "ModerationCleanupWorker", "ModerationLearningService",
+		"EventSanitizationWorker");
+
+	/** As classes de manutenção (o restante do catálogo de hoje). */
+	public static final List<String> MANUTENCAO_CLASSES = List.of("OriginAbuseGuard", "CoinEconomyService", "CoinService",
+		"GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
+		"SessionTokenHashMigration", "AuthSessionRetentionWorker", "IdentityPendingCleanupWorker", "IdentityReleaseWorker",
+		"PendingSignupCleanupWorker", "LinkedinContactInviteWorker", "ExternalJobRefreshScheduler",
+		"TalentPoolRetentionWorker", "MarketplaceGalleryImportWorker", "MarketplaceSanitizeWorker", "MarketplaceService",
+		"LazyUrlMigrationService", "MediaDeletionWorker", "MediaDimensionsBackfillWorker", "MediaMigrationWorker",
+		"MediaPageRenderWorker", "MentorService", "ContentChangeRetentionWorker", "ContentReconcileWorker",
+		"EdgeCacheWorker", "NetworkSchedulerWorker", "NodeHealthWorker", "NodeUptimeService", "StandbySyncWorker",
+		"StorageMultipartSweeper", "StorageOperationMetricsWorker", "StorageReplicationWorker", "CommunityApologyWorker",
+		"WeeklyDigestDeliveryRetentionWorker", "WeeklyDigestService", "EmailLogRetentionWorker", "PapoRetoWorker",
+		"ReputationRefreshWorker", "AuditLogRetentionWorker", "OutboxRetentionWorker", "PanicModeService",
+		"StudyPairReminderScheduler", "TermometroWorker", "WrappedWorker");
+
+	private static final Map<String, List<String>> POR_POOL = Map.of(ENTREGA, ENTREGA_CLASSES, MODERACAO,
+		MODERACAO_CLASSES, MANUTENCAO, MANUTENCAO_CLASSES);
+
+	private PoolDeAgendamento() {
+	}
+
+	/**
+	 * O pool da classe que declara o job. Classe desconhecida é manutenção — o critério fecha no lado
+	 * que não promete pressa.
+	 */
+	public static String poolDaClasse(String nomeDaClasse) {
+		for (Map.Entry<String, List<String>> pool : POR_POOL.entrySet()) {
+			for (String classe : pool.getValue()) {
+				if (classe.equals(nomeDaClasse)) {
+					return pool.getKey();
+				}
+			}
+		}
+		return MANUTENCAO;
+	}
+
+	/** As classes de um pool (vazio para pool desconhecido). */
+	public static List<String> classes(String pool) {
+		return POR_POOL.getOrDefault(pool, List.of());
+	}
+
+	/** Os três pools, na ordem de leitura do documento. */
+	public static List<String> pools() {
+		return List.of(ENTREGA, MODERACAO, MANUTENCAO);
+	}
+}
