@@ -113,7 +113,7 @@ public class StorageCatalogService {
 	private final EnvelopeBodyCrypto envelope;
 
 	/** O disparo dos métodos de corpo para o colega que guarda o arquivo desta instalação. */
-	private StorageBodyStore bodyStore;
+	private final StorageBodyStore bodyStore;
 
 	/**
 	 * Contador de operação do painel (§17, V366). <b>Nulo é válido</b>: os testes de outros assuntos do
