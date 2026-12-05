@@ -381,6 +381,10 @@ jobs:
           format: sarif
           output: trivy-backend.sarif
           severity: CRITICAL,HIGH
+          # Sem esta chave a action DESCARTA o `severity` acima quando gera SARIF (o entrypoint faz
+          # `unset TRIVY_SEVERITY` se `format: sarif` e esta flag é falsa) — e o `exit-code: 1`
+          # contaria toda severidade: 26 medium corrigíveis barrariam o deploy.
+          limit-severities-for-sarif: true
           ignore-unfixed: true
           exit-code: "1"
           scanners: vuln
