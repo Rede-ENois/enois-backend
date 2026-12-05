@@ -24,10 +24,11 @@ import java.util.Map;
  * usuário notar.</li>
  * </ul>
  *
- * <p>A tabela abaixo é o catálogo do que existe hoje. O executor por pool é a etapa seguinte: o
- * critério, a classificação da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de
- * manutenção já existem; a troca dos {@code @Scheduled} de pool não está ligada nesta entrega e está
- * registrada em {@code docs/PERFORMANCE.md}.</p>
+ * <p>A tabela abaixo é o catálogo do que existe hoje: 76 anotações em 67 classes — 15 na entrega, 10
+ * na moderação e 51 na manutenção. O executor por pool é a etapa seguinte: o critério, a classificação
+ * da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de manutenção já existem; a troca
+ * dos {@code @Scheduled} de pool não está ligada nesta entrega e está registrada em
+ * {@code docs/SCHEDULING.md}.</p>
  */
 public final class PoolDeAgendamento {
 
@@ -85,6 +86,32 @@ public final class PoolDeAgendamento {
 			}
 		}
 		return MANUTENCAO;
+	}
+
+	/**
+	 * O pool de uma classe de job como o agendador a descobre: `Foo$Bar` conta no pool de `Foo`.
+	 *
+	 * <p>Sem o corte no `$`, uma classe interna do worker (`NodeUptimeService$RetentionWorker`) não
+	 * casaria com o catálogo e cairia em manutenção pelo padrão — silenciosamente, mesmo que o job
+	 * fosse de entrega. Hoje isso não muda nenhum pool; a etapa seguinte vai ler este resultado no
+	 * log de boot como prova.</p>
+	 */
+	public static String poolDaClasseDeJob(String nomeDaClasseDoJob) {
+		if (nomeDaClasseDoJob == null) {
+			return MANUTENCAO;
+		}
+		int interno = nomeDaClasseDoJob.indexOf('$');
+		return poolDaClasse(interno < 0 ? nomeDaClasseDoJob : nomeDaClasseDoJob.substring(0, interno));
+	}
+
+	/** A classe escreve o agendamento em algum pool do catálogo? */
+	public static boolean noCatalogo(String nomeDaClasse) {
+		for (List<String> classes : POR_POOL.values()) {
+			if (classes.contains(nomeDaClasse)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** As classes de um pool (vazio para pool desconhecido). */

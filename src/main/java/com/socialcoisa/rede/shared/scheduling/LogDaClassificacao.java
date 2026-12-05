@@ -23,6 +23,13 @@ public class LogDaClassificacao {
 
 	private static final Logger LOG = LoggerFactory.getLogger(LogDaClassificacao.class);
 
+	/**
+	 * Quantas tarefas o contexto não registra quando nem todas as classes estão ligadas. No contexto
+	 * de teste de hoje ficam de fora as de `rede.media.migration.enabled=false` (2), a de
+	 * `rede.media.dimensions.backfill.enabled=false` (1) e a de `study-pairs.reminder-cron=-` (1).
+	 */
+	static final int CLASSE_DESLIGADA = 4;
+
 	private final java.util.List<ScheduledTaskHolder> holders;
 
 	public LogDaClassificacao(java.util.List<ScheduledTaskHolder> holders) {

@@ -14,12 +14,16 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 /**
  * O catálogo dos {@code @Scheduled} continua completo depois da configuração de pool.
  *
- * <p>Nada muda de agenda nesta entrega: o teste conta as tarefas que o contexto realmente registrou
- * (cron, delay e rate) e exige o piso do catálogo. Se uma configuração de executor tirasse job do
- * ar, a contagem cairia e a asserção acusaria.</p>
+ * <p>O número de decisão é outro teste ({@code CatalogoDeAgendamentoTests}: 76 anotações, da fonte).
+ * Aqui se prova o comportamento: o contexto registra 72 tarefas — as 4 de classe que a suíte desliga
+ * (2 com {@code rede.media.migration.enabled=false}, 1 com {@code rede.media.dimensions.backfill.enabled=false},
+ * 1 com {@code study-pairs.reminder-cron=-}) — e toda tarefa registrada tem pool no catálogo, sem cair
+ * em manutenção por nome não reconhecido.</p>
  *
- * <p>E o executor de manutenção existe, separado e com o prefixo da thread — é nele que a etapa
- * seguinte vai colocar os jobs de retenção, sincronização e importação.</p>
+ * <p><b>Por que o piso, e não o exato:</b> o que é registrado depende de {@code @ConditionalOnProperty}
+ * por worker e da ordem em que as classes carregam o contexto — o mesmo comando já deu 72 e 74. O
+ * exato é o do código; o piso do contexto é o medido, e o teste acima prova que cada tarefa
+ * registrada é classificada. Job tirado do ar pela configuração de executor cai abaixo do piso.</p>
  */
 @Tag("critico")
 @SpringBootTest
@@ -32,7 +36,7 @@ class ScheduledPoolsTests {
 	private ThreadPoolTaskScheduler agendadorManutencao;
 
 	@Test
-	void nenhum_job_deixou_de_ser_registrado() {
+	void as_72_tarefas_do_contexto_continuam_registradas() {
 		int cron = 0;
 		int delay = 0;
 		int rate = 0;
@@ -49,11 +53,24 @@ class ScheduledPoolsTests {
 				}
 			}
 		}
-		// Contexto de teste de hoje: 72 tarefas (13 cron + 59 delay). O código declara 77
-		// `@Scheduled`; a diferença é de classe que a suíte não liga e de referência em javadoc. O
-		// piso é o medido: se a configuração de executor tirar job do ar, a soma cai abaixo dele.
-		assertThat(cron + delay + rate).as("tarefas registradas (cron=%s, delay=%s, rate=%s)", cron, delay, rate)
-			.isGreaterThanOrEqualTo(72);
+		assertThat(cron + delay + rate)
+			.as("tarefas registradas (cron=%s, delay=%s, rate=%s)", cron, delay, rate)
+			.isGreaterThanOrEqualTo(76 - LogDaClassificacao.CLASSE_DESLIGADA);
+	}
+
+	@Test
+	void nenhuma_tarefa_registrada_cai_em_manutencao_por_nome_desconhecido() {
+		for (ScheduledTaskHolder holder : holders) {
+			for (var tarefa : holder.getScheduledTasks()) {
+				String classe = ClassificacaoDeAgendamento.classeNoNome(String.valueOf(tarefa.getTask())).orElse(null);
+				assertThat(classe)
+					.as("tarefa %s sem classe reconhecível: o pool seria decidido pelo padrão", tarefa.getTask())
+					.isNotNull();
+				assertThat(PoolDeAgendamento.noCatalogo(corte(classe)))
+					.as("%s precisa estar no catálogo", classe)
+					.isTrue();
+			}
+		}
 	}
 
 	@Test
@@ -64,5 +81,10 @@ class ScheduledPoolsTests {
 		String thread = agendadorManutencao.getScheduledThreadPoolExecutor().getThreadFactory().newThread(() -> {
 		}).getName();
 		assertThat(thread).contains("manutencao-");
+	}
+
+	private static String corte(String classe) {
+		int interno = classe.indexOf('$');
+		return interno < 0 ? classe : classe.substring(0, interno);
 	}
 }

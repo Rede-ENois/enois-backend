@@ -22,8 +22,13 @@ O manifesto está em
 [`PoolDeAgendamento`](../src/main/java/com/socialcoisa/rede/shared/scheduling/PoolDeAgendamento.java);
 a classificação de uma tarefa pronta (cron, delay, rate) em
 [`ClassificacaoDeAgendamento`](../src/main/java/com/socialcoisa/rede/shared/scheduling/ClassificacaoDeAgendamento.java).
-A tabela abaixo é o catálogo de **decisão** (77 `@Scheduled` no código-fonte, 72 tarefas registradas no
-contexto de teste — as outras são de classe que a suíte desliga ou referência de documentação).
+A tabela abaixo é o catálogo de **decisão**: **76 anotações `@Scheduled` em 67 classes** no
+código-fonte, contadas por método — **15 na entrega, 10 na moderação e 51 na manutenção**. O
+contexto de teste registra **72 tarefas**: as 4 que faltam são de classe que a suíte desliga
+(2 com `rede.media.migration.enabled=false`, 1 com `rede.media.dimensions.backfill.enabled=false`,
+1 com `study-pairs.reminder-cron=-`). A contagem de decisão é provada por
+[`CatalogoDeAgendamentoTests`](../src/test/java/com/socialcoisa/rede/shared/scheduling/CatalogoDeAgendamentoTests.java),
+que lê a fonte; a de contexto, por `ScheduledPoolsTests`.
 
 ## Catálogo
 
@@ -131,7 +136,9 @@ executor já prontos.
 
 ## Leitura em produção
 
-- O log de boot mostra `agendamento por criticidade: {entrega=15, moderacao=10, manutencao=47}`.
+- O log de boot mostra `agendamento por criticidade: {entrega=15, moderacao=10, manutencao=51}` no
+  contexto completo (as três casas do catálogo de decisão). No contexto de teste, com 72 tarefas
+  registradas, a soma cai para 72 — o log mostra o que o contexto ligou, não o catálogo inteiro.
 - A thread de um job lento aparece no log estruturado com o prefixo do agendador. Enquanto a divisão
   não está ligada, o prefixo é sempre `rede-sched-`; depois, `rede-sched-entrega-*`,
   `rede-sched-moderacao-*` e `rede-sched-manutencao-*`.

@@ -49,7 +49,8 @@ public final class ClassificacaoDeAgendamento {
 	 */
 	public static String poolDe(org.springframework.scheduling.config.Task tarefa) {
 		Optional<String> classe = classeNoNome(String.valueOf(tarefa));
-		return classe.map(PoolDeAgendamento::poolDaClasse).orElse(PoolDeAgendamento.MANUTENCAO);
+		// Classe interna (`Foo$Bar`) conta no pool de `Foo`: o `$` não muda a criticidade.
+		return classe.map(PoolDeAgendamento::poolDaClasseDeJob).orElse(PoolDeAgendamento.MANUTENCAO);
 	}
 
 	/** Mapa método `classe.metodo` → pool, para o log de boot e o teste de catálogo. */
