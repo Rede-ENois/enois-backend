@@ -110,6 +110,9 @@ do pod. É para conferir na hora, depois de uma mudança, sem esperar a raspagem
   `minutos` (1 a 1440, só validação).
 - Os percentis são estimados dos buckets do histograma — a mesma conta do `histogram_quantile`. O
   número é para achar a rota lenta, não para relatório de contrato.
+- **Rota sem régua de buckets diz "não medido" (`-1`), nunca `0`.** A linha vale menos que qualquer
+  medida na ordenação e cai para o fim, mesmo com o maior `max` da tabela: o p99 é a chave da lista,
+  e usar o `max` da linha não medida para ordenar colocaria no topo justamente o que ninguém mediu.
 
 ## O que é medido e o que não é
 
