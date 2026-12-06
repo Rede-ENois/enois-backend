@@ -51,7 +51,7 @@ Nenhuma classe acima de 800 linhas, nenhuma rota acima de 600.
 | --- | --- | --- |
 | `S3GatewayController` | 2.509 | em andamento |
 | `StorageCatalogService` | 1.789 | aguardando |
-| `JobContractController` | 1.275 | aguardando |
+| `JobContractController` | 1.142 → `JobController` 808 + `JobApplicationController` 338 | em andamento |
 | `GetFeedService` | 961 | aguardando |
 | `routes/feed.tsx` | 1.973 | aguardando (front, exige views no design system) |
 
