@@ -30,6 +30,17 @@ public class HoneypotGuard {
 
 	private static final Logger LOG = LoggerFactory.getLogger(HoneypotGuard.class);
 
+	/** O nome do campo-armadilha: o mesmo no cadastro, no post, no comentário e em toda escrita. */
+	public static final String FIELD = "website";
+
+	/**
+	 * Marca posta no pedido pelo {@code DecoyBodyFilter} quando o JSON da escrita traz o
+	 * {@link #FIELD} preenchido. O {@code WriteRouteInterceptor} decide com ela: a rota bane, e
+	 * só deixa a escrita seguir nas rotas que fazem parte do fluxo de gente (post, comentário,
+	 * cadastro e o site da empresa); nas outras não grava nada e devolve sucesso falso.
+	 */
+	public static final String DECOY_ATTRIBUTE = "rede.decoy.filled";
+
 	private final SanctionService sanctions;
 	private final SanctionRepository sanctionRepository;
 	private final AuthSessionRepository sessions;
