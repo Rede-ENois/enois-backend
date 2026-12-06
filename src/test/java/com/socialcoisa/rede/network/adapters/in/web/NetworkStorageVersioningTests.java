@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.socialcoisa.rede.network.application.StorageCatalogService;
+import com.socialcoisa.rede.network.application.StorageVersionService;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NodeProfile;
 import com.socialcoisa.rede.network.domain.NodeStatus;
@@ -57,6 +58,9 @@ class NetworkStorageVersioningTests {
 
 	@Autowired
 	private StorageCatalogService storage;
+
+	@Autowired
+	private StorageVersionService versions;
 
 	private TestAuthHelper auth;
 	private String admin;
@@ -162,7 +166,7 @@ class NetworkStorageVersioningTests {
 		assertThat(current.version()).isEqualTo(3L);
 		// O conteúdo restaurado é o da v1, e a v2 continua no histórico marcada como substituída.
 		assertThat(current.sha256()).isEqualTo(v1.sha256());
-		assertThat(storage.versions(bucket, "e.jpg")).extracting(StorageObject::id).contains(v1.id(), v2.id(),
+		assertThat(versions.versions(bucket, "e.jpg")).extracting(StorageObject::id).contains(v1.id(), v2.id(),
 			current.id());
 	}
 

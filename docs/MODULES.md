@@ -793,20 +793,18 @@ Implementa: `CreateMediaUploadUseCase`, `GetMediaAssetUseCase`, `GetMediaSummari
 |---|---|
 | `Job` | Entidade: id, title, company, logo, location, type, level, salary, skills, postedBy |
 
-### JobContractController
+### JobController / JobApplicationController
 
-**Arquivo**: `src/main/java/com/socialcoisa/rede/jobs/adapters/in/web/JobContractController.java`
+A superfície `/api/jobs/**` (antes num único `JobContractController`) é hoje dois arquivos, um por
+lado do contrato; os tipos de resposta ficam em `JobContractViews`.
 
-| Função | Rota |
-|---|---|
-| `create(...)` | POST /api/jobs |
-| `jobs(...)` | GET /api/jobs |
-| `job(...)` | GET /api/jobs/{jobId} |
-| `update(...)` | PUT /api/jobs/{jobId} |
-| `delete(...)` | DELETE /api/jobs/{jobId} |
-| `apply(...)` | POST /api/jobs/{jobId}/applications |
-| `save(...)` | POST /api/jobs/{jobId}/saves |
-| `removeSave(...)` | DELETE /api/jobs/{jobId}/saves |
+| Arquivo | Papel | Rota |
+|---|---|---|
+| `JobController` | a VAGA | POST /api/jobs, GET /api/jobs, GET/PUT/DELETE /api/jobs/{jobId}, /close, /reopen, /deadline, /mine, /saved, /companies, /platforms |
+| | vagas externas | POST /api/jobs/external, /external/mine, /external/{externalJobId}, /external/{externalJobId}/application, /external/applications/mine |
+| `JobApplicationController` | candidaturas | POST/GET /api/jobs/{jobId}/applications, /applications/mine, /applications, /draft, /{applicationId} (PATCH), /journey |
+| | entrevista | /api/jobs/{jobId}/applications/{applicationId}/interview |
+| | favoritas | POST/DELETE /api/jobs/{jobId}/saves |
 
 ### Processo seletivo (ATS)
 

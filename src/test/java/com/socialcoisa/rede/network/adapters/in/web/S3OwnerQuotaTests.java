@@ -122,8 +122,8 @@ class S3OwnerQuotaTests {
 		headers.put("x-amz-date", amzDate);
 		String signedHeaders = "host;x-amz-content-sha256;x-amz-date";
 		String uri = builder.buildRequest(null).getRequestURI();
-		String caminho = uri.startsWith(S3GatewayController.PREFIX)
-			? uri.substring(S3GatewayController.PREFIX.length()) : uri;
+		String caminho = uri.startsWith(S3GatewaySupport.PREFIX)
+			? uri.substring(S3GatewaySupport.PREFIX.length()) : uri;
 		var request = new SigV4Verifier.Request(builder.buildRequest(null).getMethod(), caminho, Map.of(), headers,
 			payloadHash);
 		var parsed = new SigV4Verifier.Parsed(accessKey, REGIAO, "s3", signedHeaders, "");

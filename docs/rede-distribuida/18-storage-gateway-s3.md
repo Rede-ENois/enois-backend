@@ -131,7 +131,7 @@ primeiro objeto (`created_by`). Conferir donagem antes da gravação recusaria o
 2. confere que **todo objeto vivo no bucket** é do dono da credencial;
 3. se houver um só de outra conta, a gravação é desfeita e a resposta é **403**.
 
-A desfeita (`S3GatewayController.desfazer`) não é lápide: `state = 'DELETED'` sai do `bucketsOf`, e
+A desfeita (`S3ObjectController.desfazer`) não é lápide: `state = 'DELETED'` sai do `bucketsOf`, e
 apagar por cima do último objeto de uma conta faria o bucket deixar de ser dela. São duas portas no
 catálogo:
 
