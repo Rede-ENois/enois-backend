@@ -27,10 +27,15 @@ final class LinkedinProfileBuilder {
 	private static final int MAX_EMAIL_LENGTH = 254;
 	private static final int MAX_TEXTO_CHARS = 120_000;
 
+	// ReDoS: as versões anteriores tinham `\\s*` dos dois lados do separador e `.+` no fim, o que
+	// admite backtracking exponencial sobre uma linha longa (o texto vem do ZIP que a pessoa sobe).
+	// Aqui a âncora divide: o lado esquerdo é limitado e o `.*` final não tem quantificador aninhado.
 	private static final java.util.regex.Pattern FAIXA_MESES = java.util.regex.Pattern
-		.compile("(?i)^(\\p{L}{3,12}\\.?\\s*(?:de\\s*)?\\d{4})\\s*[-–—]\\s*(.+)$");
+		.compile("(?i)^\\s*(\\p{L}{3,12}\\.?(?:\\s+de)?\\s+\\d{4})\\s*[-–—]\\s*(.*)$");
 	private static final java.util.regex.Pattern FAIXA_ANOS = java.util.regex.Pattern
-		.compile("^(\\d{4})\\s*[-–—]\\s*(\\d{4}|.+)$");
+		.compile("^(\\d{4})\\s*[-–—]\\s*(\\d{4}|.*)$");
+	private static final java.util.regex.Pattern LINHA_DE_LOCAL = java.util.regex.Pattern
+		.compile("[\\p{L}\\p{M}' .,-]+");
 	private static final java.util.regex.Pattern EMITIDO = java.util.regex.Pattern
 		.compile("(?i)^(?:emitido em|issued)\\s+(.+)$");
 
@@ -641,6 +646,12 @@ final class LinkedinProfileBuilder {
 
 	/** "São Paulo, Brasil" e afins: poucas palavras, sem dígitos, com vírgula — nunca descrição. */
 	private boolean pareceLocal(String linha) {
-		return linha.matches("[\\p{L}\\p{M}' .,-]{2,60}") && !linha.matches(".*\\d.*") && linha.contains(", ");
+		// Sem `matches` sobre o texto inteiro: a classe de caracteres com `{2,60}` sobre entrada
+		// longa é o outro ponto que o CodeQL marca (polynomial-redos). Aqui a linha é CURTA por
+		// construção e a checagem é por caracteres.
+		return linha.length() >= 2 && linha.length() <= 60
+			&& LINHA_DE_LOCAL.matcher(linha).matches()
+			&& !linha.chars().anyMatch(Character::isDigit)
+			&& linha.contains(", ");
 	}
 }
