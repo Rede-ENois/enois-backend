@@ -486,7 +486,7 @@ agrupamento e histórico de resolução. O caminho foi em quatro passos, cada um
    nenhum nó capaz — o alerta é da rede (`nodeId` nulo).
 3. **A causa da degradação (173).** `NETWORK_DIVERGED` e `NETWORK_CAPTURE_NOT_READY`, com a mesma conta
    do modo (`NetworkHealth`). Cada alerta carrega `severity` de 0 a 4 e a lista ordena por ela.
-4. **O histórico de resolução (174).** `network_alert_history` (V394) deduplica por `código:sujeito`,
+4. **O histórico de resolução (174).** `network_alert_history` (V395) deduplica por `código:sujeito`,
    agrupa por sujeito e guarda a resolução: humana (`resolved_by` = quem, `resolution_note` = por quê,
    auditada como `NETWORK_ALERT_RESOLVED`) ou medida (`auto: sem reaparecer`, depois de
    `rede.network.alert-history.gone-cycles` varreduras seguidas sem vê-lo). Rotas:
