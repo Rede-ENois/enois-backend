@@ -31,3 +31,6 @@ dump_rede.sql
 *.dump.sql
 dumps/
 backup_*.sql*
+
+# Eventos da camada de deception (rede.deception.diretorio): registro local, não versionado.
+data/
