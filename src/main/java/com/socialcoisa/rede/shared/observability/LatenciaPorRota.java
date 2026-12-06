@@ -77,9 +77,14 @@ public class LatenciaPorRota {
 		return List.copyOf(linhas.size() > teto ? linhas.subList(0, teto) : linhas);
 	}
 
-	/** Sem amostra, `max` é 0: a linha cai para o fim em vez de encabeçar por um -1. */
-	private static double p99Comparavel(RotaDaJanela linha) {
-		return linha.p99Ms() < 0 ? linha.maxMs() : linha.p99Ms();
+	/**
+	 * A chave da ordenação. Sem percentil a linha vale MENOS que qualquer medida — e o `max` dela
+	 * não entra: uma rota de 9 s sem histograma encabeçaria a lista por ter o maior máximo, e o
+	 * operador olharia primeiro para o que ninguém mediu. Antes de usar o `max` aqui, o número -1
+	 * fazia a linha mediana com mega de 8 s encabeçar a fila.
+	 */
+	static double p99Comparavel(RotaDaJanela linha) {
+		return linha.p99Ms() < 0 ? Double.NEGATIVE_INFINITY : linha.p99Ms();
 	}
 
 	private static double percentil(long contagem, Regua regua, double alvo) {

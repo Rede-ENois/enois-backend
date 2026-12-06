@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.scheduling.config.FixedDelayTask;
 import org.springframework.scheduling.config.FixedRateTask;
@@ -14,7 +15,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 /**
  * O catálogo dos {@code @Scheduled} continua completo depois da configuração de pool.
  *
- * <p>O número de decisão é outro teste ({@code CatalogoDeAgendamentoTests}: 76 anotações, da fonte).
+ * <p>O número de decisão é outro teste ({@code CatalogoDeAgendamentoTests}: 77 anotações, da fonte).
  * Aqui se prova o comportamento: o contexto registra 72 tarefas — as 4 de classe que a suíte desliga
  * (2 com {@code rede.media.migration.enabled=false}, 1 com {@code rede.media.dimensions.backfill.enabled=false},
  * 1 com {@code study-pairs.reminder-cron=-}) — e toda tarefa registrada tem pool no catálogo, sem cair
@@ -32,7 +33,10 @@ class ScheduledPoolsTests {
 	@Autowired
 	private java.util.List<ScheduledTaskHolder> holders;
 
+	// Por nome: o executor de manutenção divide o tipo ThreadPoolTaskScheduler com o agendador do
+	// Boot, e é justamente a convivência dos dois que se prova aqui.
 	@Autowired
+	@Qualifier("agendadorManutencao")
 	private ThreadPoolTaskScheduler agendadorManutencao;
 
 	@Test

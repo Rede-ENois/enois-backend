@@ -24,8 +24,8 @@ import java.util.Map;
  * usuário notar.</li>
  * </ul>
  *
- * <p>A tabela abaixo é o catálogo do que existe hoje: 76 anotações em 67 classes — 15 na entrega, 10
- * na moderação e 51 na manutenção. O executor por pool é a etapa seguinte: o critério, a classificação
+ * <p>A tabela abaixo é o catálogo do que existe hoje: 77 anotações em 68 classes — 15 na entrega, 10
+ * na moderação e 52 na manutenção. O executor por pool é a etapa seguinte: o critério, a classificação
  * da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de manutenção já existem; a troca
  * dos {@code @Scheduled} de pool não está ligada nesta entrega e está registrada em
  * {@code docs/SCHEDULING.md}.</p>
@@ -64,7 +64,7 @@ public final class PoolDeAgendamento {
 		"EdgeCacheWorker", "NetworkSchedulerWorker", "NodeHealthWorker", "NodeUptimeService", "StandbySyncWorker",
 		"StorageMultipartSweeper", "StorageOperationMetricsWorker", "StorageReplicationWorker", "CommunityApologyWorker",
 		"WeeklyDigestDeliveryRetentionWorker", "WeeklyDigestService", "EmailLogRetentionWorker", "PapoRetoWorker",
-		"ReputationRefreshWorker", "AuditLogRetentionWorker", "OutboxRetentionWorker", "PanicModeService",
+		"ReputationRefreshWorker", "AuditLogRetentionWorker", "NetworkAlertHistoryService", "OutboxRetentionWorker", "PanicModeService",
 		"StudyPairReminderScheduler", "TermometroWorker", "WrappedWorker");
 
 	private static final Map<String, List<String>> POR_POOL = Map.of(ENTREGA, ENTREGA_CLASSES, MODERACAO,

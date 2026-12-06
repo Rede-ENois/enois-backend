@@ -69,7 +69,7 @@ class PoolDeAgendamentoTests {
 	void o_executor_de_manutencao_sobe_com_a_thread_da_manutencao() {
 		var propriedades = new org.springframework.boot.autoconfigure.task.TaskSchedulingProperties();
 		propriedades.setThreadNamePrefix("rede-sched-");
-		var agendador = new SchedulePoolsConfig()
+		var agendador = (org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler) new SchedulePoolsConfig()
 			.agendadorManutencao(new org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder(), propriedades);
 		try {
 			agendador.initialize();
