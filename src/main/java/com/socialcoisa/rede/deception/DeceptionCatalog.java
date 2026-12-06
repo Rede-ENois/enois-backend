@@ -1,5 +1,7 @@
 package com.socialcoisa.rede.deception;
 
+import com.socialcoisa.rede.shared.web.LegacyPack;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -26,8 +28,9 @@ public final class DeceptionCatalog {
 				<!doctype html><html><head><title>Administração</title></head><body>
 				<h1>Administração</h1>
 				<p>Acesso restrito. Sessão expirada ou credencial ausente.</p>
-				<form method="post" action="./login"><label>Usuário</label><input name="u">\
-				<label>Senha</label><input name="p" type="password"><button>Entrar</button></form>
+				<!-- Formulário inerte: sem campo de senha e sem ação. Nada é enviado nem aceito. -->
+				<form method="get" action="#"><label>Usuário</label><input name="u" autocomplete="off">\
+				<button type="button">Entrar</button></form>
 				<p id="ambiente">Ambiente monitorado: toda tentativa é registrada.</p>
 				</body></html>""");
 		decoy("internal", "application/json",
@@ -78,6 +81,18 @@ public final class DeceptionCatalog {
 	 * O decoy para um caminho depois do basePath (sem barras nas pontas), ou null quando o caminho
 	 * não é um decoy. Subcaminhos do Actuator simulam o mesmo painel do pai.
 	 */
+	/** O decoy para um caminho da raiz que o pacote legado embutido já responde, ou null. */
+	public static Decoy legado(String caminho) {
+		LegacyPack.Entrega entrega = LegacyPack.entrega(caminho);
+		if (entrega == null) {
+			return null;
+		}
+		// O id é a família do pacote (exato ou @admin), não o caminho: uma família chamada "login"
+		// não pode reescrever o id do decoy em /deception/admin. O caminho vai no evento.
+		String familia = LegacyPack.familia(caminho);
+		return new Decoy(familia == null ? "legacy" : familia, entrega.tipo(), entrega.corpo());
+	}
+
 	public static Decoy lookup(String caminho) {
 		String limpo = caminho.replaceAll("^/+", "").replaceAll("/+$", "").toLowerCase(Locale.ROOT);
 		String ponta = limpo.substring(limpo.lastIndexOf('/') + 1);
