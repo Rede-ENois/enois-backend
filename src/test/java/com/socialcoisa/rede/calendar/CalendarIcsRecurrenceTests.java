@@ -74,8 +74,10 @@ class CalendarIcsRecurrenceTests {
 
 		assertThat(result.created()).isEqualTo(1);
 		Instant founderStart = Instant.parse("2026-12-01T22:00:00Z");
-		List<CalendarEntry> imported = entries.findInWindow(owner, null, founderStart,
-			STARTS_AT.plus(Duration.ofDays(90)));
+		// O arquivo começa numa data fixa: a janela vai até onde o relógio da importação andou, mais
+		// o horizonte — medir a partir de `STARTS_AT` foi o que fez este teste depender do dia.
+		Instant windowEnd = Instant.now().plus(Duration.ofDays(CalendarRecurrence.HORIZON_DAYS));
+		List<CalendarEntry> imported = entries.findInWindow(owner, null, founderStart, windowEnd);
 		String seriesId = imported.get(0).seriesId();
 		assertThat(seriesId).isNotNull();
 		// Todas as irmãs compartilham a série e se afastam de 7 dias da fundadora...
@@ -89,7 +91,37 @@ class CalendarIcsRecurrenceTests {
 		assertThat(imported.stream().filter(CalendarEntry::tail).count()).isEqualTo(1);
 		CalendarEntry tail = imported.stream().filter(CalendarEntry::tail).findFirst().orElseThrow();
 		assertThat(tail.startsAt()).isAfter(Instant.now());
-		assertThat(tail.startsAt()).isBeforeOrEqualTo(Instant.now().plus(Duration.ofDays(90)));
+		assertThat(tail.startsAt()).isBeforeOrEqualTo(windowEnd);
+	}
+
+	/**
+	 * A exclusão no meio da série não deixa a marca de ponta para trás (#1253): a ponta é a última
+	 * ocorrência criada, e o worker a estende a partir dela.
+	 */
+	@Test
+	void theTailIsTheLastOccurrenceAfterAMiddleExclusion() {
+		String owner = owner();
+		String ics = """
+			BEGIN:VCALENDAR\r
+			BEGIN:VEVENT\r
+			UID:semanal-excluida\r
+			DTSTART;TZID=America/Sao_Paulo:20261201T190000\r
+			DTEND;TZID=America/Sao_Paulo:20261201T200000\r
+			SUMMARY:Aula com falha\r
+			RRULE:FREQ=WEEKLY;INTERVAL=1\r
+			EXDATE;TZID=America/Sao_Paulo:20261215T190000\r
+			END:VEVENT\r
+			END:VCALENDAR\r
+			""";
+
+		service.importCalendar(owner, stream(ics), null);
+
+		List<CalendarEntry> imported = entries.findInWindow(owner, null, STARTS_AT,
+			Instant.now().plus(Duration.ofDays(CalendarRecurrence.HORIZON_DAYS)));
+		assertThat(imported).hasSizeGreaterThan(2);
+		List<CalendarEntry> tails = imported.stream().filter(CalendarEntry::tail).toList();
+		assertThat(tails).hasSize(1);
+		assertThat(tails.get(0).startsAt()).isEqualTo(imported.get(imported.size() - 1).startsAt());
 	}
 
 	@Test

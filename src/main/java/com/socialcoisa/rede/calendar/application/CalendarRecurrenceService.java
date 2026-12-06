@@ -292,7 +292,12 @@ public class CalendarRecurrenceService {
 			Instant next = cursor;
 			cursor = recurrence.nextStart(next, founder.zone(), anchorDay);
 			remaining--;
-			if (excluded.contains(next) || entries.findBySeriesAndStart(seriesId, next).isPresent()) {
+			// A excluída conta no `COUNT` do arquivo, mas não vira ocorrência nem passa a ser a
+			// ponta: um buraco no meio da série não pode deixar a marca para trás.
+			if (excluded.contains(next)) {
+				continue;
+			}
+			if (entries.findBySeriesAndStart(seriesId, next).isPresent()) {
 				continue;
 			}
 			CalendarEntry occurrence = CalendarEntry.create(nextId(), founder.ownerId(), founder.scope(),
