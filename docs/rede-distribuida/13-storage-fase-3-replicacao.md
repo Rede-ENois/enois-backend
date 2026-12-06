@@ -134,6 +134,15 @@ Provas: `StorageScrubberReadBackTests` 4 e `NetworkStorageReplicationTests` 7 (1
 admin). Mutações: aceitar divergência, comparar só o tamanho e ignorar corpo ausente — cada uma
 derruba exatamente um teste.
 
+**O evento de divergência fica na auditoria, e o que ele permite afirmar é isso — nada mais.**
+Cada rodada com divergência grava `STORAGE_SCRUB_DIVERGENT` em `audit_logs` (`target_id` = bucket ou
+`*`, `metadata` `{"copies":N,"at":…}`), aproveitando o índice por `target_id`. Ele é um **evento**, não
+um estado: uma cópia corrigida pelo healing **não apaga** o registro, e por isso a consulta honesta
+sobre ele é "houve divergência na janela N", nunca "há divergência agora". Quem quiser o estado pede
+`/storage/scrub?readBodies=true` — que relê o disco e responde agora. Não há alerta no painel da rede
+construído sobre esse evento hoje; um que o fizesse teria de dizer o que é (histórico) e carregar a
+janela escolhida, para não afirmar divergência viva com base em uma linha antiga.
+
 ## 5.1 Healing: a lacuna que a varredura aponta tem quem a feche
 
 Até aqui a varredura **apontava** a lacuna e nada a fechava. O defeito era de distância entre dois
