@@ -73,6 +73,7 @@ class StorageCatalogServiceTests {
 	private AuditTrail audit;
 	private NetworkNodeRepository nodes;
 	private StorageCatalogService service;
+	private StorageReplicationService replication;
 
 	@BeforeEach
 	void setUp() {
@@ -82,6 +83,14 @@ class StorageCatalogServiceTests {
 		when(nodes.findCandidates(any(), anyInt())).thenReturn(List.of());
 		service = new StorageCatalogService(catalog, audit, Clock.fixed(NOW, ZoneOffset.UTC), 10_000,
 			root.toString(), placement(1), null);
+		replication = new StorageReplicationService(service, catalog, service.ownerQuota(), audit,
+			Clock.fixed(NOW, ZoneOffset.UTC));
+	}
+
+	/** A colocação na rede sobre o catálogo dado — mesma régua de teto, mesma chave do corpo. */
+	private StorageReplicationService replicationOn(StorageCatalogService catalogo) {
+		return new StorageReplicationService(catalogo, catalog, catalogo.ownerQuota(), audit,
+			Clock.fixed(NOW, ZoneOffset.UTC));
 	}
 
 	/** O serviço de colocação com o número de cópias dado; por padrão, uma só (o Control Plane). */
@@ -128,7 +137,7 @@ class StorageCatalogServiceTests {
 		long declaradoMb = 1_500_000L;
 		NetworkNode vazio = storageNodeCedendo(declaradoMb, declaradoMb - 10);
 
-		assertThatThrownBy(() -> service.store(vazio, object.id(), new ByteArrayInputStream(body("abc"))))
+		assertThatThrownBy(() -> replication.store(vazio, object.id(), new ByteArrayInputStream(body("abc"))))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("cedeu " + declaradoMb)
 			.hasMessageContaining("ja ocupa " + (declaradoMb - 10));
@@ -140,7 +149,7 @@ class StorageCatalogServiceTests {
 	void folga_cedida_no_piso_ainda_recebe_o_corpo() throws Exception {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 
-		service.store(storageNodeCedendo(102400L, 102400L - StorageCatalogService.MIN_DISK_FREE_MB), object.id(),
+		replication.store(storageNodeCedendo(102400L, 102400L - StorageCatalogService.MIN_DISK_FREE_MB), object.id(),
 			new ByteArrayInputStream(body("abc")));
 
 		assertThat(catalog.findById(object.id()).orElseThrow().servable()).isTrue();
@@ -159,7 +168,7 @@ class StorageCatalogServiceTests {
 		catalog.savePlacement(new StoragePlacement(object.id(), 0, "nd_store", 10 * 1024 * 1024L, "abc",
 			StoragePlacement.State.OK, Instant.now()));
 
-		assertThatThrownBy(() -> service.store(storageNodeCedendo(102400L, 102400L),
+		assertThatThrownBy(() -> replication.store(storageNodeCedendo(102400L, 102400L),
 			object.id(), new ByteArrayInputStream(body("abc"))))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("ja ocupa 102400");
@@ -170,7 +179,7 @@ class StorageCatalogServiceTests {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 		NetworkNode apertado = storageNode(StorageCatalogService.MIN_DISK_FREE_MB - 1);
 
-		assertThatThrownBy(() -> service.store(apertado, object.id(), new ByteArrayInputStream(body("abc"))))
+		assertThatThrownBy(() -> replication.store(apertado, object.id(), new ByteArrayInputStream(body("abc"))))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("livres");
 		// Recusar ANTES de escrever: sem corpo no disco e sem colocação que diga que gravou.
@@ -183,7 +192,7 @@ class StorageCatalogServiceTests {
 	void no_exatamente_no_piso_ainda_recebe_o_corpo() throws Exception {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 
-		service.store(storageNode(StorageCatalogService.MIN_DISK_FREE_MB), object.id(),
+		replication.store(storageNode(StorageCatalogService.MIN_DISK_FREE_MB), object.id(),
 			new ByteArrayInputStream(body("abc")));
 
 		assertThat(catalog.findById(object.id()).orElseThrow().servable()).isTrue();
@@ -196,7 +205,7 @@ class StorageCatalogServiceTests {
 		// null = "não reportou" (runtime anterior a V321). Não medir não é estar sem espaço: recusar
 		// aqui tiraria todo nó não atualizado do caminho de escrita por falta de informação, não por
 		// indisponibilidade — e o disco real poderia estar com terabytes livres.
-		service.store(storageNode((Long) null), object.id(), new ByteArrayInputStream(body("abc")));
+		replication.store(storageNode((Long) null), object.id(), new ByteArrayInputStream(body("abc")));
 
 		assertThat(catalog.findById(object.id()).orElseThrow().servable()).isTrue();
 	}
@@ -206,7 +215,7 @@ class StorageCatalogServiceTests {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 		byte[] content = body("conteudo do arquivo");
 
-		StorageCatalogService.Stored stored = service.store(storageNode(), object.id(),
+		StorageCatalogService.Stored stored = replication.store(storageNode(), object.id(),
 			new ByteArrayInputStream(content));
 
 		assertThat(stored.bytes()).isEqualTo(content.length);
@@ -224,7 +233,7 @@ class StorageCatalogServiceTests {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 		byte[] content = body("abc");
 
-		service.store(storageNode(), object.id(), new ByteArrayInputStream(content));
+		replication.store(storageNode(), object.id(), new ByteArrayInputStream(content));
 
 		List<StoragePlacement> placements = service.location(object.id());
 		assertThat(placements).hasSize(1);
@@ -249,7 +258,8 @@ class StorageCatalogServiceTests {
 			10_000, root.toString(), java.util.Base64.getEncoder().encodeToString(chaveMestra()), placement(1), null);
 		StorageObject object = cifrado.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
 
-		StorageCatalogService.Stored stored = cifrado.store(storageNode(), object.id(), new ByteArrayInputStream(content));
+		StorageCatalogService.Stored stored = replicationOn(cifrado).store(storageNode(), object.id(),
+			new ByteArrayInputStream(content));
 
 		byte[] noDisco = Files.readAllBytes(cifrado.bodyPath(object.id()));
 		assertThat(new String(noDisco, StandardCharsets.ISO_8859_1)).doesNotContain("dado do participante");
@@ -269,7 +279,7 @@ class StorageCatalogServiceTests {
 	void corpo_em_claro_gravado_antes_da_chave_continua_baixando() throws Exception {
 		byte[] content = body("gravado antes do envelope");
 		StorageObject object = service.beginUpload("user_1", "fotos", "velho.jpg", "image/jpeg");
-		service.store(storageNode(), object.id(), new ByteArrayInputStream(content));
+		replication.store(storageNode(), object.id(), new ByteArrayInputStream(content));
 
 		StorageCatalogService comEnvelope = new StorageCatalogService(catalog, audit,
 			Clock.fixed(NOW, ZoneOffset.UTC), 10_000, root.toString(),
@@ -287,7 +297,7 @@ class StorageCatalogServiceTests {
 		StorageCatalogService cifrado = new StorageCatalogService(catalog, audit, Clock.fixed(NOW, ZoneOffset.UTC),
 			10_000, root.toString(), java.util.Base64.getEncoder().encodeToString(chaveMestra()), placement(1), null);
 		StorageObject object = cifrado.beginUpload("user_1", "fotos", "corta.jpg", "image/jpeg");
-		cifrado.store(storageNode(), object.id(), new ByteArrayInputStream(content));
+		replicationOn(cifrado).store(storageNode(), object.id(), new ByteArrayInputStream(content));
 		Path arquivo = cifrado.bodyPath(object.id());
 		// Truncado no meio do corpo, não no cabeçalho: cortar só o cabeçalho deixaria o arquivo no
 		// formato do NodeBodyStore, que este caminho lê como corpo legado — outro bug, outro teste.
@@ -313,7 +323,7 @@ class StorageCatalogServiceTests {
 			Set.of(NodeProfile.NODE_API), "sa-east-1", "BR", "1.0.0", null, 2, 4096, 10240, 100, null, null, null,
 			null, 0, null, null);
 
-		assertThatThrownBy(() -> service.store(semPerfil, object.id(), new ByteArrayInputStream(body("x"))))
+		assertThatThrownBy(() -> replication.store(semPerfil, object.id(), new ByteArrayInputStream(body("x"))))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("perfil de armazenamento");
 		assertThat(catalog.findById(object.id()).orElseThrow().state()).isEqualTo(StorageObjectState.PENDING);
@@ -323,7 +333,7 @@ class StorageCatalogServiceTests {
 	void corpo_vazio_nao_vira_objeto_armazenado() {
 		StorageObject object = service.beginUpload("user_1", "fotos", "vazio.bin", null);
 
-		assertThatThrownBy(() -> service.store(storageNode(), object.id(), new ByteArrayInputStream(new byte[0])))
+		assertThatThrownBy(() -> replication.store(storageNode(), object.id(), new ByteArrayInputStream(new byte[0])))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("vazio");
 		assertThat(catalog.findById(object.id()).orElseThrow().servable()).isFalse();
@@ -335,7 +345,7 @@ class StorageCatalogServiceTests {
 			Clock.fixed(NOW, ZoneOffset.UTC), 4, root.toString(), placement(1), null);
 		StorageObject object = pequeno.beginUpload("user_1", "fotos", "grande.bin", null);
 
-		assertThatThrownBy(() -> pequeno.store(storageNode(), object.id(),
+		assertThatThrownBy(() -> replicationOn(pequeno).store(storageNode(), object.id(),
 			new ByteArrayInputStream(body("maior que o teto"))))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("teto");
@@ -354,7 +364,7 @@ class StorageCatalogServiceTests {
 	@Test
 	void depois_da_lapide_o_upload_novo_nao_ressuscita_o_objeto() {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato.jpg", "image/jpeg");
-		service.store(storageNode(), object.id(), new ByteArrayInputStream(body("v1")));
+		replication.store(storageNode(), object.id(), new ByteArrayInputStream(body("v1")));
 		service.delete("user_1", "fotos", "gato.jpg");
 
 		// Antes: o upload pela chave lapidada respondia 409 "removida". Agora: a chave é um objeto
