@@ -72,12 +72,17 @@ class LatenciaAdminControllerTests {
 	@Test
 	void admin_recebe_as_rotas_sem_id_nem_nome_de_perfil() throws Exception {
 		String token = sessao(true);
-		// Duas leituras que passam pelo registry real: uma com id de post, outra com nome de perfil.
+		// O registry do contexto é COMPARTILHADO por toda a base de teste e acumula muitas rotas: um
+		// recorte de 40 linhas (mesmo o máximo) pode ser todo de cenários anteriores, e as duas
+		// leituras deste caso não apareceriam. O painel aceita filtro de rota — é ele que prova o
+		// que aqui importa (os rótulos normalizados) sem depender de quanto já rodou antes.
 		mockMvc.perform(get("/feed/posts/post_latencia0001"));
-		mockMvc.perform(get("/users/" + "lat" + UUID.randomUUID().toString().replace("-", "").substring(0, 8)));
+		String nomeDePerfil = "lat" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+		mockMvc.perform(get("/users/" + nomeDePerfil));
 
 		String corpo = mockMvc
-			.perform(get("/admin/monitoring/latency").param("limite", "40")
+			.perform(get("/admin/monitoring/latency")
+				.param("rota", "/users/")
 				.header("X-Session-Token", token))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.janelaMinutos").isNumber())
@@ -85,11 +90,23 @@ class LatenciaAdminControllerTests {
 			.getResponse()
 			.getContentAsString();
 
-		// O rótulo pode ser o template do handler (`{postId}`, que o MVC já resolveu) ou o nosso
-		// (`{id}` quando a recusa acontece antes do MVC). O que não pode aparecer é o id ou o nome.
-		assertThat(corpo).containsPattern("/feed/posts/\\{(id|postId)}");
-		assertThat(corpo).contains("/users/{username}");
-		assertThat(corpo).doesNotContain("post_latencia0001");
+		// O rótulo pode ser o template do handler (`{username}`) ou o nosso (`{usuario}`): o que não
+		// pode aparecer é o nome de perfil cru. Aceitar os dois é o contrato — um teste que exigisse
+		// só um deles acusaria a normalização correta de errada.
+		assertThat(corpo).containsPattern("/users/\\{(usuario|username)}");
+		assertThat(corpo).doesNotContain(nomeDePerfil);
+
+		// O post segue o mesmo contrato: template do handler (`{postId}`) ou o nosso (`{id}`), e
+		// nunca o id cru. Filtrado pelo prefixo, o recorte não depende do resto da base.
+		String doPost = mockMvc
+			.perform(get("/admin/monitoring/latency").param("rota", "/feed/posts")
+				.header("X-Session-Token", token))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		assertThat(doPost).containsPattern("/feed/posts/\\{(id|postId)}");
+		assertThat(doPost).doesNotContain("post_latencia0001");
 	}
 
 	@Test
