@@ -73,6 +73,10 @@ class NetworkModesTests {
 		// passariam a medir o cenário alheio, na ordem em que a suíte rodou.
 		jdbc.update("delete from network_content_snapshots where divergence_reason is not null");
 		jdbc.update("delete from network_state");
+		// O histórico de alertas é estado GLOBAL medido por varredura: deixado por outro caso desta
+		// classe, ele apareceria nos abertos do caso do histórico (o `open` é da rede, não do nó).
+		jdbc.update("delete from network_alert_history");
+		jdbc.update("delete from network_alert_scan");
 		jdbc.update("delete from network_node_keys");
 		jdbc.update("delete from network_provision_tokens");
 		jdbc.update("delete from network_nodes");
