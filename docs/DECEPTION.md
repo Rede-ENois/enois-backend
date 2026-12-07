@@ -21,10 +21,9 @@ Servida por `DeceptionFilter` (ordem `HIGHEST_PRECEDENCE + 3`: depois da observa
   `base-path` nunca são tratados como legado.
 - **Nada mais muda**: a camada só serve caminhos que ela classifica. Caminho comum segue para o
   aplicativo, com o 404 dele — a camada **não** transforma todos os 404 em 200.
-- **Escrita em decoy**: GET é o único método servido nos decoys modernos; POST/PUT/PATCH/DELETE
-  recebe 405, o corpo é registrado como evidência e nada é executado. A escrita num decoy legado
-  segue para o aplicativo e cai no `WriteRouteInterceptor`: sem sessão, 401 — a mesma regra de
-  qualquer escrita real.
+- **Escrita em decoy**: GET é o único método servido em qualquer decoy; POST/PUT/PATCH/DELETE
+  recebe 405 e nada é executado — a requisição não segue para o aplicativo. Num decoy moderno o
+  corpo é registrado como evidência; no legado não.
 
 ## Experimento de payload (LLM trap)
 
@@ -57,9 +56,11 @@ registrados.
 - **Marca do operador sem reescrever histórico**: a marca é anexada como emenda no fim do arquivo
   (`{"emenda":"marca","id":…,"falsoPositivo":…}`); a linha do evento nunca muda. A leitura aplica as
   emendas depois de ler tudo.
-- **Retenção e teto**: `retention` (padrão `P7D`) é aplicada na leitura do boot; ao podar, o arquivo é reescrito a partir do primeiro evento retido (só sai o que a retenção
-  mandou sair). O arquivo tem teto de 64 MB: acima disso os eventos continuam só em memória e um
-  aviso é registrado.
+- **Retenção e teto**: `retention` (padrão `P7D`) não roda no boot — um arquivo antigo continua
+  inteiro, o boot lê tudo e a memória guarda os `max-events` mais novos; a cadeia continua do último
+  evento do arquivo, nunca de um mais antigo. Ao podar, o arquivo é reescrito a partir do primeiro
+  evento retido (só sai o que a retenção mandou sair). O arquivo tem teto de 64 MB, checado também no
+  boot: acima disso os eventos continuam só em memória e um aviso é registrado.
 - **Tar-pit**: `atraso-ms` (padrão 120) espera antes de responder um decoy. Cada acesso segura uma
   thread do servidor por esse tempo; com varredura em volume isso consome threads do mesmo jeito
   que qualquer requisição lenta. O rate limit por origem é o teto que impede o custo de crescer;

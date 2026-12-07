@@ -275,6 +275,25 @@ class DeceptionFilterTests {
 	}
 
 	@Test
+	void cadeiaContinuaIntegraAoGravarDepoisDeUmaEmenda() throws Exception {
+		// A emenda vai para o fim do arquivo e não muda o hash do evento; o próximo evento encadeia no
+		// evento marcado, e a cadeia gravada fecha do começo ao fim.
+		Evento primeiro = eventos.registra(new DeceptionEvents.Contexto("10.6.0.1", "curl/8", "GET",
+			"/deception/backup", "backup", null, null, null, true, 0));
+		assertThat(eventos.marca(primeiro.id(), true)).isNotNull();
+		Evento segundo = eventos.registra(new DeceptionEvents.Contexto("10.6.0.1", "curl/8", "GET",
+			"/deception/config", null, null, null, null, true, 0));
+
+		List<String> linhas = Files.readAllLines(arquivoDeEventos());
+		int posEmenda = linhas.indexOf(
+			"{\"emenda\":\"marca\",\"id\":\"" + primeiro.id() + "\",\"falsoPositivo\":true}");
+		assertThat(posEmenda).isGreaterThanOrEqualTo(0);
+		Evento emDisco = json.readValue(linhas.get(posEmenda + 1), Evento.class);
+		assertThat(emDisco.id()).isEqualTo(segundo.id());
+		assertThat(DeceptionEvents.hashDe(emDisco, primeiro.hash())).isEqualTo(emDisco.hash());
+	}
+
+	@Test
 	void rotaRealAdminNaoEDecoy() throws Exception {
 		MvcResult resposta = mvc.perform(get("/admin/deception/events")
 			.header("User-Agent", "curl/8")).andReturn();
@@ -305,7 +324,9 @@ class DeceptionFilterTests {
 			java.time.Clock.fixed(java.time.Instant.parse("2026-12-06T00:00:00Z"), java.time.ZoneOffset.UTC),
 			json, proprio);
 		relidos.carrega();
-		assertThat(relidos.recentes(1000)).hasSize(Math.min(noArquivo, settings.maxEvents()));
+		// A memória guarda os mais novos: o arquivo inteiro é lido, e o teto de `max-events` corta a cabeça.
+		assertThat(relidos.recentes(1000)).hasSize(settings.maxEvents());
+		assertThat(relidos.recentes(1000).get(settings.maxEvents() - 1).id()).isEqualTo("ev_longa" + (noArquivo - 1));
 		String alvo = relidos.recentes(Math.min(noArquivo, settings.maxEvents())).get(0).id();
 		assertThat(relidos.marca(alvo, true)).isNotNull();
 		// A marca não reescreve o histórico: toda linha gravada continua no arquivo, mais a emenda.
@@ -329,13 +350,77 @@ class DeceptionFilterTests {
 		DeceptionEvents reiniciado = new DeceptionEvents(comCargaNoBoot(),
 			java.time.Clock.systemUTC(), json, proprio);
 		reiniciado.carrega();
-		// O arquivo inteiro entrou e as emendas valem: o mais novo volta marcado, e a contagem é a
-		// dos dois marcados que continuam na memória (a marca do mais antigo saiu com o teto).
-		List<Evento> recarregados = reiniciado.recentes(Math.min(noArquivo, settings.maxEvents()));
+		// O arquivo inteiro entrou e as emendas valem: o mais novo volta marcado e o mais antigo também
+		// — a memória guarda até `max-events`, e as duas marcas cabem nela.
+		List<Evento> recarregados = reiniciado.recentes(noArquivo);
 		assertThat(recarregados.get(recarregados.size() - 1).falsoPositivo()).isTrue();
+		assertThat(recarregados.get(0).id()).isEqualTo(alvo);
+		assertThat(recarregados.get(0).falsoPositivo()).isTrue();
 		assertThat(Files.readAllLines(proprio)).contains(
 			"{\"emenda\":\"marca\",\"id\":\"" + ultimo.id() + "\",\"falsoPositivo\":true}");
 		assertThat(reiniciado.falsosPositivos()).isEqualTo(2);
+	}
+
+	@Test
+	void cadeiaContinuaDoUltimoEventoFisicoDepoisDaRetencaoForaDoProcesso() throws Exception {
+		// O processo fica parado mais que a retenção: o arquivo guarda eventos antigos no meio. A carga
+		// não os descarta do arquivo, mas o próximo evento tem de encadear no ÚLTIMO do arquivo.
+		Path proprio = PASTA.resolve("retencao-fora.jsonl");
+		java.time.Instant antigo = java.time.Instant.parse("2026-10-01T10:00:00Z");
+		java.time.Instant novo = java.time.Instant.parse("2026-12-05T10:00:00Z");
+		StringBuilder texto = new StringBuilder();
+		String anterior = "";
+		int i = 0;
+		for (java.time.Instant at : List.of(antigo, antigo.plusSeconds(60), novo, novo.plusSeconds(60))) {
+			Evento base = new Evento("ev_ret" + i++, at, "10.5.0.1", "nuclei/3", "GET", "/deception/backup",
+				"backup", null, null, null, false, true, i, "");
+			anterior = DeceptionEvents.hashDe(base, anterior);
+			texto.append(json.writeValueAsString(new Evento(base.id(), base.at(), base.origem(), base.userAgent(),
+				base.metodo(), base.caminho(), base.decoy(), base.familia(), base.estrutura(), base.corpo(),
+				base.tentativaContraPayload(), base.automatizado(), base.sequencia(), anterior))).append('\n');
+		}
+		Files.createDirectories(proprio.getParent());
+		Files.writeString(proprio, texto);
+
+		DeceptionEvents relidos = new DeceptionEvents(comCargaNoBoot(),
+			java.time.Clock.fixed(java.time.Instant.parse("2026-12-06T00:00:00Z"), java.time.ZoneOffset.UTC),
+			json, proprio);
+		relidos.carrega();
+
+		// A retenção não roda na carga: evento vencido só sai quando alguém a chama.
+		assertThat(Files.readAllLines(proprio)).hasSize(4);
+		assertThat(relidos.recentes(100).stream().map(Evento::id))
+			.containsExactly("ev_ret0", "ev_ret1", "ev_ret2", "ev_ret3");
+		Evento escrito = relidos.registra(new DeceptionEvents.Contexto("10.5.0.1", "curl/8", "GET",
+			"/deception/backup", "backup", null, null, null, true, 0));
+		Evento ultimoDoArquivo = json.readValue(Files.readAllLines(proprio).get(3), Evento.class);
+		assertThat(DeceptionEvents.hashDe(escrito, ultimoDoArquivo.hash())).isEqualTo(escrito.hash());
+	}
+
+	@Test
+	void linhaEmBrancoNoMeioNaoDescartaORestoDoArquivo() throws Exception {
+		Path proprio = PASTA.resolve("linha-em-branco.jsonl");
+		StringBuilder texto = new StringBuilder();
+		String anterior = "";
+		for (int i = 0; i < 3; i++) {
+			Evento base = new Evento("ev_branco" + i, java.time.Instant.parse("2026-12-05T10:00:0" + i + "Z"),
+				"10.5.1.1", "curl/8", "GET", "/deception/backup", "backup", null, null, null, false, false, i + 1, "");
+			anterior = DeceptionEvents.hashDe(base, anterior);
+			texto.append(json.writeValueAsString(new Evento(base.id(), base.at(), base.origem(), base.userAgent(),
+				base.metodo(), base.caminho(), base.decoy(), base.familia(), base.estrutura(), base.corpo(),
+				base.tentativaContraPayload(), base.automatizado(), base.sequencia(), anterior))).append('\n');
+			if (i == 0) {
+				texto.append('\n');
+			}
+		}
+		Files.createDirectories(proprio.getParent());
+		Files.writeString(proprio, texto);
+
+		DeceptionEvents relidos = new DeceptionEvents(comCargaNoBoot(), java.time.Clock.systemUTC(), json, proprio);
+		relidos.carrega();
+
+		assertThat(relidos.recentes(10).stream().map(Evento::id))
+			.containsExactly("ev_branco0", "ev_branco1", "ev_branco2");
 	}
 
 	@Test
@@ -354,13 +439,13 @@ class DeceptionFilterTests {
 	}
 
 	@Test
-	void escritaNoDecoyLegadoDaRaizCaiNoInterceptorDeEscritaSemSessao() throws Exception {
-		// O filtro serve o GET legado antes do fallback; o POST segue para o app, que exige sessão.
+	void escritaNoDecoyLegadoDaRaizRecebe405ComoNoModerno() throws Exception {
+		// O filtro serve o GET legado; a escrita não segue para o aplicativo: recebe 405 como no moderno.
 		assertThat(passa("GET", "/wp-admin", novaOrigem(), "curl/8", null).getStatus()).isEqualTo(200);
 		MvcResult semSessao = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
 			.post("/wp-admin")).andReturn();
-		assertThat(semSessao.getResponse().getStatus()).isNotEqualTo(200);
-		assertThat(semSessao.getResponse().getStatus()).isLessThan(500);
+		assertThat(semSessao.getResponse().getStatus()).isEqualTo(405);
+		assertThat(semSessao.getResponse().getHeader("Allow")).isEqualTo("GET");
 	}
 
 	private Path arquivoDeEventos() throws IOException {
