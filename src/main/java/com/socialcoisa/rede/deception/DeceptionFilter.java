@@ -36,16 +36,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@code rede.deception.base-path}. O resto do tráfego — 404 legítimo incluso — passa intacto para
  * o aplicativo: esta camada não transforma todos os 404 em 200.
  *
- * <p>Cada decoy responde 200 com corpo simulado (nunca de arquivo, banco ou variável de ambiente),
- * registra um evento estruturado e, quando há família de payload ativa, um catálogo de respostas
- * por família. O filtro de escrita (auth, CSRF) roda depois e continua valendo: método de escrita em
- * decoy que não o GET recebe 405 e nada muda no estado.
+ * <p>Cada decoy responde 200 ao GET com corpo simulado (nunca de arquivo, banco ou variável de
+ * ambiente), registra um evento estruturado e, quando há família de payload ativa, um catálogo de
+ * respostas por família. Método de escrita nos decoys nunca chega ao aplicativo: moderno ou legado,
+ * recebe 405 e nada muda no estado.
  *
  * <p>Ordem: depois da observabilidade, antes do filtro de fallback ({@code HIGHEST_PRECEDENCE + 3}). Um
  * caminho legado da raiz ({@code /wp-admin}, {@code /.env}) é decoy aqui: responde o documento do
- * pacote embutido, com evento e rate limit; a escrita nele cai no interceptor de escrita do app —
- * sem sessão, 401. Não há execução de comando em decoy, então o GET é 200 com corpo simulado
- * enquanto a escrita exige a mesma sessão de qualquer escrita real.
+ * pacote embutido, com evento e rate limit. Não há execução de comando em decoy.
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 3)
@@ -142,9 +140,8 @@ public class DeceptionFilter extends OncePerRequestFilter {
 
 		String corpoEnviado = lerCorpo(request);
 		if (!leitura) {
-			// Escrita em decoy: não há recurso para alterar nem corpo para executar. No decoy moderno o
-			// corpo é registrado como evidência e a resposta é 405; no legado a escrita segue para o
-			// aplicativo, que aplica a mesma sessão de qualquer escrita real.
+			// Escrita em decoy: não há recurso para alterar nem corpo para executar, e a requisição não
+			// segue para o aplicativo. No decoy moderno o corpo é registrado como evidência.
 			if (alvo.moderno()) {
 				eventos.registra(new DeceptionEvents.Contexto(origem, request.getHeader("User-Agent"),
 					request.getMethod(), caminho, alvo.id(), null, null, corpoEnviado, pareceAutomatizado(request),

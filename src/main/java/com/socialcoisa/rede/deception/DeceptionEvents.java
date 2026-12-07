@@ -19,6 +19,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -48,8 +52,8 @@ public class DeceptionEvents {
 
 	private static final Logger LOG = LoggerFactory.getLogger(DeceptionEvents.class);
 	private static final int MAX_CAMPO = 300;
-	/** Linhas do arquivo lidas no boot; acima disto a retenção rodou fora do processo. */
-	private static final int MAX_LINHAS_BOOT = 50_000;
+	/** Intervalo do worker que aplica a retenção; 1 minuto além do intervalo da série é folga no teste. */
+	private static final Duration CADENCIA_RETENCAO = Duration.ofMinutes(15);
 	/** Teto absoluto do arquivo: acima disto a gravação pára (o operador age), nunca o disco. */
 	private static final long TETO_ARQUIVO = 64L * 1024 * 1024;
 
@@ -88,6 +92,12 @@ public class DeceptionEvents {
 	private final ObjectMapper json;
 	private final Path arquivo;
 	private final ConcurrentLinkedDeque<Evento> fila = new ConcurrentLinkedDeque<>();
+	/** A retenção roda no processo: o arquivo não fica parado acima do teto nem vencido de vez. */
+	private final ScheduledExecutorService retencaoDiaria = Executors.newSingleThreadScheduledExecutor(executor -> {
+		Thread thread = new Thread(executor, "deception-retention");
+		thread.setDaemon(true);
+		return thread;
+	});
 	/** Marca do operador por id; aplicada aos eventos da memória na carga e na leitura. */
 	private final Map<String, Boolean> marcas = new HashMap<>();
 	private String ultimoHash = "";
@@ -110,11 +120,22 @@ public class DeceptionEvents {
 		this.arquivo = arquivo == null ? Path.of("data", "deception", "eventos.jsonl") : arquivo;
 	}
 
-	/** Lê o que o arquivo já tem: a cadeia continua de onde parou, com as marcas do operador. */
+	/**
+	 * Lê o que o arquivo já tem: a cadeia continua de onde parou, com as marcas do operador.
+	 *
+	 * <p>A memória guarda os eventos mais novos, e a âncora do próximo evento é o hash do último
+	 * evento do arquivo — um teto de linhas corta a cabeça, nunca a cauda, senão a cadeia gravada
+	 * deixaria de fechar a partir do primeiro evento depois do boot.</p>
+	 */
 	@PostConstruct
 	public synchronized void carrega() {
 		if (!settings.carregaNoBoot() || !Files.isRegularFile(arquivo)) {
 			return;
+		}
+		// O arquivo pode já ter passado do teto com o processo parado: a gravação começa barrada.
+		arquivoCheio = tamanhoDoArquivo() > TETO_ARQUIVO;
+		if (arquivoCheio) {
+			LOG.warn("deception_arquivo_cheio eventos_seguem_apenas_em_memoria");
 		}
 		List<String> linhas;
 		try {
@@ -125,11 +146,14 @@ public class DeceptionEvents {
 			return;
 		}
 		List<Evento> lidos = new ArrayList<>();
-		int lidas = 0;
 		// Primeira passada: a marca é uma emenda no fim do arquivo, então só vale depois de ler tudo.
-		for (String linha : linhas) {
-			if (linha.isBlank() || lidas++ >= MAX_LINHAS_BOOT) {
-				break;
+		// As linhas entram na fila lidas de trás para frente, para o teto de `max-events` já nascer legível.
+		for (int i = linhas.size() - 1; i >= 0; i--) {
+			String linha = linhas.get(i);
+			if (linha.isBlank()) {
+				// Uma linha em branco no meio (edição manual, truncamento) não vale o resto do arquivo.
+				LOG.warn("deception_linha_em_branco pos={}", i);
+				continue;
 			}
 			Object lido = le(linha);
 			if (lido instanceof Emenda emenda) {
@@ -138,31 +162,54 @@ public class DeceptionEvents {
 			else if (lido instanceof Evento evento) {
 				if (evento.id() == null || evento.at() == null) {
 					// Linha truncada ou de formato antigo não derruba o boot e não entra na cadeia.
-					LOG.warn("deception_linha_sem_id_ou_hora pos={}", lidas);
+					LOG.warn("deception_linha_sem_id_ou_hora pos={}", i);
 					continue;
 				}
-				lidos.add(evento);
+				lidos.add(0, evento);
 			}
 			else {
-				LOG.warn("deception_linha_ilegivel pos={}", lidas);
+				LOG.warn("deception_linha_ilegivel pos={}", i);
 			}
 		}
-		for (Evento evento : lidos) {
-			Evento marcado = evento.comMarca(marcas.getOrDefault(evento.id(), evento.falsoPositivo()));
-			fila.addLast(marcado);
-			ultimoHash = marcado.hash();
-			contador = Math.max(contador, marcado.sequencia());
+		// A memória começa pelos mais novos, do mais novo para o mais velho, e a âncora do próximo
+		// evento é o hash do último evento do arquivo — marcado com o que a emenda decide.
+		int manter = Math.max(1, settings.maxEvents());
+		for (int i = lidos.size() - 1; i >= 0 && fila.size() < manter; i--) {
+			Evento evento = lidos.get(i);
+			fila.addFirst(evento.comMarca(marcas.getOrDefault(evento.id(), evento.falsoPositivo())));
+			if (fila.size() == 1) {
+				ultimoHash = fila.peekFirst().hash();
+			}
+			contador = Math.max(contador, evento.sequencia());
 		}
-		while (fila.size() > Math.max(1, settings.maxEvents())) {
-			fila.pollFirst();
-		}
-		expira();
 		for (Evento evento : fila) {
 			if (evento.falsoPositivo()) {
 				contadorFalsosPositivos++;
 			}
 		}
 		LOG.info("deception_eventos_carregados eventos={}", fila.size());
+		agendaRetencao();
+	}
+
+	/** A retenção não acontece só no boot: sem isso, processo longo nunca expira nada. */
+	private void agendaRetencao() {
+		if (retencaoDiaria.isShutdown()) {
+			return;
+		}
+		long minutos = Math.max(1, CADENCIA_RETENCAO.toMinutes());
+		retencaoDiaria.scheduleWithFixedDelay(() -> {
+			try {
+				expira();
+			}
+			catch (RuntimeException falhou) {
+				LOG.warn("deception_retencao_falhou tipo={}", falhou.getClass().getSimpleName());
+			}
+		}, minutos, minutos, TimeUnit.MINUTES);
+	}
+
+	@PreDestroy
+	void paraRetencao() {
+		retencaoDiaria.shutdownNow();
 	}
 
 	/**
@@ -402,6 +449,15 @@ public class DeceptionEvents {
 		}
 		catch (IOException | JacksonException falhou) {
 			LOG.warn("deception_emenda_nao_gravada tipo={}", falhou.getClass().getSimpleName());
+		}
+	}
+
+	private long tamanhoDoArquivo() {
+		try {
+			return Files.size(arquivo);
+		}
+		catch (IOException sumiu) {
+			return 0;
 		}
 	}
 
