@@ -222,7 +222,7 @@ Esta iteração separou três coisas que antes ficavam misturadas: **renda** (RB
 |---|---|
 | Valor diário | **3 faíscas** (`RbuPolicy.DEFAULT_DAILY_MF = 3_000` mf) |
 | Direito | toda conta verificada, **todo dia**, use ou não a plataforma |
-| Elegibilidade | conta verificada, ativa, com pelo menos 7 dias; sem sanção ativa; não excluída |
+| Elegibilidade | conta verificada e com pelo menos 2 dias (`rede.coin.rbu.min-account-age-days`); sem sanção ativa; não excluída. Suspensão pausa o crédito e não confisco saldo; reativada, volta a receber do dia seguinte |
 | Fuso | `America/Sao_Paulo` (o dia vira às 00:00 de São Paulo) |
 | Orçamento | 10.000.000 faíscas/mês (`RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF`), ajustável pelo admin |
 | Reserva | `coin_rbu_reserva` (o valor sai do cofre para a reserva e é pago de lá) |
@@ -242,6 +242,10 @@ Esta iteração separou três coisas que antes ficavam misturadas: **renda** (RB
   `POST /admin/carteira/rbu/politica` (nova revisão do valor/orçamento, com histórico).
 - **Independência do RPA:** RBU e RPA têm reservas e orçamentos SEPARADOS. O RPA nunca consome o
   orçamento do RBU, nem o contrário.
+- **Independência da presença e da sequência:** o RBU NÃO soma o bônus de sequência. Presença
+  (3 faíscas na primeira ação real do dia) e sequência (+3 nos dias 7, 14, 21…) são passivos
+  separados, com refs próprios (`presenca:<dia>`, `sequencia:<dia>`), pagos só a quem agiu no dia;
+  não há lançamento em comum nem pagamento duplo (o ref do RBU é `rbu:<usuário>:<dia>`).
 
 ## Recompensa por atividade (RPA)
 
@@ -319,26 +323,44 @@ existirem).
 
 ## Simulação e custo projetado
 
-`faiscas-economia/simulador_rpa.py` (no workspace de planejamento, fora do repositório) reflete
-os parâmetros acima. Ele confere a identidade contábil todo dia (Σ saldos + cofre + reservas =
-gênese). Resultado com RBU de 3 faíscas/dia e orçamento de 10.000.000 mf/mês:
+`faiscas-economia/simulador_rpa.py` (no workspace de planejamento, fora do repositório) reflete os
+parâmetros acima e uma conta por pessoa. Ele confere a identidade contábil todo dia (Σ saldos +
+cofre + reservas = gênese) e reproduz a regra do distribuidor: **dia inteiro ou nada**, pendente
+quando o orçamento do mês ou o lastro do cofre não cobrem todo o dia.
 
-| Base | RBU no ano (faíscas, simulado) | RBU/mês se todos receberem (30 dias) | Cofre+reserva fim (faíscas) |
+O custo do RBU é fixo por pessoa e independe da base:
+
+    emissão do dia = elegíveis do dia × 3 faíscas
+    emissão por pessoa/ano = 365 × 3 = 1.095 faíscas (primeiro crédito após 2 dias de conta)
+
+| Base | RBU devido no ano (faíscas) | RBU por pessoa/ano |
+|---|---|---|
+| 1.000 | até ~1.046.000 | ~1.046 |
+| 5.000 | até ~5.228.000 | ~1.046 |
+| 10.000 | até ~10.455.000 | ~1.046 |
+| 50.000 | até ~52.275.000 | ~1.046 |
+| crescimento 1.000 → 2.000 | ~1.546.000 | entrada ao longo do ano |
+
+O valor devido só cai quando a base entra ao longo do ano (crescimento): cada pessoa conta a
+partir do dia em que cumpre a idade mínima.
+
+**Sustentabilidade.** O limite não é o orçamento mensal (10.000.000 faíscas cobrem ~111 mil pessoas
+a 3 faíscas/dia), é o LASTRO da gênese: **~440 faíscas por pessoa** no primeiro ano (100 do airdrop
+de abertura + ~340 de RBU). Com a gênese atual de 2.000.000 faíscas, o cofre atende ~4,5 mil
+pessoas por um ano; o restante do direito fica **pendente e registrado** (`INSUFFICIENT`, no painel
+do admin), nunca pago pela metade nem reduzido por pessoa. Cenários no simulador
+(`--saldo-inicial <faíscas>`):
+
+| Gênese | 1.000 pessoas | 5.000 pessoas | 10.000 pessoas |
 |---|---|---|---|
-| 1.000 | 402.540 | 90.000 | 15.286 |
-| 5.000 | 390.651 | 450.000 | 75.366 |
-| 10.000 | 390.312 | 900.000 | 155.649 |
-| 50.000 | 300.021 | 4.500.000 | 764.157 |
+| 2.000.000 | RBU pago 322.530; pendente 723.000 | pago 105.021; pendente 5.122.509 | pago 66.012; pendente 10.389.018 |
+| 4.000.000 | pago 727.530; pendente 318.000 | pendente 4.830.000 | pendente 10.245.009 |
+| 10.000.000 | RBU integral; autonomia ~11,5 meses | pendente 3.630.000 | pendente 9.270.000 |
+| 20.000.000 | RBU integral; autonomia ~37,6 meses | pendente 1.635.000 | pendente 7.290.000 |
+| 40.000.000 | RBU integral; autonomia ~90 meses | RBU integral; autonomia ~6,2 meses | pendente 3.330.000 |
 
-Nos quatro cenários o valor simulado fica abaixo do necessário porque o **cofre não tem lastro
-para cobrir o ano**: a conta que paga RBU e presença abafa o cofre antes do fim do ano (e o
-simulador mostra quantos cadastros conseguiram abrir). Não é o orçamento mensal do RBU que limita
-(10.000.000 mf/mês cobre até ~111 mil contas a 3 faíscas/dia), é a reserva total da gênese.
-
-A leitura importante: **a gênese de 2.000.000 faíscas não sustenta a base por um ano** na
-configuração atual (RBU + presença 3 + jogos 1 + RPA 200/ciclo + airdrop de 100 por conta nova).
-O orçamento mensal do RBU cobre até ~111 mil contas a 3 faíscas/dia; o limite real é o LASTRO: o
-cofre termina o ano com ~1,5% da gênese, e o RBU só para de ser pago quando o cofre zera. A
-expansão da base exige orçamento de emissão decidido ANTES. O valor diário do RBU é
-parametrizável (`--rbu 1|3|5` no simulador) e muda o custo nesta proporção; o fator decisivo é a
-razão entre retorno (taxa P2P + loja) e emissão: 2% a 27% nos cenários simulados.
+A leitura: **3 faíscas/dia é sustentável só enquanto o cofre tiver ~440 faíscas por pessoa
+elegível no ano.** Expandir a base sem ampliar o lastro (ou sem reduzir o direito) transforma o
+RBU em uma dívida pendente, que o código registra mas não paga. A decisão de ampliar a gênese,
+reduzir o valor ou pôr um teto de contas é de produto; o código não reduz o valor por pessoa em
+nenhum cenário.
