@@ -47,6 +47,10 @@ class CoinEntryJpaEntity {
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
+	@Enumerated(EnumType.STRING)
+	@Column(length = 24)
+	private com.socialcoisa.rede.coin.domain.EmissionSource source;
+
 	protected CoinEntryJpaEntity() {
 	}
 
@@ -62,11 +66,12 @@ class CoinEntryJpaEntity {
 		e.prevHash = entry.prevHash();
 		e.hash = entry.hash();
 		e.createdAt = entry.createdAt();
+		e.source = entry.source();
 		return e;
 	}
 
 	CoinEntry toDomain() {
 		return CoinEntry.create(id, accountId, amount, kind, refId, message, idempotencyKey, prevHash, hash,
-			createdAt);
+			createdAt).withSource(source);
 	}
 }

@@ -48,9 +48,16 @@ interface SpringDataCoinEntryRepository extends JpaRepository<CoinEntryJpaEntity
 	@Query("SELECT e.accountId, SUM(e.amount) FROM CoinEntryJpaEntity e GROUP BY e.accountId")
 	java.util.List<Object[]> sumAmountsByAccount();
 
-	java.util.Optional<CoinEntryJpaEntity> findByAccountIdAndRefId(String accountId, String refId);
+	/** Pode haver mais de um lançamento na MESMA conta com o mesmo ref (taxa paga na mesma transferência). */
+	java.util.Optional<CoinEntryJpaEntity> findFirstByAccountIdAndRefIdAndKind(String accountId, String refId,
+		com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind);
 
-	java.util.Optional<CoinEntryJpaEntity> findFirstByRefIdAndKindOrderByIdAsc(String refId,
+	java.util.Optional<CoinEntryJpaEntity> findFirstByAccountIdAndRefIdOrderByCreatedAtAscIdAsc(String accountId,
+		String refId);
+
+	java.util.Optional<CoinEntryJpaEntity> findFirstByAccountIdAndIdempotencyKey(String accountId, String idempotencyKey);
+
+	java.util.List<CoinEntryJpaEntity> findByRefIdAndKindOrderByCreatedAtAscIdAsc(String refId,
 			com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind);
 
 	long countByKindAndRefIdStartingWith(com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind, String refPrefix);

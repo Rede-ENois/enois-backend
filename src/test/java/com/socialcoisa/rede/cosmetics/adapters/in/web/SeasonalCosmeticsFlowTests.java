@@ -82,10 +82,10 @@ class SeasonalCosmeticsFlowTests {
 
 	private TestAuthHelper.AuthSession wallet(String name) throws Exception {
 		var user = auth.authenticate(name);
-		// Opens the wallet: 100 faíscas of genesis + 5 of presence = 105.000 mf.
+		// Opens the wallet: 100 faíscas of genesis + 3 of presence = 103.000 mf.
 		mockMvc.perform(get("/carteira").header("X-Session-Token", user.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(105_000));
+			.andExpect(jsonPath("$.balance").value(103_000));
 		return user;
 	}
 
@@ -310,7 +310,7 @@ class SeasonalCosmeticsFlowTests {
 	void buyRespectsSeasonSaleFlagAndOwnership() throws Exception {
 		var buyer = wallet("seasonal_buyer");
 		buy(buyer, "tema-saci");
-		assertThat(balance(buyer)).isEqualTo(101_000);
+		assertThat(balance(buyer)).isEqualTo(99_000);
 
 		mockMvc.perform(post("/loja/tema-saci/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
@@ -322,7 +322,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"));
 		mockMvc.perform(post("/loja/tema-saci/comprar"))
 			.andExpect(status().isUnauthorized());
-		assertThat(balance(buyer)).isEqualTo(101_000);
+		assertThat(balance(buyer)).isEqualTo(99_000);
 
 		// Fora da temporada a peça não aparece mais na loja e não pode ser comprada; a que já é sua
 		// continua na lista (fora de venda) e pode ser equipada. A sessão não sobrevive ao salto do
@@ -358,7 +358,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath(item + ".available").value(true));
 		var buyer = wallet("hw_" + frame.substring("moldura-".length()));
 		buy(buyer, frame);
-		assertThat(balance(buyer)).isEqualTo(95_000);
+		assertThat(balance(buyer)).isEqualTo(93_000);
 		mockMvc.perform(post("/loja/" + frame + "/equipar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk());
 		assertThat(me(buyer).get("avatarFrame").asText()).isEqualTo(frame);
@@ -415,7 +415,7 @@ class SeasonalCosmeticsFlowTests {
 			.andReturn();
 		assertThat(objectMapper.readTree(bought.getResponse().getContentAsString()).get("bought").get(0).asText())
 			.isEqualTo("tema-saci");
-		assertThat(balance(buyer)).isEqualTo(82_000);
+		assertThat(balance(buyer)).isEqualTo(80_000);
 
 		JsonNode me = me(buyer);
 		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-saci");
@@ -443,7 +443,7 @@ class SeasonalCosmeticsFlowTests {
 
 		mockMvc.perform(post("/loja/looks/look-saci/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
-		assertThat(balance(buyer)).isEqualTo(82_000);
+		assertThat(balance(buyer)).isEqualTo(80_000);
 	}
 
 	@Test
@@ -459,7 +459,7 @@ class SeasonalCosmeticsFlowTests {
 			.andReturn();
 		assertThat(objectMapper.readTree(bought.getResponse().getContentAsString()).get("bought").get(0).asText())
 			.isEqualTo("tema-papel");
-		assertThat(balance(buyer)).isEqualTo(91_000);
+		assertThat(balance(buyer)).isEqualTo(89_000);
 
 		JsonNode me = me(buyer);
 		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-papel");
@@ -489,7 +489,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath("$.bought.length()").value(5))
 			// 24 faíscas of pieces, 75% = 18.
 			.andExpect(jsonPath("$.priceMf").value(18_000));
-		assertThat(balance(buyer)).isEqualTo(87_000);
+		assertThat(balance(buyer)).isEqualTo(85_000);
 
 		JsonNode me = me(buyer);
 		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-blahaj");
@@ -505,7 +505,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(status().isOk());
 		mockMvc.perform(post("/loja/looks/look-tubarao/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
-		assertThat(balance(buyer)).isEqualTo(87_000);
+		assertThat(balance(buyer)).isEqualTo(85_000);
 	}
 
 	@Test
@@ -517,7 +517,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath("$.bought.length()").value(10))
 			// 27 faíscas still missing, 75% = 20.25, rounded to 20.
 			.andExpect(jsonPath("$.priceMf").value(20_000));
-		assertThat(balance(buyer)).isEqualTo(105_000 - 4_000 - 20_000);
+		assertThat(balance(buyer)).isEqualTo(103_000 - 4_000 - 20_000);
 
 		mockMvc.perform(post("/loja/looks/look-carnaval/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OUT_OF_SEASON"));
@@ -550,7 +550,7 @@ class SeasonalCosmeticsFlowTests {
 		finally {
 			pool.shutdownNow();
 		}
-		assertThat(balance(buyer)).isEqualTo(82_000);
+		assertThat(balance(buyer)).isEqualTo(80_000);
 	}
 
 	@Test

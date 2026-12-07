@@ -41,9 +41,11 @@ public class DailyGameRewardsService {
 
 	private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 
-	public static final long PRIZE_TOP1 = CoinService.FAIS(10L);
-	public static final long PRIZE_PODIUM = CoinService.FAIS(5L);
-	public static final long PRIZE_TOP10 = CoinService.FAIS(3L);
+	// Prêmios FIXOS em faíscas (sem conversão pela cotação); teto de 1 faísca: jogo é
+	// diversão, não fonte de renda.
+	public static final long PRIZE_TOP1 = CoinService.FAIS(1L);
+	public static final long PRIZE_PODIUM = CoinService.FAIS(1L);
+	public static final long PRIZE_TOP10 = CoinService.FAIS(1L);
 	public static final long PRIZE_COMPLETION = CoinService.FAIS(1L);
 
 	public record PrizeTier(String label, long amount) {
@@ -195,7 +197,7 @@ public class DailyGameRewardsService {
 		if (coins.hasReward(ref)) {
 			return false;
 		}
-		long amount = coins.scaledReward(prizeFor(rank));
+		long amount = prizeFor(rank);
 		coins.reward(userId, amount, ref, "Jogo diário " + game.label() + " de " + day + " (" + rank + "º lugar)");
 		notifications.create(userId, "JOGO_DIARIO", "", "Faíscas do jogo diário",
 			"Você ficou em " + rank + "º lugar em " + game.label() + " de " + day + " e ganhou "
@@ -204,7 +206,7 @@ public class DailyGameRewardsService {
 		return true;
 	}
 
-	/** O prêmio pode vir fracionado (a escala pela cotação); mostra sem casas à toa. */
+	/** Mostra o prêmio sem casas à toa. */
 	private static String formatFaiscas(long mf) {
 		return java.math.BigDecimal.valueOf(mf, 3).stripTrailingZeros().toPlainString();
 	}

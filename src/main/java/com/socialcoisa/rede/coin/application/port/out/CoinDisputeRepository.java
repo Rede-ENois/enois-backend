@@ -11,6 +11,9 @@ public interface CoinDisputeRepository {
 
 	Optional<CoinDispute> findById(String id);
 
+	/** A contestação travada até o fim da transação: a decisão lê o estado sob o lock. */
+	Optional<CoinDispute> lockById(String id);
+
 	boolean existsByEntryRef(String entryRef);
 
 	/** Pendentes, mais antigas primeiro (a fila da moderação). */

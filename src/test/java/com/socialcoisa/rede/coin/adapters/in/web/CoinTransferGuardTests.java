@@ -63,10 +63,20 @@ class CoinTransferGuardTests {
 		String secondRef = objectMapper.readTree(second.getResponse().getContentAsString()).get("refId").asText();
 		org.assertj.core.api.Assertions.assertThat(secondRef)
 			.as("o segundo clique devolve a MESMA transferência").isEqualTo(firstRef);
+		org.assertj.core.api.Assertions.assertThat(objectMapper.readTree(second.getResponse().getContentAsString())
+			.get("taxa").asLong()).as("o segundo clique devolve a taxa do original, não cobra de novo")
+			.isEqualTo(objectMapper.readTree(first.getResponse().getContentAsString()).get("taxa").asLong());
 
+		// O saldo caiu UMA vez (valor + taxa do primeiro envio); a franquia é compartilhada pela
+		// suíte inteira, então o valor exato da taxa vem da própria resposta.
+		long taxa = objectMapper.readTree(first.getResponse().getContentAsString()).get("taxa").asLong();
+		// Relativo ao saldo de ANTES do envio (presença do dia e airdrop não são o que se mede aqui).
+		long antes = objectMapper.readTree(mockMvc.perform(get("/carteira").header("X-Session-Token",
+			sender.token())).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+			.get("balance").asLong() + 10_000 + taxa;
 		mockMvc.perform(get("/carteira").header("X-Session-Token", sender.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(95_000));
+			.andExpect(jsonPath("$.balance").value(antes - 10_000 - taxa));
 	}
 
 	@Test

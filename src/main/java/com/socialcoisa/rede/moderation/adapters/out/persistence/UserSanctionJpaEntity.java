@@ -16,13 +16,18 @@ import jakarta.persistence.Table;
 
 @Entity
 @Table(name = "user_sanctions", indexes = @Index(name = "idx_user_sanctions_user", columnList = "user_id, status"))
-class UserSanctionJpaEntity {
+public class UserSanctionJpaEntity {
 
 	@Id
 	private String id;
 
 	@Column(name = "user_id", nullable = false)
 	private String userId;
+
+	/** O id da conta sancionada (leitura em lote, sem materializar o domínio). */
+	public String userId() {
+		return userId;
+	}
 
 	@Column(name = "report_id")
 	private String reportId;
@@ -64,7 +69,7 @@ class UserSanctionJpaEntity {
 		return e;
 	}
 
-	UserSanction toDomain() {
+	public UserSanction toDomain() {
 		return UserSanction.restore(id, userId, reportId, type, reason, status, createdAt, removedAt, removedBy);
 	}
 }
