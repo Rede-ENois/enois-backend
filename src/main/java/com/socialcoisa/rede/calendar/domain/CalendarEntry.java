@@ -213,6 +213,9 @@ public class CalendarEntry {
 		if (checked == CalendarRecurrence.NONE) {
 			throw new IllegalArgumentException("série não pode ter cadência NONE");
 		}
+		if (this.seriesId != null && !this.seriesId.equals(seriesId)) {
+			throw new IllegalStateException("compromisso já pertence a outra série");
+		}
 		this.seriesId = seriesId;
 		this.recurrence = checked;
 	}
