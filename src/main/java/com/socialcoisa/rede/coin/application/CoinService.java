@@ -428,7 +428,8 @@ public class CoinService {
 		FeePolicy.FeeDecision decision = policy.decide(amountMf, used, tip);
 		return new TransferQuote(amountMf, decision.feeMf(), amountMf + decision.feeMf(), amountMf, decision.exempt(),
 			decision.exemption().name(), decision.franchiseUsedMf(), policy.revision(),
-			Math.max(0, policy.franchiseMf() - used - decision.taxableMf()), policy.feeBps());
+			Math.max(0, policy.franchiseMf() - used - decision.taxableMf()), policy.feeBps(),
+			policy.tipExemptMaxMf());
 	}
 
 	/**
@@ -437,9 +438,11 @@ public class CoinService {
 	 * @param amountDebitedMf     valor + taxa, o que sai da conta de quem envia
 	 * @param franchiseUsedMf     parcela desta transferência coberta pela franquia do mês
 	 * @param franchiseLeftMf     quanto da franquia mensal sobra depois desta transferência
+	 * @param gorjetaMaxMf        acima deste valor o envio não é gorjeta (a tela decide o pedido com ele)
 	 */
 	public record TransferQuote(long amountMf, long feeMf, long amountDebitedMf, long amountReceivedMf, boolean exempt,
-			String reason, long franchiseUsedMf, int policyRevision, long franchiseLeftMf, int feeBps) {
+			String reason, long franchiseUsedMf, int policyRevision, long franchiseLeftMf, int feeBps,
+			long gorjetaMaxMf) {
 	}
 
 	/**
