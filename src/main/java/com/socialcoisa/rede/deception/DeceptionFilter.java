@@ -41,10 +41,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * por família. O filtro de escrita (auth, CSRF) roda depois e continua valendo: método de escrita em
  * decoy que não o GET recebe 405 e nada muda no estado.
  *
- * <p>Ordem: depois do filtro de fallback — um caminho legado que ele já atende nunca chega aqui.
+ * <p>Ordem: depois da observabilidade, antes do filtro de fallback ({@code HIGHEST_PRECEDENCE + 3}). Um
+ * caminho legado da raiz ({@code /wp-admin}, {@code /.env}) é decoy aqui: responde o documento do
+ * pacote embutido, com evento e rate limit; a escrita nele cai no interceptor de escrita do app —
+ * sem sessão, 401. Não há execução de comando em decoy, então o GET é 200 com corpo simulado
+ * enquanto a escrita exige a mesma sessão de qualquer escrita real.
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 5)
+@Order(Ordered.HIGHEST_PRECEDENCE + 3)
 public class DeceptionFilter extends OncePerRequestFilter {
 
 	private static final Logger LOG = LoggerFactory.getLogger(DeceptionFilter.class);
@@ -94,7 +98,20 @@ public class DeceptionFilter extends OncePerRequestFilter {
 		if (servicoExterno) {
 			return true;
 		}
-		return classifica(caminho(request)).vazio();
+		Classificado alvo = classifica(caminho(request));
+		if (alvo.vazio()) {
+			return true;
+		}
+		// A rota real do painel (/admin/deception/...) nunca é decoy, mesmo sob o base-path.
+		return alvo.moderno() && realDoAplicativo(caminho(request));
+	}
+
+	/** Caminhos servidos pelo próprio aplicativo (painel do operador): a camada não os intercepta. */
+	static boolean realDoAplicativo(String caminho) {
+		String normalizado = caminho.replaceAll("/{2,}", "/");
+		// As rotas do próprio decoy (/deception/admin) não são o painel: só /admin e /actuator.
+		return (normalizado.equals("/admin") || normalizado.startsWith("/admin/"))
+				|| normalizado.equals("/actuator") || normalizado.startsWith("/actuator/");
 	}
 
 	@Override
@@ -107,23 +124,13 @@ public class DeceptionFilter extends OncePerRequestFilter {
 			return;
 		}
 		String origem = enderecos.resolve(request);
-		if (!"GET".equalsIgnoreCase(request.getMethod())) {
-			// Escrita em decoy: não há recurso para alterar nem corpo para executar. O corpo é
-			// registrado como evidência da tentativa (o payload vai às vezes por POST).
-			eventos.registra(new DeceptionEvents.Contexto(origem, request.getHeader("User-Agent"),
-				request.getMethod(), caminho, alvo.id(), null, null, lerCorpo(request),
-				pareceAutomatizado(request), prendeDecoy(origem, alvo.id())));
-			metrica(alvo.id(), request.getMethod(), "metodo_nao_permitido");
-			response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-			response.setHeader("Allow", "GET");
-			response.setContentLength(0);
-			return;
-		}
-
+		boolean leitura = "GET".equalsIgnoreCase(request.getMethod());
+		// A janela vale para leitura e escrita: um laço de POST também não grava evento nem corpo
+		// sem teto (cada evento custa uma linha no arquivo).
 		int seq = prendeDecoy(origem, alvo.id());
 		long restante = registraNaJanela(origem);
 		if (restante < 0 || bloqueada(origem)) {
-			metrica(alvo.id(), "GET", "limitado");
+			metrica(alvo.id(), request.getMethod(), "limitado");
 			response.setStatus(429);
 			response.setHeader("Retry-After", String.valueOf(Math.max(1, settings.rateLimitJanela().toSeconds())));
 			response.setContentLength(0);
@@ -134,7 +141,23 @@ public class DeceptionFilter extends OncePerRequestFilter {
 		}
 
 		String corpoEnviado = lerCorpo(request);
-		TrapFamily trap = alvo.moderno() && settings.trap() != null ? settings.trap() : null;
+		if (!leitura) {
+			// Escrita em decoy: não há recurso para alterar nem corpo para executar. No decoy moderno o
+			// corpo é registrado como evidência e a resposta é 405; no legado a escrita segue para o
+			// aplicativo, que aplica a mesma sessão de qualquer escrita real.
+			if (alvo.moderno()) {
+				eventos.registra(new DeceptionEvents.Contexto(origem, request.getHeader("User-Agent"),
+					request.getMethod(), caminho, alvo.id(), null, null, corpoEnviado, pareceAutomatizado(request),
+					seq));
+			}
+			metrica(alvo.id(), request.getMethod(), "metodo_nao_permitido");
+			response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+			response.setHeader("Allow", "GET");
+			response.setContentLength(0);
+			return;
+		}
+
+		PayloadPrompt trap = alvo.moderno() && settings.trap() != null ? settings.trap() : null;
 		String corpo = alvo.corpo();
 		String familia = null;
 		if (trap != null) {
@@ -180,13 +203,26 @@ public class DeceptionFilter extends OncePerRequestFilter {
 		}
 	}
 
-	/** Só caminhos da lista e do catálogo moderno; nada mais é servido por engano. */
+	/** Só caminhos da lista, do pacote legado e do catálogo moderno; nada mais por engano. */
 	Classificado classifica(String caminho) {
 		String normalizado = caminho.replaceAll("/{2,}", "/");
+		DeceptionCatalog.Decoy daRaiz = DeceptionCatalog.legado(normalizado);
+		if (daRaiz != null) {
+			// O que a camada moderna serve (base-path) não é legado: o catálogo moderno decide, e só
+			// o que ele não conhece pode cair na família @* do pacote.
+			String base = settings.basePath();
+			boolean sobOBase = !base.isEmpty() && (normalizado.equals(base) || normalizado.startsWith(base + "/"));
+			boolean foraDoBase = !sobOBase && !realDoAplicativo(normalizado);
+			boolean naLista = settings.legacyDecoys().stream().anyMatch(legado -> normalizado.equals(legado)
+					|| normalizado.startsWith(legado.endsWith("/") ? legado : legado + "/"));
+			if (foraDoBase || naLista) {
+				return new Classificado(daRaiz, daRaiz.tipo(), daRaiz.corpo(), false);
+			}
+		}
 		for (String legado : settings.legacyDecoys()) {
 			String padrao = legado.endsWith("/") ? legado : legado + "/";
 			if (normalizado.equals(legado) || normalizado.startsWith(padrao)) {
-				DeceptionCatalog.Decoy decoy = new DeceptionCatalog.Decoy("legacy:" + legado,
+				DeceptionCatalog.Decoy decoy = new DeceptionCatalog.Decoy("legado-da-lista",
 					"text/html; charset=utf-8", genericoLegado());
 				return new Classificado(decoy, decoy.tipo(), decoy.corpo(), false);
 			}
@@ -326,10 +362,12 @@ public class DeceptionFilter extends OncePerRequestFilter {
 		return repeticao;
 	}
 
-	/** Para o teste: zera a janela de rate limit de uma origem. */
+	/** Para o teste: zera a janela de rate limit de uma origem (e o bloqueio desta camada). */
 	void limpaJanela(String origem) {
 		janelas.keySet().removeIf(chave -> chave.startsWith(origem + "|") || chave.equals(origem));
 		repeticoes.keySet().removeIf(chave -> chave.startsWith(origem + "|"));
+		repeticoesPorOrigem.remove("sequencia|" + origem);
+		bloqueadas.remove(origem);
 		LOG.debug("deception_janela_limpa");
 	}
 }

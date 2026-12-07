@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.deception;
 
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,8 +23,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param rateLimit janela em que uma origem pode bater em decoys antes de receber 429
  * @param rateLimitJanela tamanho da janela do rate limit
  * @param maxBodyBytes teto do corpo guardado por evento (nunca o corpo inteiro além disto)
- * @param retention quanto tempo os eventos ficam na memória/arquivo
+ * @param retention quanto tempo os eventos ficam na memória/arquivo (aplicada ao ler no boot)
  * @param maxEvents teto de eventos retidos (memória e arquivo)
+ * @param pastaEventos pasta do arquivo de eventos (`<pasta>/eventos.jsonl`)
+ * @param carregaNoBoot lê o arquivo e retoma a cadeia no start (desligado só em teste)
  */
 @org.springframework.boot.context.properties.ConfigurationProperties("rede.deception")
 public record DeceptionSettings(
@@ -37,21 +40,29 @@ public record DeceptionSettings(
 		@DefaultValue("2048") int maxBodyBytes,
 		@DefaultValue("120") int atrasoMs,
 		@DefaultValue("P7D") Duration retention,
-		@DefaultValue("5000") int maxEvents) {
+		@DefaultValue("5000") int maxEvents,
+		@DefaultValue("data/deception") String pastaEventos,
+		@DefaultValue("true") boolean carregaNoBoot) {
 
 	public DeceptionSettings {
 		legacyDecoys = legacyDecoys == null ? List.of() : List.copyOf(legacyDecoys);
 		traps = traps == null ? Map.of() : new LinkedHashMap<>(traps);
 		basePath = normaliza(basePath);
+		pastaEventos = pastaEventos == null || pastaEventos.isBlank() ? "data/deception" : pastaEventos.trim();
+	}
+
+	/** O arquivo dos eventos: `<pasta-eventos>/eventos.jsonl`. */
+	public Path diretorio() {
+		return Path.of(pastaEventos, "eventos.jsonl");
 	}
 
 	/** Família de trap configurada para esta rota, ou null quando não há trap ativo. */
-	public TrapFamily trap() {
+	public PayloadPrompt trap() {
 		if (trapFamily == null || trapFamily.isBlank()) {
 			return null;
 		}
 		String payload = traps.get(trapFamily);
-		return payload == null ? null : new TrapFamily(trapFamily, payload);
+		return payload == null ? null : new PayloadPrompt(trapFamily, payload);
 	}
 
 	private static String normaliza(String value) {

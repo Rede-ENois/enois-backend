@@ -4,12 +4,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import jakarta.annotation.PostConstruct;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
@@ -31,15 +35,23 @@ import tools.jackson.databind.ObjectMapper;
  * arquivo mostre quando uma linha foi alterada ou removida.
  *
  * <p>Em memória é uma fila limitada ({@code maxEvents}); em disco, um arquivo de uma linha JSON por
- * evento, com permissão restrita ao processo, em {@code rede.deception.diretorio} (padrão
+ * evento, com permissão restrita ao processo, em {@code rede.deception.pasta-eventos} (padrão
  * {@code data/deception}). Nada de cookies, tokens ou corpos inteiros: o corpo guardado é
  * recortado e marcado quando é só uma tentativa contra o próprio payload.</p>
+ *
+ * <p>Ao subir, o arquivo é lido: a memória começa com o que já estava gravado, a cadeia continua de
+ * onde parou e a marca de falso positivo do operador não se perde num reinício. A marca nunca
+ * reescreve a linha do evento: é anexada como emenda no fim do arquivo.</p>
  */
 @Service
 public class DeceptionEvents {
 
 	private static final Logger LOG = LoggerFactory.getLogger(DeceptionEvents.class);
 	private static final int MAX_CAMPO = 300;
+	/** Linhas do arquivo lidas no boot; acima disto a retenção rodou fora do processo. */
+	private static final int MAX_LINHAS_BOOT = 50_000;
+	/** Teto absoluto do arquivo: acima disto a gravação pára (o operador age), nunca o disco. */
+	private static final long TETO_ARQUIVO = 64L * 1024 * 1024;
 
 	/** Um evento. `hash` cobre o conteúdo canônico do evento mais o hash anterior. */
 	public record Evento(String id, Instant at, String origem, String userAgent, String metodo,
@@ -55,10 +67,20 @@ public class DeceptionEvents {
 				tentativaContraPayload, automatizado, sequencia, hash, false);
 		}
 
-		Evento semMarca() {
+		Evento comMarca(boolean marca) {
 			return new Evento(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
-				tentativaContraPayload, automatizado, sequencia, hash, false);
+				tentativaContraPayload, automatizado, sequencia, hash, marca);
 		}
+
+		/** Cópia encadeada: o hash anterior decide o hash novo. */
+		Evento encadeado(String hashAnterior) {
+			return new Evento(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
+				tentativaContraPayload, automatizado, sequencia, hashDe(this, hashAnterior), falsoPositivo);
+		}
+	}
+
+	/** A marca do operador, anexada ao fim do arquivo (nunca reescreve a linha do evento). */
+	private record Emenda(String emenda, String id, boolean falsoPositivo) {
 	}
 
 	private final DeceptionSettings settings;
@@ -66,33 +88,91 @@ public class DeceptionEvents {
 	private final ObjectMapper json;
 	private final Path arquivo;
 	private final ConcurrentLinkedDeque<Evento> fila = new ConcurrentLinkedDeque<>();
+	/** Marca do operador por id; aplicada aos eventos da memória na carga e na leitura. */
+	private final Map<String, Boolean> marcas = new HashMap<>();
 	private String ultimoHash = "";
 	/** O contexto da família apresentada mais recentemente: o POST não carrega família própria. */
 	private String ultimaFamilia;
 	private long contador;
+	private int contadorFalsosPositivos;
+	/** O arquivo passou do teto: a gravação pára e o evento fica só na memória. */
+	private boolean arquivoCheio;
 
 	@Autowired
 	public DeceptionEvents(DeceptionSettings settings, Clock clock, ObjectMapper json) {
-		this(settings, clock, json, Path.of("data", "deception", "eventos.jsonl"));
+		this(settings, clock, json, settings == null ? null : settings.diretorio());
 	}
 
 	DeceptionEvents(DeceptionSettings settings, Clock clock, ObjectMapper json, Path arquivo) {
 		this.settings = settings;
 		this.clock = clock;
 		this.json = json;
-		this.arquivo = arquivo;
+		this.arquivo = arquivo == null ? Path.of("data", "deception", "eventos.jsonl") : arquivo;
+	}
+
+	/** Lê o que o arquivo já tem: a cadeia continua de onde parou, com as marcas do operador. */
+	@PostConstruct
+	public synchronized void carrega() {
+		if (!settings.carregaNoBoot() || !Files.isRegularFile(arquivo)) {
+			return;
+		}
+		List<String> linhas;
+		try {
+			linhas = Files.readAllLines(arquivo, StandardCharsets.UTF_8);
+		}
+		catch (IOException ilegivel) {
+			LOG.warn("deception_arquivo_ilegivel tipo={}", ilegivel.getClass().getSimpleName());
+			return;
+		}
+		List<Evento> lidos = new ArrayList<>();
+		int lidas = 0;
+		// Primeira passada: a marca é uma emenda no fim do arquivo, então só vale depois de ler tudo.
+		for (String linha : linhas) {
+			if (linha.isBlank() || lidas++ >= MAX_LINHAS_BOOT) {
+				break;
+			}
+			Object lido = le(linha);
+			if (lido instanceof Emenda emenda) {
+				marcas.put(emenda.id(), emenda.falsoPositivo());
+			}
+			else if (lido instanceof Evento evento) {
+				if (evento.id() == null || evento.at() == null) {
+					// Linha truncada ou de formato antigo não derruba o boot e não entra na cadeia.
+					LOG.warn("deception_linha_sem_id_ou_hora pos={}", lidas);
+					continue;
+				}
+				lidos.add(evento);
+			}
+			else {
+				LOG.warn("deception_linha_ilegivel pos={}", lidas);
+			}
+		}
+		for (Evento evento : lidos) {
+			Evento marcado = evento.comMarca(marcas.getOrDefault(evento.id(), evento.falsoPositivo()));
+			fila.addLast(marcado);
+			ultimoHash = marcado.hash();
+			contador = Math.max(contador, marcado.sequencia());
+		}
+		while (fila.size() > Math.max(1, settings.maxEvents())) {
+			fila.pollFirst();
+		}
+		expira();
+		for (Evento evento : fila) {
+			if (evento.falsoPositivo()) {
+				contadorFalsosPositivos++;
+			}
+		}
+		LOG.info("deception_eventos_carregados eventos={}", fila.size());
 	}
 
 	/**
 	 * Grava uma interação. O corpo vem já limitado e sem segredo pelo chamador; aqui só recorta e
-	 * detecta se ele carrega o identificador do payload apresentado (registro de tentativa de
-	 * processamento).
+	 * detecta se ele carrega o identificador do payload apresentado (tentativa de processamento).
 	 */
 	public synchronized Evento registra(Contexto contexto) {
 		Instant at = Instant.now(clock);
 		String corpo = recorta(contexto.corpo());
-		// Sinal fraco: o corpo da interação repetiu o identificador do experimento (o corpo repete
-		// `enois-experimento:<família>`, quando houve um payload apresentado). Nunca prova de IA.
+		// Sinal fraco: o corpo da interação repetiu o identificador do experimento.
 		if (contexto.familia() != null) {
 			ultimaFamilia = contexto.familia();
 		}
@@ -102,14 +182,12 @@ public class DeceptionEvents {
 		boolean contraPayload = marcador != null && corpo != null
 				&& corpo.toLowerCase(Locale.ROOT).contains(marcador.toLowerCase(Locale.ROOT));
 		int sequencia = contexto.sequencia() > 0 ? contexto.sequencia() : (int) ++contador;
-		Evento semHash = new Evento("ev_" + HexFormat.of().formatHex(sha256(("d" + sequencia + at).getBytes(StandardCharsets.UTF_8))).substring(0, 20),
-			at, recorta(contexto.origem()), recorta(contexto.userAgent()), contexto.metodo(),
-			recorta(contexto.caminho()), contexto.decoy(), contexto.familia(), contexto.estrutura(), corpo,
-			contraPayload, contexto.automatizado(), sequencia, "");
-			Evento comHash = new Evento(semHash.id(), semHash.at(), semHash.origem(), semHash.userAgent(),
-			semHash.metodo(), semHash.caminho(), semHash.decoy(), semHash.familia(), semHash.estrutura(),
-			semHash.corpo(), contraPayload, semHash.automatizado(), semHash.sequencia(),
-			hashDe(semHash, ultimoHash));
+		String id = "ev_" + HexFormat.of()
+			.formatHex(sha256(("d" + sequencia + at).getBytes(StandardCharsets.UTF_8))).substring(0, 20);
+		Evento comHash = new Evento(id, at, recorta(contexto.origem()), recorta(contexto.userAgent()),
+			contexto.metodo(), recorta(contexto.caminho()), contexto.decoy(), contexto.familia(),
+			contexto.estrutura(), corpo, contraPayload, contexto.automatizado(), sequencia, "")
+			.encadeado(ultimoHash);
 		ultimoHash = comHash.hash();
 		fila.addLast(comHash);
 		while (fila.size() > Math.max(1, settings.maxEvents())) {
@@ -134,12 +212,11 @@ public class DeceptionEvents {
 		List<Evento> encadeados = new ArrayList<>(retidos.size());
 		String anterior = "";
 		for (Evento evento : retidos) {
-			String hash = hashDe(evento, anterior);
+			anterior = hashDe(evento, anterior);
 			encadeados.add(new Evento(evento.id(), evento.at(), evento.origem(), evento.userAgent(),
 				evento.metodo(), evento.caminho(), evento.decoy(), evento.familia(), evento.estrutura(),
 				evento.corpo(), evento.tentativaContraPayload(), evento.automatizado(), evento.sequencia(),
-				hash, evento.falsoPositivo()));
-			anterior = hash;
+				anterior, evento.falsoPositivo()));
 		}
 		return encadeados;
 	}
@@ -161,7 +238,7 @@ public class DeceptionEvents {
 		return eventos;
 	}
 
-	/** Origens distintas vistas desde o boot/reinício, com a contagem de eventos de cada uma. */
+	/** Origens distintas vistas desde a carga inicial, com a contagem de eventos de cada uma. */
 	public Map<String, Integer> porOrigemContagem() {
 		Map<String, Integer> contagem = new LinkedHashMap<>();
 		for (Evento evento : fila) {
@@ -194,52 +271,37 @@ public class DeceptionEvents {
 	}
 
 	/**
-	 * Marca um evento como falso positivo (ou desfaz). Antes de mexer na fila, a cadeia inteira é
-	 * gravada de novo no disco: o arquivo é a evidência, e ele nunca fica com um hash que não fecha.
+	 * Marca um evento como falso positivo (ou desfaz), para o operador. A marca não reescreve a
+	 * linha do evento: vai como emenda no fim do arquivo. Histórico que já saiu da memória continua
+	 * no arquivo, intacto.
 	 */
 	public synchronized Evento marca(String id, boolean falsoPositivo) {
-		List<Evento> atual = new ArrayList<>(fila);
-		int indice = -1;
-		for (int i = 0; i < atual.size(); i++) {
-			if (atual.get(i).id().equals(id)) {
-				indice = i;
+		Evento alvo = null;
+		for (Evento evento : fila) {
+			if (evento.id().equals(id)) {
+				alvo = evento;
 				break;
 			}
 		}
-		if (indice < 0) {
+		if (alvo == null) {
 			return null;
 		}
+		boolean antes = alvo.falsoPositivo();
+		marcas.put(id, falsoPositivo);
+		if (antes != falsoPositivo) {
+			contadorFalsosPositivos += falsoPositivo ? 1 : -1;
+		}
+		List<Evento> atual = new ArrayList<>(fila);
 		fila.clear();
-		String anterior = "";
 		Evento marcado = null;
-		List<Evento> novo = new ArrayList<>(atual.size());
-		for (int i = 0; i < atual.size(); i++) {
-			Evento base = atual.get(i);
-			Evento semMarca = new Evento(base.id(), base.at(), base.origem(), base.userAgent(), base.metodo(),
-				base.caminho(), base.decoy(), base.familia(), base.estrutura(), base.corpo(),
-				base.tentativaContraPayload(), base.automatizado(), base.sequencia(), "",
-				i == indice ? falsoPositivo : base.falsoPositivo());
-			String hash = hashDe(semMarca, anterior);
-			Evento encadeado = new Evento(semMarca.id(), semMarca.at(), semMarca.origem(), semMarca.userAgent(),
-				semMarca.metodo(), semMarca.caminho(), semMarca.decoy(), semMarca.familia(), semMarca.estrutura(),
-				semMarca.corpo(), semMarca.tentativaContraPayload(), semMarca.automatizado(), semMarca.sequencia(),
-				hash, semMarca.falsoPositivo());
-			novo.add(encadeado);
-			anterior = hash;
-			if (i == indice) {
-				marcado = encadeado;
+		for (Evento evento : atual) {
+			Evento novo = evento.id().equals(id) ? evento.comMarca(falsoPositivo) : evento;
+			fila.addLast(novo);
+			if (novo.id().equals(id)) {
+				marcado = novo;
 			}
 		}
-		novo.forEach(fila::addLast);
-		ultimoHash = anterior;
-		int total = 0;
-		for (Evento evento : novo) {
-			if (evento.falsoPositivo()) {
-				total++;
-			}
-		}
-		contadorFalsosPositivos = total;
-		gravaTudo(novo);
+		gravaEmenda(id, falsoPositivo);
 		return marcado;
 	}
 
@@ -248,43 +310,99 @@ public class DeceptionEvents {
 		return contadorFalsosPositivos;
 	}
 
-	private int contadorFalsosPositivos;
-
-	/** Encadeia, grava e publica um evento novo. */
-	private Evento publica(Evento semHash) {
-		String hash = hashDe(semHash, ultimoHash);
-		Evento comHash = new Evento(semHash.id(), semHash.at(), semHash.origem(), semHash.userAgent(),
-			semHash.metodo(), semHash.caminho(), semHash.decoy(), semHash.familia(), semHash.estrutura(),
-			semHash.corpo(), semHash.tentativaContraPayload(), semHash.automatizado(), semHash.sequencia(),
-			hash, semHash.falsoPositivo());
-		ultimoHash = hash;
-		fila.addLast(comHash);
-		while (fila.size() > Math.max(1, settings.maxEvents())) {
-			fila.pollFirst();
+	/** Descarta (memória e arquivo) os eventos mais velhos que a retenção configurada. */
+	public synchronized int expira() {
+		Duration retencao = settings.retention();
+		if (retencao == null || retencao.isZero() || retencao.isNegative()) {
+			return 0;
 		}
-		grava(comHash);
-		return comHash;
+		return expiraAntesDe(Instant.now(clock).minus(retencao));
 	}
 
-	/** Reescreve o arquivo com a cadeia inteira (só quando a marca do operador muda um evento). */
-	private void gravaTudo(List<Evento> eventos) {
+	/** Para o teste e para o operador: descarta eventos com `at` anterior ao limite. */
+	public synchronized int expiraAntesDe(Instant limite) {
+		List<Evento> mantidos = new ArrayList<>();
+		int removidos = 0;
+		for (Evento evento : fila) {
+			if (evento.at().isBefore(limite)) {
+				removidos++;
+				marcas.remove(evento.id());
+				if (evento.falsoPositivo()) {
+					contadorFalsosPositivos--;
+				}
+			}
+			else {
+				mantidos.add(evento);
+			}
+		}
+		if (removidos == 0) {
+			return 0;
+		}
+		fila.clear();
+		mantidos.forEach(fila::addLast);
+		podaArquivo();
+		return removidos;
+	}
+
+	/**
+	 * Reescreve o arquivo sem as linhas expiradas. É a única reescrita, e ela só tira linhas que a
+	 * retenção mandou tirar: o corte é o id do primeiro evento retido, então nada mais novo some.
+	 */
+	private void podaArquivo() {
 		try {
-			Files.createDirectories(arquivo.getParent());
+			if (fila.isEmpty()) {
+				Files.deleteIfExists(arquivo);
+				return;
+			}
+			String primeira = fila.peekFirst().id();
+			List<String> linhas = Files.readAllLines(arquivo, StandardCharsets.UTF_8);
+			int inicio = 0;
+			for (int i = 0; i < linhas.size(); i++) {
+				if (le(linhas.get(i)) instanceof Evento evento && evento.id().equals(primeira)) {
+					inicio = i;
+					break;
+				}
+			}
 			StringBuilder texto = new StringBuilder();
-			for (Evento evento : eventos) {
-				texto.append(serializado(evento)).append('\n');
+			for (int i = inicio; i < linhas.size(); i++) {
+				texto.append(linhas.get(i)).append('\n');
 			}
 			Files.writeString(arquivo, texto, StandardCharsets.UTF_8);
 			restrita();
+			arquivoCheio = false;
 		}
-		catch (IOException | JacksonException falhou) {
-			LOG.warn("deception_eventos_nao_regravados tipo={}", falhou.getClass().getSimpleName());
+		catch (IOException falhou) {
+			LOG.warn("deception_arquivo_nao_podado tipo={}", falhou.getClass().getSimpleName());
 		}
 	}
 
-	/** JSON de uma linha do evento; o erro de serialização é do chamador (JacksonException). */
-	private String serializado(Evento evento) throws tools.jackson.core.JacksonException {
-		return json.writeValueAsString(evento);
+	/** Lê uma linha do arquivo: Evento, Emenda, ou null quando a linha não é legível. */
+	private Object le(String linha) {
+		String texto = linha.trim();
+		if (texto.isEmpty()) {
+			return null;
+		}
+		try {
+			if (texto.startsWith("{\"emenda\":")) {
+				return json.readValue(texto, Emenda.class);
+			}
+			return json.readValue(texto, Evento.class);
+		}
+		catch (JacksonException ilegivel) {
+			return null;
+		}
+	}
+
+	private void gravaEmenda(String id, boolean falsoPositivo) {
+		try {
+			Files.createDirectories(arquivo.getParent());
+			Files.writeString(arquivo, json.writeValueAsString(new Emenda("marca", id, falsoPositivo)) + "\n",
+				StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			restrita();
+		}
+		catch (IOException | JacksonException falhou) {
+			LOG.warn("deception_emenda_nao_gravada tipo={}", falhou.getClass().getSimpleName());
+		}
 	}
 
 	private void restrita() {
@@ -297,12 +415,20 @@ public class DeceptionEvents {
 		}
 	}
 
+	/** Anexa uma linha; ao passar do teto, pára de gravar e avisa (o evento segue na memória). */
 	private void grava(Evento evento) {
+		if (arquivoCheio) {
+			return;
+		}
 		try {
 			Files.createDirectories(arquivo.getParent());
 			Files.writeString(arquivo, serializado(evento) + "\n", StandardCharsets.UTF_8,
 				StandardOpenOption.CREATE, StandardOpenOption.APPEND);
 			restrita();
+			if (Files.size(arquivo) > TETO_ARQUIVO) {
+				arquivoCheio = true;
+				LOG.warn("deception_arquivo_cheio eventos_seguem_apenas_em_memoria");
+			}
 		}
 		catch (IOException falhou) {
 			// O evento continua em memória; disco é o registro durável, não o caminho crítico.
@@ -311,6 +437,10 @@ public class DeceptionEvents {
 		catch (JacksonException serializacao) {
 			LOG.warn("deception_evento_nao_serializou");
 		}
+	}
+
+	private String serializado(Evento evento) throws JacksonException {
+		return json.writeValueAsString(evento);
 	}
 
 	private static String recorta(String valor) {
