@@ -1296,16 +1296,21 @@ de chegada, e depois os lidos: assim a aba Novas acha na primeira página o não
 `unread-summary` conta. O ator bloqueado (em qualquer direção) sai da página nos dois modos.
 
 O cursor muda só nesse modo. No default ele continua sendo o instante da última linha. Com
-`unreadFirst=true` ele é a **posição** na ordem (`o:<n>`: quantas linhas daquela ordem já foram
-entregues), porque a ordenação troca de grupo no meio da paginação e um cursor de instante repetiria
-ou pularia linha na troca. O `nextCursor` do modo novo sai pela mesma regra de sempre, sobre a página
-lida do banco (`page.size() == limit`) — o filtro de ator bloqueado roda depois. Por isso uma página
-que só tinha atores bloqueados vem com `items` vazio e **com** `nextCursor`: o cliente pede a próxima
-em vez de parar. O cursor avança pelo tamanho lido, então nenhuma linha é repetida nem pulada. Um
-cursor de posição inválido responde `400 INVALID_CURSOR`.
+`unreadFirst=true` ele é **opaco** (começa com `s:`; o cliente devolve o `nextCursor` como veio) e
+guarda onde a página anterior parou: se o último aviso lido do banco era lido ou não lido, o instante
+dele e o id, que desempata avisos do mesmo segundo. A página seguinte pede o que vem depois desse
+ponto na ordem, e não "pule as N primeiras". Por isso ler um aviso ou receber um aviso novo entre uma
+página e outra não pula nem repete nenhum não lido. Um aviso que já tinha sido entregue como não lido
+e foi lido depois aparece de novo, uma vez, entre os lidos.
+
+O `nextCursor` do modo novo sai pela mesma regra de sempre, sobre a página lida do banco
+(`page.size() == limit`), e o filtro de ator bloqueado roda depois. Por isso uma página que só tinha
+atores bloqueados vem com `items` vazio e **com** `nextCursor`: o cliente pede a próxima em vez de
+parar. Cursor inválido, inclusive o formato antigo de posição (`o:<n>`), responde
+`400 INVALID_CURSOR`; o cliente deve recomeçar pela primeira página.
 
 ```json
-{ "items": [ { "id": "notification_...", "read": false, ... } ], "nextCursor": "o:20" }
+{ "items": [ { "id": "notification_...", "read": false, ... } ], "nextCursor": "s:..." }
 ```
 
 Each item of `GET /api/notifications` carries `module`, the interface area of its kind (same

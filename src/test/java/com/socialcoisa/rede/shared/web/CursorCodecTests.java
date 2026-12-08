@@ -6,9 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
@@ -43,22 +45,45 @@ class CursorCodecTests {
 		});
 	}
 
-	@Test
-	void positionCursorRoundTripsAndRejectsEverythingElse() {
-		assertThat(codec.decodeOffset(null)).isEmpty();
-		assertThat(codec.decodeOffset(codec.encodeOffset(20))).contains(20L);
-		assertThat(codec.decodeOffset(codec.encodeOffset(0))).contains(0L);
-		// Cursor de instante nao e posicao; posicao negativa ou lixo tambem nao.
-		assertInvalidOffset(Instant.parse("2030-01-01T12:00:00Z").toString());
-		assertInvalidOffset(codec.encodeOffset(-1));
-		assertInvalidOffset("o:abc");
-		assertInvalidOffset("o:");
-		assertInvalidOffset("o:1".repeat(CursorCodec.MAX_CURSOR_LENGTH));
+	@ParameterizedTest
+	@ValueSource(ints = { 0, 1 })
+	void sectionedCursorRoundTrips(int section) {
+		Instant instant = Instant.parse("2030-01-01T12:00:00Z");
+
+		String encoded = codec.encodeSectionedPage(section, instant, "tie-1");
+
+		assertThat(codec.decodeSectionedPage(encoded))
+			.contains(new CursorCodec.SectionedPageCursor(section, instant, "tie-1"));
 	}
 
-	private static void assertInvalidOffset(String cursor) {
-		assertThatThrownBy(() -> new CursorCodec().decodeOffset(cursor)).isInstanceOf(ApiException.class)
-			.hasFieldOrPropertyWithValue("code", "INVALID_CURSOR");
+	/**
+	 * Tudo que não é um cursor por seção inteiro vira 400, inclusive o cursor de posição antigo
+	 * ({@code o:<n>}) e os outros formatos do codec.
+	 */
+	@ParameterizedTest
+	@MethodSource("notSectionedCursors")
+	void rejectsAnythingThatIsNotASectionedCursor(String cursor) {
+		assertThatThrownBy(() -> codec.decodeSectionedPage(cursor)).isInstanceOfSatisfying(ApiException.class,
+			error -> {
+				assertThat(error.status()).isEqualTo(400);
+				assertThat(error.code()).isEqualTo("INVALID_CURSOR");
+			});
+	}
+
+	static Stream<String> notSectionedCursors() {
+		return Stream.of(
+			"o:4",
+			new CursorCodec().encodePage(Instant.parse("2030-01-01T12:00:00Z"), "tie-1"),
+			"s:<script>",
+			sectioned("x|2030-01-01T12:00:00Z|tie-1"),
+			sectioned("0|ontem|tie-1"),
+			sectioned("0|2030-01-01T12:00:00Z"),
+			sectioned("0|2030-01-01T12:00:00Z|"),
+			"s:" + "A".repeat(CursorCodec.MAX_CURSOR_LENGTH));
+	}
+
+	private static String sectioned(String payload) {
+		return "s:" + Base64.getUrlEncoder().withoutPadding().encodeToString(payload.getBytes(StandardCharsets.UTF_8));
 	}
 
 	@Test

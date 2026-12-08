@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.network.adapters.out.persistence;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -82,15 +83,26 @@ class NetworkNodePersistenceAdapter implements NetworkNodeRepository {
 	}
 
 	@Override
+	public void observeExecutorTaskTypes(String id, java.util.List<String> taskTypes, Instant now) {
+		// JSON array sempre, inclusive vazio: `[]` é "declarou não conseguir nada" e é respeitado
+		// pelo despacho; a coluna fica nula só para quem nunca declarou.
+		repository.setExecutorTaskTypes(id,
+			taskTypes.stream().map(tipo -> "\"" + tipo + "\"").collect(java.util.stream.Collectors.joining(",",
+				"[", "]")));
+	}
+
+	@Override
 	public void touchConfig(String id, Instant now) {
 		repository.touchConfig(id, now);
 	}
 
 	@Override
-	public void touch(String id, String runtimeVersion, Double cpuPercent, Integer memoryMb, Integer runningTasks,
-			Long diskFreeMb, Long diskTotalMb, Long contentUsedMb, Long bytesInMb, Long bytesOutMb, Instant now) {
-		repository.heartbeat(id, runtimeVersion, cpuPercent, memoryMb, runningTasks, diskFreeMb, diskTotalMb,
-			contentUsedMb, bytesInMb, bytesOutMb, now);
+	public void touch(String id, String runtimeVersion, Double cpuPercent, Integer memoryMb,
+			Integer memoryAvailableMb, Integer runningTasks, Long diskFreeMb, Long diskTotalMb, Double diskIops,
+			Double diskLatencyMs, BigDecimal temperatureC, Long contentUsedMb, Long bytesInMb, Long bytesOutMb,
+			Instant now) {
+		repository.heartbeat(id, runtimeVersion, cpuPercent, memoryMb, memoryAvailableMb, runningTasks, diskFreeMb,
+			diskTotalMb, diskIops, diskLatencyMs, temperatureC, contentUsedMb, bytesInMb, bytesOutMb, now);
 	}
 
 	@Override

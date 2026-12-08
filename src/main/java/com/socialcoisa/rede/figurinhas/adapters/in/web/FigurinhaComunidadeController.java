@@ -10,6 +10,7 @@ import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,6 +41,8 @@ import com.socialcoisa.rede.shared.web.StatusResponse;
  * <li>{@code GET /figurinhas/index?codigos=a,b} — mapa código → imagem das ATIVAS (o texto usa);</li>
  * <li>{@code POST /figurinhas/envios} → {@code POST /figurinhas/envios/{mediaId}} →
  *   {@code POST /figurinhas} — cadastro em três passos: declarar, enviar a imagem, publicar;</li>
+ * <li>{@code GET /figurinhas/envios/pode} — se a conta pode enviar (identidade verificada e
+ *   reputação mínima), com os números para a tela mostrar o que falta;</li>
  * <li>{@code DELETE /figurinhas/{id}} — o autor tira a própria figurinha;</li>
  * <li>{@code POST /moderation/figurinhas/{id}/desativar} — moderação/admin tiram do ar;</li>
  * <li>{@code GET /figurinhas/{id}/historico} — histórico, para moderação e para o autor.</li>
@@ -50,6 +53,9 @@ class FigurinhaComunidadeController {
 
 	private static final int MAX_LIMIT = 60;
 	private static final int DEFAULT_LIMIT = 40;
+	/** Acima disto o mapa não ganha `ETag`: o hash não vale o tempo de uma resposta que já é rara. */
+	private static final int ETAG_MAX_CARACTERES = 256 * 1024;
+	private static final java.nio.charset.Charset UTF_8 = java.nio.charset.StandardCharsets.UTF_8;
 
 	private final FigurinhasComunidadeService figurinhas;
 	private final CurrentUserResolver currentUserResolver;
@@ -97,13 +103,57 @@ class FigurinhaComunidadeController {
 		});
 	}
 
-	/** O mapa que o texto consulta: só as ativas, no formato `codigo -> endereço da imagem`. */
+	/**
+	 * O mapa que o texto consulta: só as ativas, no formato `codigo -> endereço da imagem`.
+	 *
+	 * <p>É pedido a cada post com figurinha, então leva `ETag`: a mesma pergunta para o mesmo mapa
+	 * volta 304 sem corpo, e o navegador desenha a figurinha com o endereço que já tinha. O mapa é
+	 * pequeno (código e caminho), então o `ETag` é calculado do próprio JSON.</p>
+	 */
 	@GetMapping("/figurinhas/index")
 	ResponseEntity<Map<String, String>> indice(
-			@RequestParam(value = "codigos", required = false) String codigos) {
-		return ResponseEntity.ok()
-			.cacheControl(CacheControl.noCache())
-			.body(figurinhas.indice(codigos == null ? List.of() : List.of(codigos.split(","))));
+			@RequestParam(value = "codigos", required = false) String codigos,
+			@RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
+		Map<String, String> mapa = figurinhas.indice(codigos == null ? List.of() : List.of(codigos.split(",")));
+		String etag = etagDoMapa(mapa);
+		ResponseEntity.BodyBuilder resposta = ResponseEntity.status(
+			etag != null && etag.equals(ifNoneMatch) ? HttpStatus.NOT_MODIFIED : HttpStatus.OK)
+			.cacheControl(CacheControl.noCache());
+		if (etag != null) {
+			resposta.eTag(etag);
+		}
+		return etag != null && etag.equals(ifNoneMatch) ? resposta.build() : resposta.body(mapa);
+	}
+
+	/** O `ETag` do mapa, ou `null` quando o mapa é grande demais para valer o cálculo. */
+	static String etagDoMapa(Map<String, String> mapa) {
+		String texto = mapa.toString();
+		if (texto.length() > ETAG_MAX_CARACTERES) {
+			return null;
+		}
+		try {
+			byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(texto.getBytes(UTF_8));
+			return "\"" + java.util.HexFormat.of().formatHex(digest, 0, 12) + "\"";
+		}
+		catch (java.security.NoSuchAlgorithmException impossivel) {
+			return null;
+		}
+	}
+
+	/**
+	 * Se a conta pode enviar figurinha (reputação mínima), com os números: a tela usa isto para
+	 * mostrar o que falta antes do primeiro passo.
+	 */
+	@GetMapping("/figurinhas/envios/pode")
+	Object podeEnviar(@RequestHeader(value = "X-Session-Token", required = false) String token) {
+		CurrentUser user = exigirSessao(token);
+		var decisao = figurinhas.decisaoDeEnvio(user.id().value());
+		Map<String, Object> resposta = new LinkedHashMap<>();
+		resposta.put("pode", decisao.pode());
+		resposta.put("reputacao", decisao.reputacao());
+		resposta.put("reputacaoMinima", decisao.reputacaoMinima());
+		resposta.put("motivo", decisao.motivo());
+		return resposta;
 	}
 
 	/** Passo 1: declarar o envio. Responde onde escrever a imagem. */

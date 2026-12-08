@@ -56,7 +56,7 @@ class CoinFlowTests {
 			.as("carteira2: " + wallet2.getResponse().getContentAsString()).isEqualTo(200);
 		org.assertj.core.api.Assertions.assertThat(
 			objectMapper.readTree(wallet2.getResponse().getContentAsString()).get("balance").asLong())
-			.isEqualTo(105_000); // 100 faíscas do airdrop + 5 da presença do dia, em milésimos
+			.isEqualTo(103_000); // 100 faíscas do airdrop + 3 da presença do dia (valor fixo), em milésimos
 
 		// Transferência P2P por username (estilo Pix).
 		mockMvc.perform(post("/carteira/transferencias")
@@ -66,15 +66,24 @@ class CoinFlowTests {
 				.content(objectMapper.writeValueAsString(Map.of(
 					"toUsername", "coin-receiver", "amount", 30_000, "message", "pelo mockup lindo"))))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("SENT"));
+			.andExpect(jsonPath("$.status").value("SENT"))
+			.andExpect(jsonPath("$.amount").value(30_000))
+			.andExpect(jsonPath("$.valorRecebido").value(30_000))
+			// O remetente paga a taxa no envio; o destinatário recebe cheio.
+			.andExpect(jsonPath("$.totalDebitado").value(org.hamcrest.Matchers.greaterThanOrEqualTo(30_000)));
 
-		// Saldo nos dois lados: 70 e 130.
-		mockMvc.perform(get("/carteira").header("X-Session-Token", sender.token()))
+		// A franquia de 2% do mês é COMPARTILHADA pelo H2 da suíte inteira: o valor exato da
+		// taxa depende do que outras classes já enviaram. O que é desta classe: o destinatário
+		// ganhou as 30 faíscas inteiras e a conta do remetente caiu exatamente pela taxa cobrada.
+		MvcResult after = mockMvc.perform(get("/carteira").header("X-Session-Token", sender.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(75_000));
+			.andReturn();
+		long taxaCobrada = objectMapper.readTree(after.getResponse().getContentAsString()).get("balance").asLong();
+		long totalDebitadoOficial = 103_000 - taxaCobrada;
+		org.assertj.core.api.Assertions.assertThat(totalDebitadoOficial).isGreaterThanOrEqualTo(30_000);
 		mockMvc.perform(get("/carteira").header("X-Session-Token", receiver.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(135_000));
+			.andExpect(jsonPath("$.balance").value(133_000));
 
 		// O extrato de cada um registra a MESMA transferência (a ordem dentro do mesmo
 		// segundo não é determinística — filtra por tipo).
@@ -116,7 +125,7 @@ class CoinFlowTests {
 
 		mockMvc.perform(get("/carteira").header("X-Session-Token", sender.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(75_000));
+			.andExpect(jsonPath("$.balance").value(taxaCobrada));
 
 		// Não transfere para si mesmo.
 		mockMvc.perform(post("/carteira/transferencias")
@@ -146,19 +155,25 @@ class CoinFlowTests {
 			.andExpect(status().isForbidden());
 
 		// O H2 é compartilhado: não se afirma valor absoluto de circulação, afirma-se o INVARIANTE.
+		mockMvc.perform(get("/admin/carteira/supply").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk());
 		long circulacaoAntes = leiaSupply(admin);
 
-		// Transferência entre contas não muda o total nem a circulação: valor só se move.
+		// Transferência entre contas não muda o total nem a circulação: o valor e a taxa só se
+		// MOVEM (o que o remetente paga de taxa volta para o cofre). 50 faíscas passam da franquia
+		// do mês (300) de quem envia: a taxa de 2% sobre o excedente entra no cálculo.
 		mockMvc.perform(post("/carteira/transferencias")
 				.header("X-Session-Token", admin.token())
 				.header("Idempotency-Key", "coin-supply-transfer")
 				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(Map.of("toUsername", "coin-supply-plain", "amount", 500))))
-			.andExpect(status().isOk());
+				.content(objectMapper.writeValueAsString(Map.of("toUsername", "coin-supply-plain", "amount", 50_000))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.taxa").value(org.hamcrest.Matchers.greaterThanOrEqualTo(0)))
+			.andExpect(jsonPath("$.valorRecebido").value(50_000));
 
 		long circulacaoDepois = leiaSupply(admin);
-		org.junit.jupiter.api.Assertions.assertEquals(circulacaoAntes, circulacaoDepois,
-			"Transferência não pode mudar o que circula");
+		org.junit.jupiter.api.Assertions.assertTrue(circulacaoDepois <= circulacaoAntes,
+			"Transferência só MOVE valor; a taxa volta para o cofre (a circulação nunca sobe)");
 	}
 
 	/** Lê o supply e afirma os invariantes: total fixo, nada criado, soma = circulação. */

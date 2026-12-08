@@ -105,6 +105,10 @@ class StreakPresenceFlowTests {
 
 		JsonNode presence = presenceEntry(wallet(user), today, user.userId());
 		assertThat(presence.get("message").asText()).isEqualTo("Presença diária (bônus de 7 dias seguidos)");
+		// Valor fixo: 3 de presença + 3 de sequência, sem conversão pela cotação.
+		assertThat(presence.get("amount").asLong())
+			.isEqualTo(com.socialcoisa.rede.coin.application.CoinService.DAILY_PRESENCE
+				+ com.socialcoisa.rede.coin.application.CoinService.STREAK_BONUS);
 		mockMvc.perform(get("/me/streak").header("X-Session-Token", user.token()))
 			.andExpect(jsonPath("$.currentDays").value(7));
 	}

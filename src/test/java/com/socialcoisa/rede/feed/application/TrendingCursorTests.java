@@ -26,6 +26,7 @@ class TrendingCursorTests {
 
 	@Mock private PostRepository posts;
 	@Mock private ReaderPreferencesReader readerPreferences;
+	@Mock private FeedPageAssembler pages;
 	@InjectMocks private GetFeedService feed;
 
 	@Test

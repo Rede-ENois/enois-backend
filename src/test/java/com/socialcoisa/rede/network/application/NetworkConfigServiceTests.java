@@ -465,14 +465,20 @@ class NetworkConfigServiceTests {
 		}
 
 		@Override
+		public void observeExecutorTaskTypes(String id, java.util.List<String> taskTypes, Instant now) {
+			throw new AssertionError("nao usado");
+		}
+
+		@Override
 		public void touchConfig(String id, Instant now) {
 			throw new AssertionError("nao usado");
 		}
 
 		@Override
 		public void touch(String id, String runtimeVersion, Double cpuPercent, Integer memoryMb,
-				Integer runningTasks, Long diskFreeMb, Long diskTotalMb, Long contentUsedMb, Long bytesInMb,
-				Long bytesOutMb, Instant now) {
+				Integer memoryAvailableMb, Integer runningTasks, Long diskFreeMb, Long diskTotalMb,
+				Double diskIops, Double diskLatencyMs, java.math.BigDecimal temperatureC, Long contentUsedMb,
+				Long bytesInMb, Long bytesOutMb, Instant now) {
 			throw new AssertionError("nao usado");
 		}
 

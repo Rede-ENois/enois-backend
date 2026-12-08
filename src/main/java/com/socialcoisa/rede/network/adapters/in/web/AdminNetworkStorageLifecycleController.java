@@ -17,6 +17,7 @@ import com.socialcoisa.rede.network.application.StorageCatalogService;
 import com.socialcoisa.rede.network.application.StorageLifecycle;
 import com.socialcoisa.rede.network.application.StorageMultipartSweeper;
 import com.socialcoisa.rede.network.application.StoragePendingRelease;
+import com.socialcoisa.rede.network.application.StorageVersionService;
 import com.socialcoisa.rede.network.domain.StorageBucketPolicy;
 import com.socialcoisa.rede.network.domain.StorageObject;
 import com.socialcoisa.rede.shared.web.AdminGuard;
@@ -39,23 +40,33 @@ import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 class AdminNetworkStorageLifecycleController {
 
 	private final StorageCatalogService storage;
+	/**
+	 * Política e histórico de versões: os três endpoints do painel que leem/gravam a política e
+	 * listam as versões. A restauração continua no catálogo — ela grava corpo e mexe na cota.
+	 */
+	private final StorageVersionService versions;
 	private final StorageLifecycle lifecycle;
 	private final StorageReplicaAdoption replicaAdoption;
 	private final StoragePendingRelease pendingRelease;
 	private final StorageMultipartSweeper multipartSweeper;
+	private final com.socialcoisa.rede.network.application.StorageOrphanCollector orphanCollector;
 	private final CurrentUserResolver currentUserResolver;
 	private final AdminGuard adminGuard;
 	private final AuditTrail audit;
 
-	AdminNetworkStorageLifecycleController(StorageCatalogService storage, StorageLifecycle lifecycle,
-			StorageReplicaAdoption replicaAdoption, StoragePendingRelease pendingRelease,
-			StorageMultipartSweeper multipartSweeper, CurrentUserResolver currentUserResolver,
+	AdminNetworkStorageLifecycleController(StorageCatalogService storage, StorageVersionService versions,
+			StorageLifecycle lifecycle, StorageReplicaAdoption replicaAdoption, StoragePendingRelease pendingRelease,
+			StorageMultipartSweeper multipartSweeper,
+			com.socialcoisa.rede.network.application.StorageOrphanCollector orphanCollector,
+			CurrentUserResolver currentUserResolver,
 			AdminGuard adminGuard, AuditTrail audit) {
 		this.storage = storage;
+		this.versions = versions;
 		this.lifecycle = lifecycle;
 		this.replicaAdoption = replicaAdoption;
 		this.pendingRelease = pendingRelease;
 		this.multipartSweeper = multipartSweeper;
+		this.orphanCollector = orphanCollector;
 		this.currentUserResolver = currentUserResolver;
 		this.adminGuard = adminGuard;
 		this.audit = audit;
@@ -91,6 +102,36 @@ class AdminNetworkStorageLifecycleController {
 			audit.record(admin.id().value(), "STORAGE_MULTIPART_SWEEP_RUN", "storage",
 				"{\"removed\":" + relatorio.removed().size() + ",\"orphans\":" + relatorio.orphansRemoved().size()
 					+ "}");
+		}
+		return relatorio;
+	}
+
+	/**
+	 * Os corpos do Control Plane que o catálogo não descreve (resíduo de gravação interrompida).
+	 *
+	 * <p>Leitura com {@code dryRun} — que é o padrão — e coleta só com {@code dryRun=false}. Nada com
+	 * id de nó é apagado: o arquivo aparece em {@code keptNodeBodies} para o operador decidir, porque
+	 * o nó é a fonte da verdade do que guarda. Um arquivo mais novo que a janela de seguro
+	 * ({@code skippedRecent}) pode ser o upload de agora.</p>
+	 */
+	@GetMapping("/bodies/orphans")
+	com.socialcoisa.rede.network.application.StorageOrphanCollector.Report orphanBodies(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		admin(sessionToken);
+		return orphanCollector.collect(true);
+	}
+
+	@PostMapping("/bodies/orphans/collect")
+	com.socialcoisa.rede.network.application.StorageOrphanCollector.Report collectOrphanBodies(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestParam(name = "dryRun", defaultValue = "true") boolean dryRun) {
+		CurrentUser admin = admin(sessionToken);
+		com.socialcoisa.rede.network.application.StorageOrphanCollector.Report relatorio = orphanCollector
+			.collect(dryRun);
+		if (!dryRun && !relatorio.removed().isEmpty()) {
+			audit.record(admin.id().value(), "STORAGE_ORPHAN_COLLECT_RUN", "storage",
+				"{\"removed\":" + relatorio.removed().size() + ",\"keptNodeBodies\":"
+					+ relatorio.keptNodeBodies().size() + "}");
 		}
 		return relatorio;
 	}
@@ -141,7 +182,7 @@ class AdminNetworkStorageLifecycleController {
 	PolicyView policy(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String bucket) {
 		admin(sessionToken);
-		StorageBucketPolicy policy = storage.bucketPolicy(bucket);
+		StorageBucketPolicy policy = versions.bucketPolicy(bucket);
 		return new PolicyView(policy.bucket(), policy.versioning(), policy.retainSupersededDays(),
 			policy.expireAfterDays(), policy.updatedBy(), policy.updatedAt(), policy.updatedBy() != null);
 	}
@@ -154,7 +195,7 @@ class AdminNetworkStorageLifecycleController {
 			throw new ApiException(400, "STORAGE_POLICY_REQUIRED",
 				"Informe a politica do bucket.");
 		}
-		StorageBucketPolicy saved = storage.putBucketPolicy(admin.id().value(), bucket, request.versioning(),
+		StorageBucketPolicy saved = versions.putBucketPolicy(admin.id().value(), bucket, request.versioning(),
 			request.retainSupersededDays(), request.expireAfterDays());
 		return new PolicyView(saved.bucket(), saved.versioning(), saved.retainSupersededDays(),
 			saved.expireAfterDays(), saved.updatedBy(), saved.updatedAt(), true);
@@ -165,7 +206,7 @@ class AdminNetworkStorageLifecycleController {
 	List<VersionView> versions(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestParam String bucket, @RequestParam String key) {
 		admin(sessionToken);
-		return storage.versions(bucket, key).stream().map(VersionView::of).toList();
+		return versions.versions(bucket, key).stream().map(VersionView::of).toList();
 	}
 
 	/** Restaura uma versão anterior como versão nova da chave. */

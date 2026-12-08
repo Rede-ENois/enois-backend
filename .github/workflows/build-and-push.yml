@@ -32,6 +32,8 @@ env:
 
 permissions:
   contents: read
+  # O relatorio do Trivy (PR e deploy) sobe como SARIF para a aba Security.
+  security-events: write
 
 jobs:
   # ===========================================================================
@@ -137,15 +139,45 @@ jobs:
       - name: ⚙️ Configurar Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: 🧪 Build sem push
+      - name: 🚀 Build e carga da imagem no runner
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
           push: false
+          # `load` é o que deixa a imagem no daemon para o scanner ler: sem ela o `docker
+          # run`/Trivy do passo seguinte não encontra `enois/backend:pr-check`.
+          load: true
           tags: enois/backend:pr-check
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # O mesmo scanner do deploy, rodando ONDE A SUJEIRA APARECE PRIMEIRO: no PR. Sem isso a
+      # primeira varredura de uma base image nova acontece no push, na frente do deploy — e uma
+      # CVE corrigível derruba a qa por um achado que nenhum PR mostrou.
+      #
+      # Não bloqueia o PR: aqui o relatório é informação (`exit-code: 0`); o gate vermelho é o do
+      # push, depois desta mesma varredura. `ignore-unfixed` pelo mesmo motivo do deploy: falha só
+      # o que tem correção publicada.
+      - name: 🛡️ Escanear a imagem do PR (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: enois/backend:pr-check
+          # `sarif` + `output` é o que faz o arquivo existir para o passo de upload; com `table`
+          # e sem `output` o relatório vai só para o log e o upload é pulado calado.
+          format: sarif
+          output: trivy-pr.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+          scanners: vuln
+
+      - name: 📤 Relatório do PR (SARIF) para o Security
+        if: always() && hashFiles('trivy-pr.sarif') != ''
+        uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
+        with:
+          sarif_file: trivy-pr.sarif
+          category: trivy-imagem-pr
 
   # ===========================================================================
   # Critérios, não a suíte inteira: `qa` e `main` são protegidas, então TODO código que chega
@@ -163,7 +195,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: ☕ JDK 25
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -202,7 +234,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: ☕ JDK 25
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '25'
@@ -225,6 +257,12 @@ jobs:
 
       - name: 🧪 Upgrade do HTML de projetos em schema legado
         run: python3 scripts/tests/user-project-html-migration-test.py
+
+      - name: 🧪 Upgrade do texto livre do feed em schema legado
+        run: python3 scripts/tests/feed-texto-utf8mb4-migration-test.py
+
+      - name: 🧪 Upgrade do texto das vagas externas em schema legado
+        run: python3 scripts/tests/external-jobs-texto-utf8mb4-migration-test.py
 
   # ===========================================================================
   # Build + Push para Harbor (push/workflow_dispatch em main ou qa, hosted runner)
@@ -256,7 +294,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: 🔑 Login no Harbor
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.HARBOR_REGISTRY }}
           username: ${{ secrets.HARBOR_USER }}
@@ -326,6 +364,37 @@ jobs:
             echo "A chamada ao gateway vai falhar com erro de certificado. Confira o ARG do Dockerfile e o build-args do passo de build."
             exit 1
           fi
+
+      # O gate de vulnerabilidade do deploy. Ele roda AQUI, no push, e não no job de PR, por uma
+      # razão medida: a varredura do PR é informativa (não bloqueia), então uma CVE corrigível que
+      # aparecesse de repente — base image atualizada, dependência transitiva — passaria pelo PR
+      # verde e barrava o deploy sem ninguém ter visto. Falhar antes do push mantém a imagem de fora
+      # do registro, em vez de depender do deploy não subir.
+      #
+      # `ignore-unfixed`: dependência sem versão corrigida não barra — travar tudo por ela só
+      # ensina a desligar o scanner. `sarif` + `output`: o arquivo é o que o upload lê; com `table`
+      # e sem `output` o relatório ia só para o log.
+      - name: 🛡️ Escanear a imagem (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.image_tag }}
+          format: sarif
+          output: trivy-backend.sarif
+          severity: CRITICAL,HIGH
+          # Sem esta chave a action DESCARTA o `severity` acima quando gera SARIF (o entrypoint faz
+          # `unset TRIVY_SEVERITY` se `format: sarif` e esta flag é falsa) — e o `exit-code: 1`
+          # contaria toda severidade: 26 medium corrigíveis barrariam o deploy.
+          limit-severities-for-sarif: true
+          ignore-unfixed: true
+          exit-code: "1"
+          scanners: vuln
+
+      - name: 📤 Relatório da imagem (SARIF) para o Security
+        if: always() && hashFiles('trivy-backend.sarif') != ''
+        uses: github/codeql-action/upload-sarif@f09c1c0a94de965c15400f5634aa42fac8fb8f88 # v3.27.5
+        with:
+          sarif_file: trivy-backend.sarif
+          category: trivy-imagem-backend
 
       - name: 📤 Push para Harbor (docker push classico, tag por tag)
         env:
@@ -1051,6 +1120,17 @@ jobs:
           # fixa entre deploys; regenerar invalida o pino TOFU de todo no ja cadastrado.
           REDE_NETWORK_CONFIG_SIGNING_KEY: ${{ secrets.PROD_REDE_NETWORK_CONFIG_SIGNING_KEY }}
           REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: ${{ secrets.PROD_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY }}
+          # Verificação de identidade (Didit) em PRODUÇÃO. Decisão do projeto: a Didit é a MESMA
+          # conta da QA — mesma API key, mesmo workflow e mesmo segredo de webhook. Isso é aceitável
+          # porque o webhook de prod (`/webhooks/didit`) confere o segredo e não cruza sessão entre
+          # hosts: cada sessão só é relida no ambiente onde foi criada. O WEBHOOK no console da
+          # Didit continua apontando para a QA enquanto o de prod não for trocado lá.
+          PROD_DIDIT_API_KEY: ${{ secrets.QA_DIDIT_SANDBOX_API_KEY }}
+          PROD_DIDIT_WORKFLOW_ID: ${{ secrets.QA_DIDIT_WORKFLOW_ID }}
+          PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.QA_DIDIT_WEBHOOK_SECRET }}
+          # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta. Vazios
+          # caem no padrão do application.properties (25 verificações / US$ 10,00).
+          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: ${{ vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT }}
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
@@ -1192,6 +1272,20 @@ jobs:
                 MODERATION_LLM_API_KEY: "${MODERATION_LLM_API_KEY}"
                 VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY}"
                 VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY}"
+                # Verificação de identidade (Didit). Sem a chave e o workflow, o provedor fica
+                # INDISPONÍVEL e a verificação some do painel — não quebra nada. Limites e orçamento
+                # só entram quando definidos: vazio cai no padrão do application.properties.
+                DIDIT_API_KEY: "${PROD_DIDIT_API_KEY}"
+                DIDIT_WORKFLOW_ID: "${PROD_DIDIT_WORKFLOW_ID}"
+                DIDIT_WEBHOOK_SECRET: "${PROD_DIDIT_WEBHOOK_SECRET}"
+                # O default do application.properties só vale quando a variável NÃO existe. Uma
+                # variável presente e vazia chega como "" e o `int` do DiditConfig estoura
+                # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
+                # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25).
+                DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25}"
+                # Recarga automática continua proibida em produção: cobrança inesperada trava a
+                # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
+                DIDIT_AUTO_TOPUP: "false"
                 VAPID_SUBJECT: "${VAPID_SUBJECT}"
                 KOF_AGENT_API_TOKEN: "${KOF_AGENT_API_TOKEN}"
                 KOF_AGENT_CHAT_ID: "${KOF_AGENT_CHAT_ID}"
@@ -1257,7 +1351,14 @@ jobs:
             esac
           }
 
-          for i in $(seq 1 15); do
+          # A janela é de 5 min, igual à da QA. Com 75s (15x5) o deploy de 2026-11-26 07:54 marcou
+          # fail com o serviço SUBINDO CERTO: "Started RedeApplication in 77.213 seconds" — 2s além
+          # da janela. O boot ficou deterministicamente mais longo quando os repositórios passaram a
+          # nascer no refresh (bootstrap-mode=default, que tirou o travamento do boot): antes eles
+          # eram criados preguiçosamente e o "start" acontecia antes de existirem. Reprovar aqui não
+          # protege nada — o rollback do Portainer já trocou o container — e só troca um deploy bom
+          # por um alarme falso. Quem mede a saúde de verdade é o /health e a sonda do gateway.
+          for i in $(seq 1 60); do
             if curl -sf --max-time 10 https://api.enois.ia.br/health; then
               echo "OK na tentativa $i"
               confere_config
@@ -1266,7 +1367,7 @@ jobs:
             echo "tentativa $i falhou, aguardando..."
             sleep 5
           done
-          echo "health check nao respondeu apos 75s"
+          echo "health check nao respondeu apos 300s"
           exit 1
 
       # =======================================================================

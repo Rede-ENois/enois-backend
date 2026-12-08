@@ -13,6 +13,7 @@ import com.socialcoisa.rede.notifications.application.port.out.NotificationRepos
 import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationModule;
 import com.socialcoisa.rede.notifications.domain.NotificationPlace;
+import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 import com.socialcoisa.rede.shared.web.ApiException;
 
 @Service
@@ -184,11 +185,11 @@ public class NotificationService {
 	/**
 	 * Lista com os nao lidos primeiro, na ordem de chegada, e depois os lidos (issue #1147): o sino
 	 * conta os nao lidos do resumo, e eles ficavam atras dos lidos mais recentes nas paginas.
-	 * {@code offset} e quantas linhas desta mesma ordem o cliente ja recebeu.
+	 * {@code cursor} e o ultimo aviso que o cliente ja recebeu (nulo na primeira pagina).
 	 */
-	public List<Notification> listUnreadFirst(String userId, long offset,
+	public List<Notification> listUnreadFirst(String userId, UnreadFirstCursor cursor,
 			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit) {
-		return repository.findUnreadFirstByUserId(userId, offset, context, limit);
+		return repository.findUnreadFirstByUserId(userId, cursor, context, limit);
 	}
 
 	/**
@@ -217,14 +218,23 @@ public class NotificationService {
 			total += count;
 		}
 		java.util.Map<String, Integer> byCommunity = new java.util.TreeMap<>();
+		// O sinal de "Grupos" no menu acende com qualquer grupo com aviso não lido (#1232): sem
+		// isto, a bolinha contava os avisos de grupo no total e ninguém sabia em qual grupo ler.
+		java.util.Map<String, Integer> byGroup = new java.util.TreeMap<>();
 		places.resolve(countByHref.keySet()).forEach((href, resolved) -> {
-			if (resolved.place() != null && resolved.place().type() == NotificationPlace.Type.COMMUNITY) {
+			if (resolved.place() == null) {
+				return;
+			}
+			if (resolved.place().type() == NotificationPlace.Type.COMMUNITY) {
 				byCommunity.merge(resolved.place().id(), countByHref.get(href), Integer::sum);
+			}
+			if (resolved.place().type() == NotificationPlace.Type.GROUP) {
+				byGroup.merge(resolved.place().id(), countByHref.get(href), Integer::sum);
 			}
 		});
 		int eventsToday = context == com.socialcoisa.rede.notifications.domain.NotificationContext.PROFESSIONAL ? 0
 			: places.eventsToday(userId);
-		return new UnreadSummary(total, byModule, byCommunity, eventsToday);
+		return new UnreadSummary(total, byModule, byCommunity, byGroup, eventsToday);
 	}
 
 	/**
@@ -236,8 +246,12 @@ public class NotificationService {
 			|| "CONNECTION_REQUEST".equalsIgnoreCase(kind);
 	}
 
-	/** {@code byCommunity}: unread count per community id (only communities with some). */
+	/**
+	 * {@code byCommunity}/{@code byGroup}: unread count per community or group id (only places with
+	 * some).
+	 */
 	public record UnreadSummary(int total, java.util.Map<NotificationModule, Integer> byModule,
-			java.util.Map<String, Integer> byCommunity, int eventsToday) {
+			java.util.Map<String, Integer> byCommunity, java.util.Map<String, Integer> byGroup,
+			int eventsToday) {
 	}
 }

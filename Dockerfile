@@ -1,4 +1,4 @@
-FROM eclipse-temurin:25-jdk-alpine@sha256:c7c3d0bdf7f2bbc5a05a6712ed334d198360105634ea9adf76fca94f381b1e3f AS builder
+FROM eclipse-temurin:25-jdk-alpine@sha256:22edbb1021420ae6e248519d1af07577742314d67d4c60fcbb2e285b7e47fa78 AS builder
 WORKDIR /app
 RUN apk add --no-cache ca-certificates curl
 ARG OPENNSFW_MODEL_COMMIT=1cbe63c555cb147fb04668e2568517c9bd2379e2
@@ -13,11 +13,15 @@ RUN ./mvnw dependency:go-offline -q || true
 COPY src src
 RUN ./mvnw package -DskipTests -q
 
-FROM eclipse-temurin:25-jre-noble@sha256:e3b6f7887a50f20d8f07abf279d8a81a5953fb398a9555bd9edd56b9bd15968c
+FROM eclipse-temurin:25-jre-noble@sha256:f3dd0838e69b881cc382237d5901e74ae3705b1056ad964b2e0e523b174fef99
 WORKDIR /app
 COPY --from=builder /app/target/rede-0.0.1-SNAPSHOT.jar app.jar
 COPY --from=builder /app/model/open-nsfw.onnx /app/data/open-nsfw.onnx
 # ffmpeg remove metadados de vídeo/áudio com `-c copy` (sem transcodificar) no proxy de mídia.
+# O apt lê o ubuntu.sources que veio no `ubuntu:24.04` oficial (resolvido por digest): o
+# espelho do kernel.org que este Dockerfile fixava caiu para a rede do build e todo PR morria
+# no "Validar build". O `ubuntu.sources` não fica na camada da imagem.
+COPY --from=ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/ubuntu.sources
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libheif1 \
     && rm -rf /var/lib/apt/lists/* \

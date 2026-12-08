@@ -54,6 +54,8 @@ class NetworkModesTests {
 
 	@Autowired
 	private JdbcTemplate jdbc;
+	@Autowired
+	private com.socialcoisa.rede.network.application.NetworkAlertHistoryService history;
 
 	@Autowired
 	private NetworkTaskService tasks;
@@ -67,12 +69,22 @@ class NetworkModesTests {
 	void setUp() {
 		auth = new TestAuthHelper(mockMvc, objectMapper);
 		jdbc.update("delete from network_tasks");
+		// A divergência de OUTRA classe do mesmo H2 deixaria a rede DEGRADED aqui: modo e painel
+		// passariam a medir o cenário alheio, na ordem em que a suíte rodou.
+		jdbc.update("delete from network_content_snapshots where divergence_reason is not null");
 		jdbc.update("delete from network_state");
+		// O histórico de alertas é estado GLOBAL medido por varredura: deixado por outro caso desta
+		// classe, ele apareceria nos abertos do caso do histórico (o `open` é da rede, não do nó).
+		jdbc.update("delete from network_alert_history");
+		jdbc.update("delete from network_alert_scan");
 		jdbc.update("delete from network_node_keys");
 		jdbc.update("delete from network_provision_tokens");
 		jdbc.update("delete from network_nodes");
 		// Só as linhas de modo: outras classes também auditam, e estas são as únicas com este alvo.
 		jdbc.update("delete from audit_logs where target_id = 'global' and action like 'NETWORK_MODE_%'");
+		// A divergência de conteúdo de outro teste desta classe (mesma base H2) degradaria a rede
+		// aqui: com causa comum, o relógio de vida e a capacidade não são o que está em prova.
+		jdbc.update("delete from network_content_snapshots where content_id = 'div-1'");
 	}
 
 	// ---------------------------------------------------------------- acionamento humano
@@ -95,6 +107,89 @@ class NetworkModesTests {
 			"select metadata from audit_logs where action = 'NETWORK_MODE_EMERGENCY' and target_id = 'global'",
 			String.class);
 		assertThat(metadata).contains("\"from\":\"NORMAL\"").contains("banco principal fora");
+	}
+
+	/**
+	 * Divergência de conteúdo medida deixa a rede {@code DEGRADED} pelo cálculo automático — sem o
+	 * humano declarar, sem adivinhar.
+	 *
+	 * <p><b>Antes:</b> o painel mostrava a divergência, a captura parada, e o modo continuava
+	 * {@code NORMAL}: as duas causas que o Control Plane <b>mede</b> do brief §12 não chegavam ao
+	 * modo (ciclo 156). O dado plantado é o mínimo que a contagem de divergentes lê
+	 * ({@code divergence_reason} não nulo num snapshot).</p>
+	 */
+	@Test
+	void divergenciaDeConteudoDeixaARedeDegradadaSemDecisaoHumana() {
+		jdbc.update("""
+			insert into network_content_snapshots (node_id, content_type, content_id, source_version,
+				content_hash, synced_at, checked_at, divergence_reason, divergence_at)
+			values (?, 'USER_PROFILE', 'div-1', 4, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+				'CONTENT_STALE', CURRENT_TIMESTAMP)
+			""", snapshotNodeId(), "a".repeat(64));
+
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.DEGRADED);
+		// A transição tem de DURAR: devolvê-la só no retorno deixaria a próxima leitura (o despacho,
+		// o nó, o painel) em NORMAL com a divergência ainda no banco.
+		assertThat(modes.current()).isEqualTo(NetworkMode.DEGRADED);
+		assertThat(NetworkMode.DEGRADED.dispatchAllowed()).isFalse();
+		// E o motivo gravado é a evidência medida, registrado na auditoria como as outras transições.
+		assertThat(jdbc.queryForObject("select reason from network_state", String.class))
+			.isEqualTo("evidencia=DATA_DIVERGENCE");
+		assertThat(jdbc.queryForObject(
+			"select count(*) from audit_logs where action = 'NETWORK_MODE_DEGRADED' and target_id = 'global'",
+			Long.class)).isPositive();
+	}
+
+	/**
+	 * Carga e evidência no MESMO passo: a rede entra em {@code HIGH_LOAD} pela fila e a divergência
+	 * medida tem de ser gravada, não só devolvida. Era o cruzamento que escapava — a guarda antiga
+	 * gravava o {@code DEGRADED} só quando {@code next == current}, então a transição por carga
+	 * deixava o modo em {@code HIGH_LOAD} e a próxima leitura não via a degradação.
+	 */
+	@Test
+	void cargaEEvidenciaNoMesmoPassoGravamODegradado() throws Exception {
+		jdbc.update("insert into network_content_snapshots (node_id, content_type, content_id, source_version, "
+			+ "content_hash, synced_at, checked_at, divergence_reason, divergence_at) "
+			+ "values (?, 'USER_PROFILE', 'div-carga', 2, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, "
+			+ "'CONTENT_STALE', CURRENT_TIMESTAMP)", snapshotNodeId(), "b".repeat(64));
+		// Nó com uma vaga e fila acima do limiar de entrada: parte de NORMAL e cruza para HIGH_LOAD
+		// neste mesmo evaluate, com a divergência já contada.
+		var admin = adminSession();
+		Node node = activeNode(admin.token(), "no-carga", List.of("NODE_LOCAL"), 1);
+		mockMvc
+			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", node.id())
+				.header("X-Node-Key", node.key()).contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0", "observed",
+					Map.of("cpuPercent", 5.0, "memoryMb", 1024, "runningTasks", 0)))))
+			.andExpect(status().isOk());
+		enqueue("carga", 5);
+
+		// O retorno e o que ficou gravado têm de concordar: DEGRADED nos dois.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.DEGRADED);
+		assertThat(modes.current()).isEqualTo(NetworkMode.DEGRADED);
+		assertThat(jdbc.queryForObject("select reason from network_state", String.class))
+			.isEqualTo("evidencia=DATA_DIVERGENCE");
+		jdbc.update("delete from network_content_snapshots where content_id = 'div-carga'");
+		jdbc.update("delete from network_tasks where id like 'carga-%'");
+	}
+
+	/**
+	 * Sem divergência e sem captura exigida, a automação não inventa degradação: o modo medido
+	 * (aqui {@code NORMAL}) continua, e a rede não fica degradada pela suíte inteira.
+	 */
+	@Test
+	void semEvidenciaARedeContinuaNoModoMedido() {
+		jdbc.update("delete from network_content_snapshots where content_id = 'div-1'");
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.NORMAL);
+		assertThat(modes.current()).isEqualTo(NetworkMode.NORMAL);
+	}
+
+	private String snapshotNodeId() {
+		jdbc.update("insert into network_nodes (id, display_name, owner_user_id, status, profiles, "
+			+ "declared_cpu_cores, declared_memory_mb, declared_disk_mb, declared_bandwidth_mbps, "
+			+ "created_at) values ('nd_divmod', 'divergente', 'owner-divmod', 'ACTIVE', 'WORKER', "
+			+ "4, 8192, 51200, 100, CURRENT_TIMESTAMP)");
+		return "nd_divmod";
 	}
 
 	@Test
@@ -275,7 +370,7 @@ class NetworkModesTests {
 			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", node.id())
 				.header("X-Node-Key", node.key()).contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0", "observed",
-					Map.of("cpuPercent", 5.0, "memoryMb", 8192, "runningTasks", 0)))))
+					Map.of("cpuPercent", 5.0, "memoryMb", 8192, "memoryAvailableMb", 0, "runningTasks", 0)))))
 			.andExpect(status().isOk());
 
 		enqueue("mem", 2);
@@ -307,19 +402,185 @@ class NetworkModesTests {
 			.andExpect(jsonPath("$.acceptTasks").value(false));
 	}
 
+	// ---------------------------------------------------------------- dispersão quando não há quem faça
+
+	/**
+	 * §2.2 / §8.8 do brief: "o Master não deve absorver o que a réplica poderia fazer". Quando nenhum
+	 * nó pode receber um tipo de trabalho e o Control Plane enfileira dele, o fato não pode existir
+	 * só na contabilidade: vira alerta nomeado no painel, com o operador sabendo que a causa é
+	 * uma, não duas.
+	 *
+	 * <p>Mede o estado <b>depois</b> do enfileiramento: com a fila vazia e nenhum nó, nada a alertar.
+	 */
+	@Test
+	void trabalhoSemQuemFacaViraAlertaDoPainelEOOperadorSabeQueEleFicouNoMaster() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-so-media", List.of("NODE_MEDIA"));
+
+		assertThat(tasks.dispatchPending()).isZero();
+
+		var antes = dashboard(admin.token());
+		assertThat(antes.get("health").get("alertsTotal").asInt()).isZero();
+
+		enqueue("sem-quem", 2);
+		assertThat(tasks.dispatchPending()).isZero();
+
+		var depois = dashboard(admin.token());
+		var alertas = depois.get("health").get("alerts");
+		assertThat(alertas.size()).isEqualTo(1);
+		assertThat(alertas.get(0).get("code").asString()).isEqualTo("WORK_NO_TARGET");
+		assertThat(alertas.get(0).get("reason").asString()).contains("ASYNC_JOB").contains("2");
+		// O alerta não é do nó: ele descreve a rede. O campo que liga o alerta a alguém fica nulo.
+		assertThat(alertas.get(0).get("nodeId").isNull()).isTrue();
+
+		// Um nó capaz chega: a fila é absorvida e o alerta desaparece (não é estado congelado).
+		Node worker = activeNode(admin.token(), "no-worker", List.of("NODE_WORKER"));
+		heartbeat(worker);
+		assertThat(tasks.dispatchPending()).isEqualTo(2);
+		assertThat(dashboard(admin.token()).get("health").get("alertsTotal").asInt()).isZero();
+	}
+
+	// ---------------------------------------------------------------- o alerta diz o mesmo que o modo
+
+	/**
+	 * §8.8 "divergência de dados" e "falha de captura": o modo medido já vai para {@code DEGRADED}
+	 * quando há divergência ou captura exigida e quebrada ({@code NetworkModeService#healthSignal}).
+	 * O painel dizia o modo e NÃO dizia a causa — o operador via "DEGRADED" e ia procurar no lado
+	 * da carga, que não tem nada a ver. O alerta `NETWORK_DEGRADED` carrega a evidência, e ele vem
+	 * ANTES dos alertas de nó: a causa comum da rede não se esconde atrás de sintomas por nó.
+	 */
+	@Test
+	void redeDegradadaPorEvidenciaViraAlertaComACausaEDepoisOsAlertasDeNo() throws Exception {
+		var admin = adminSession();
+
+		// Nenhuma divergência, nenhum nó: o painel não inventa alerta de degradação.
+		assertThat(dashboard(admin.token()).get("health").get("alertsTotal").asInt()).isZero();
+
+		// O cenário que o modo já mede: o nó reportou uma versão e a origem mostra outra — a
+		// divergência que `ContentReconcileService#countDivergent` conta.
+		Node mudo = activeNode(admin.token(), "no-mudo", List.of("NODE_LOCAL"));
+		enqueue("fila", 1);
+		jdbc.update("insert into network_content_snapshots "
+			+ "(node_id, content_type, content_id, source_version, content_hash, synced_at, divergence_reason) "
+			+ "values (?, 'POST', 'conteudo-xyz', 4, 'abc', current_timestamp, 'hash diverge')",
+			mudo.id());
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.DEGRADED);
+
+		var alertas = dashboard(admin.token()).get("health").get("alerts");
+		assertThat(alertas.get(0).get("code").asString()).isEqualTo("NETWORK_DIVERGED");
+		assertThat(alertas.get(0).get("dimension").asString()).isEqualTo("APPLICATION");
+		assertThat(alertas.get(0).get("reason").asString()).contains("1 agregado").contains("divergem");
+		assertThat(alertas.get(0).get("nodeId").isNull()).isTrue();
+		assertThat(alertas.get(0).get("severity").asInt()).isEqualTo(4);
+
+		// O nó silencioso continua no quadro, atrás do alerta da rede: o painel não troca a causa
+		// pelo sintoma. (Sem ele o teste acima não provaria a ordem.)
+		mockMvc
+			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", mudo.id()).header("X-Node-Key", mudo.key())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0",
+					"observed", Map.of("cpuPercent", 5.0, "runningTasks", 0)))))
+			.andExpect(status().isOk());
+		jdbc.update("update network_nodes set last_seen_at = timestampadd(second, -600, current_timestamp) "
+			+ "where id = ?", mudo.id());
+		// A tarefa da fila é limpa: com o nó silencioso ela não despacha, e o alerta dela
+		// (`WORK_NO_TARGET`) é outro fato — este trecho mede a ordem entre a rede e o nó.
+		jdbc.update("delete from network_tasks");
+		alertas = dashboard(admin.token()).get("health").get("alerts");
+		assertThat(alertas.get(0).get("code").asString()).isEqualTo("NETWORK_DIVERGED");
+		assertThat(alertas.get(1).get("code").asString()).isEqualTo("NODE_SILENT");
+	}
+
+	// ---------------------------------------------------------------- o histórico pela rota
+
+	/**
+	 * §8.8, histórico de resolução pela rota real: duas varreduras do MESMO alerta viram uma linha no
+	 * histórico (deduplicação), o admin fecha com motivo (auditado) e sem motivo é recusado, e a
+	 * chave de um alerta que já não está aberto é 404 — "resolvi" um alerta inexistente é engano.
+	 *
+	 * <p>As regras de contagem e de resolução automática são do
+	 * {@link com.socialcoisa.rede.network.application.NetworkAlertHistoryServiceTests}, que roda o
+	 * banco de verdade; aqui se prova a porta HTTP.</p>
+	 */
+	@Test
+	void historicoDedupPorVarreduraEResolucaoHumanaPelaRotaComMotivoObrigatorio() throws Exception {
+		var admin = adminSession();
+		// O nó sai do quadro de alertas por uma falta MEDIDA: quarentena nele, sem heartbeat. A
+		// quarentena é decisão administrativa e o quadro diz isso — não é preciso quebrar o nó para
+		// o histórico ter de onde fechar o alerta.
+		Node no = activeNode(admin.token(), "no-no-historico", List.of("NODE_MEDIA"));
+		jdbc.update("update network_nodes set quarantined_until = timestampadd(second, 600, current_timestamp), "
+			+ "quarantine_reason = 'historico' where id = ?", no.id());
+		jdbc.update("delete from network_tasks");
+		history.runOnce();
+		history.runOnce();
+
+		var aberto = objectMapper.readTree(mockMvc
+			.perform(get("/admin/network/nodes/alerts-history").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+		assertThat(aberto.get("lastScanAt").isNull()).isFalse();
+		// `open` é global: a lista pode trazer alertas deixados por outra classe de teste no mesmo
+		// contexto (a suíte roda Java em classes que compartilham o H2). O que este caso prova é o
+		// alerta DESTE nó — filtrar pelo sujeito é o mesmo que a tela faz por nó.
+		tools.jackson.databind.JsonNode meu = null;
+		for (var item : aberto.get("open")) {
+			if (no.id().equals(item.get("subject").asString())) {
+				meu = item;
+			}
+		}
+		assertThat(meu).as("o alerta do nó no quadro").isNotNull();
+		assertThat(meu.get("code").asString()).isEqualTo("NODE_QUARANTINED");
+		assertThat(meu.get("occurrences").asInt()).isEqualTo(2);
+		String chave = meu.get("key").asString();
+
+		mockMvc
+			.perform(post("/admin/network/nodes/alerts-history/" + chave + "/resolve").header("X-Session-Token",
+				admin.token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("ALERT_RESOLUTION_REASON_REQUIRED"));
+
+		mockMvc
+			.perform(post("/admin/network/nodes/alerts-history/" + chave + "/resolve").header("X-Session-Token",
+				admin.token()).contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "liberado do balanceamento com causa"))))
+			.andExpect(status().isOk());
+
+		assertThat(jdbc.queryForObject(
+			"select count(*) from audit_logs where action = 'NETWORK_ALERT_RESOLVED' and target_id = ?",
+			Long.class, chave)).isEqualTo(1L);
+		var depois = objectMapper.readTree(mockMvc
+			.perform(get("/admin/network/nodes/alerts-history").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+		// O alerta DESTE nó sumiu dos abertos (a lista global pode ter os de outra classe, noutro nó).
+		assertThat(depois.get("open").toString()).doesNotContain(chave);
+		// O histórico do sujeito, pela rota: deduplicado por sujeito, com quem fechou e por quê.
+		var doNo = objectMapper.readTree(mockMvc
+			.perform(get("/admin/network/nodes/alerts-history").header("X-Session-Token", admin.token())
+				.param("subject", no.id()))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+		assertThat(doNo.get("entries").size()).isEqualTo(1);
+		assertThat(doNo.get("entries").get(0).get("resolutionNote").asString())
+			.isEqualTo("liberado do balanceamento com causa");
+		assertThat(doNo.get("entries").get(0).get("resolvedBy").asString()).isNotEqualTo("auto: sem reaparecer");
+
+		mockMvc
+			.perform(post("/admin/network/nodes/alerts-history/" + chave + "/resolve").header("X-Session-Token",
+				admin.token()).contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "de novo"))))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("ALERT_NOT_OPEN"));
+	}
+
 	// ---------------------------------------------------------------- helpers
-
-	private record Node(String id, String key) {
-	}
-
-	private record Session(String token, String userId) {
-	}
-
-	private Session adminSession() throws Exception {
-		var session = auth.authenticate("net_mode_admin");
-		TestDatabase.setAdmin(session.userId());
-		return new Session(session.token(), session.userId());
-	}
 
 	private Node activeNode(String admin, String name, List<String> profiles) throws Exception {
 		return activeNode(admin, name, profiles, 4);
@@ -360,9 +621,38 @@ class NetworkModesTests {
 			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", node.id())
 				.header("X-Node-Key", node.key()).contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0", "observed",
-					Map.of("cpuPercent", 5.0, "memoryMb", 1024, "runningTasks", 0)))))
+					Map.of("cpuPercent", 5.0, "memoryMb", 1024, "memoryAvailableMb", 7168, "runningTasks", 0)))))
 			.andExpect(status().isOk());
 		return node;
+	}
+
+	private Session adminSession() throws Exception {
+		var session = auth.authenticate("net_mode_admin");
+		TestDatabase.setAdmin(session.userId());
+		return new Session(session.token(), session.userId());
+	}
+
+	private tools.jackson.databind.JsonNode dashboard(String token) throws Exception {
+		return objectMapper.readTree(mockMvc.perform(get("/admin/network/nodes/dashboard").header("X-Session-Token", token))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+	}
+
+	private void heartbeat(Node node) throws Exception {
+		mockMvc
+			.perform(post("/network/nodes/heartbeat").header("X-Node-Id", node.id()).header("X-Node-Key", node.key())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("runtimeVersion", "0.1.0", "observed",
+					Map.of("cpuPercent", 5.0, "runningTasks", 0)))))
+			.andExpect(status().isOk());
+	}
+
+	private record Node(String id, String key) {
+	}
+
+	private record Session(String token, String userId) {
 	}
 
 	private void enqueue(String prefix, int count) {

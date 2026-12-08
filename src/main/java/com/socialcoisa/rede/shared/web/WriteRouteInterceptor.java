@@ -2,9 +2,15 @@ package com.socialcoisa.rede.shared.web;
 
 import java.util.List;
 
+import java.io.IOException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerInterceptor;
+
+import com.socialcoisa.rede.moderation.application.HoneypotGuard;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -71,6 +77,10 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		// Renovação do certificado mTLS do nó (brief §10): mesmo credencial de nó, e o nó não tem
 		// sessão de navegador. O controller confere X-Node-Id + X-Node-Key antes de assinar.
 		"/network/nodes/me/certificate",
+		// O nó declara o que consegue executar (V390, brief §8.2 "Health checks"). Mesma credencial
+		// de nó, conferida no controller; a config assinada continua sendo a única fonte de
+		// permissão, e o controller recorta a declaração pelos tipos que ela autoriza.
+		"/network/nodes/me/executor-capabilities",
 		// Cópia do banco no nó de reserva (V364): o nó confirma a própria cópia. Mesma credencial
 		// de nó (X-Node-Id + X-Node-Key), conferida no controller; o GET do dump é leitura e não
 		// passa por aqui.
@@ -108,15 +118,20 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/network/join/applications",
 		"/network/join/reveal");
 
+	private static final Logger LOG = LoggerFactory.getLogger(WriteRouteInterceptor.class);
+
 	private final AntPathMatcher matcher = new AntPathMatcher();
 	private final CurrentUserResolver currentUserResolver;
+	private final HoneypotGuard honeypots;
 
-	WriteRouteInterceptor(CurrentUserResolver currentUserResolver) {
+	WriteRouteInterceptor(CurrentUserResolver currentUserResolver, HoneypotGuard honeypots) {
 		this.currentUserResolver = currentUserResolver;
+		this.honeypots = honeypots;
 	}
 
 	@Override
-	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+	public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
+			throws IOException {
 		if (!isWrite(request.getMethod())) {
 			return true;
 		}
@@ -139,13 +154,64 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 
 		// O recurso da sanção tem resolução própria: a pessoa suspensa continua lendo as decisões
 		// dela e o token é conferido sem exigir o que a suspensão bloqueia.
-		if ("POST".equals(request.getMethod()) && "/me/sanctions/appeals".equals(path)) {
-			currentUserResolver.resolveSanctions(request.getHeader("X-Session-Token"));
-		}
-		else {
-			currentUserResolver.resolve(request.getHeader("X-Session-Token"));
+		CurrentUser user = "POST".equals(request.getMethod()) && "/me/sanctions/appeals".equals(path)
+			? currentUserResolver.resolveSanctions(request.getHeader("X-Session-Token"))
+			: currentUserResolver.resolve(request.getHeader("X-Session-Token"));
+
+		// Campo-armadilha preenchido (marcado pelo DecoyBodyFilter antes do controller). O cadastro
+		// declara o campo e devolve a própria resposta falsa; post e comentário declaram o campo e
+		// respondem falso no formato do app; em empresas o `website` é o site da empresa, um campo
+		// real e validado, e não se descarta. Qualquer outra escrita é descartada aqui, sem chegar
+		// ao controller, com sucesso falso.
+		if (request.getAttribute(HoneypotGuard.DECOY_ATTRIBUTE) instanceof String trap && !declaresRealWebsite(path)) {
+			honeypots.triggered(user.id().value(), trap, path);
+			if (!keepsOwnTrap(path)) {
+				faked(request, response);
+				return false;
+			}
 		}
 		return true;
+	}
+
+	/**
+	 * Rotas onde `website` é um campo real do formulário de empresas (o site da empresa): o
+	 * conteúdo ali é validado pelo serviço e não é armadilha. Comparação por segmento inteiro:
+	 * `/empresasXYZ` não é uma rota de empresa.
+	 */
+	private static boolean declaresRealWebsite(String path) {
+		return path.equals("/empresas") || path.startsWith("/empresas/")
+			|| path.startsWith("/admin/empresas/");
+	}
+
+	/**
+	 * Rotas cujo controller lê o próprio `website` e devolve a resposta falsa: o cadastro, o post
+	 * e o comentário de post. As outras escritas que terminam em `/comments` (editar, fixar,
+	 * reagir) NÃO leem o campo e precisam do descarte aqui — senão bane e grava.
+	 */
+	private static boolean keepsOwnTrap(String path) {
+		return path.equals("/auth/signup") || path.equals("/feed/posts")
+			|| path.matches("/feed/posts/[^/]+/comments");
+	}
+
+	/** As escritas que criam recurso com id (quem responde 201 `{"id":...}` no sucesso). */
+	private static boolean criaRecurso(String path) {
+		return path.equals("/feed/posts") || path.equals("/auth/signup")
+			|| path.matches("/feed/posts/[^/]+/comments");
+	}
+
+	/**
+	 * A resposta que o controller teria dado: escrita de criação devolve o recurso com um id que
+	 * não existe; o resto devolve sucesso vazio. Nada do corpo da tentativa é ecoado.
+	 */
+	private void faked(HttpServletRequest request, HttpServletResponse response) throws IOException {
+		boolean creates = "POST".equalsIgnoreCase(request.getMethod()) && criaRecurso(path(request));
+		response.setStatus(creates ? 201 : 200);
+		response.setContentType("application/json");
+		response.setCharacterEncoding("UTF-8");
+		response.getWriter().write(creates
+			? "{\"id\":\"honeypot_" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"}"
+			: "{}");
+		response.getWriter().flush();
 	}
 
 	/** O prefixo do gateway S3. Um só lugar decide, para a rota e a checagem não divergirem. */

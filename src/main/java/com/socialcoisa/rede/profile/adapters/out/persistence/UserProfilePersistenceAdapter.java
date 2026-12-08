@@ -70,16 +70,13 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 		}
 		@SuppressWarnings("unchecked")
 		List<Object[]> rows = em.createNativeQuery("""
-				select id, created_at,
-					case when email_verified_at is not null or totp_enabled_at is not null
-						or email_otp_enabled_at is not null or federated_second_factor_at is not null
-					then 1 else 0 end
+				select id, created_at
 				from users where id in (:ids)""")
 			.setParameter("ids", ids)
 			.getResultList();
 		return rows.stream()
 			.map(row -> new com.socialcoisa.rede.profile.application.port.out.ReputationSeed(
-				(String) row[0], instantOf(row[1]), ((Number) row[2]).intValue() == 1))
+				(String) row[0], instantOf(row[1])))
 			.toList();
 	}
 
@@ -348,6 +345,51 @@ class UserProfilePersistenceAdapter implements UserProfileRepository {
 		@SuppressWarnings("unchecked")
 		List<String> ids = query.getResultList();
 		return ids;
+	}
+
+	@Override
+	public List<com.socialcoisa.rede.profile.application.port.out.WrappedAccount> wrappedAccounts(String afterId,
+			int limit) {
+		var query = em.createNativeQuery(afterId == null
+			? "select id, reputation, created_at from users where email_verified_at is not null"
+				+ " and username not like 'removed-%' and email not like 'removed+%'"
+				+ " order by id limit :limit"
+			: "select id, reputation, created_at from users where email_verified_at is not null"
+				+ " and username not like 'removed-%' and email not like 'removed+%'"
+				+ " and id > :afterId order by id limit :limit")
+			.setParameter("limit", limit);
+		if (afterId != null) {
+			query.setParameter("afterId", afterId);
+		}
+		@SuppressWarnings("unchecked")
+		List<Object[]> linhas = query.getResultList();
+		List<com.socialcoisa.rede.profile.application.port.out.WrappedAccount> contas = new java.util.ArrayList<>();
+		for (Object[] linha : linhas) {
+			contas.add(new com.socialcoisa.rede.profile.application.port.out.WrappedAccount((String) linha[0],
+				((Number) linha[1]).intValue(), instante(linha[2])));
+		}
+		return contas;
+	}
+
+	@Override
+	public boolean wrappedElegivel(String userId) {
+		Number n = (Number) em.createNativeQuery("select count(*) from users where id = :userId"
+				+ " and email_verified_at is not null"
+				+ " and username not like 'removed-%' and email not like 'removed+%'")
+				.setParameter("userId", userId)
+				.getSingleResult();
+		return n != null && n.longValue() > 0;
+	}
+
+	/** {@code created_at} volta como {@code Timestamp} ou {@code LocalDateTime} (H2/MariaDB em modo local). */
+	private static java.time.Instant instante(Object valor) {
+		if (valor instanceof java.sql.Timestamp t) {
+			return t.toInstant();
+		}
+		if (valor instanceof java.time.LocalDateTime l) {
+			return l.atZone(com.socialcoisa.rede.wrapped.domain.WrappedAno.FUSO).toInstant();
+		}
+		throw new IllegalStateException("Data de criação em formato inesperado: " + valor.getClass());
 	}
 
 	@Override

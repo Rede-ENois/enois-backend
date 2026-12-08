@@ -24,6 +24,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.socialcoisa.rede.identity.domain.IdentityVerification;
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
 
 import tools.jackson.databind.JsonNode;
@@ -68,6 +69,9 @@ class DiditCapacityAndReleaseTests {
 	private JdbcTemplate jdbc;
 
 	@Autowired
+	private com.socialcoisa.rede.identity.application.IdentityPendingCleanupWorker pendingCleanup;
+
+	@Autowired
 	private com.socialcoisa.rede.identity.application.DiditCapacityService capacity;
 
 	@Autowired
@@ -103,6 +107,49 @@ class DiditCapacityAndReleaseTests {
 		assertThat(capacity.startedThisCycle()).isEqualTo(mes + restante);
 
 		limparSessoesSimuladas(capacity.startedThisCycle() - mes);
+	}
+
+	/**
+	 * Teto DIÁRIO: o mensal para a cobrança no agregado, mas uma rodada grande consumiria metade do
+	 * mês num dia. Com o teto em 2 e uma rodada de 5, saem 2 convites — e os 2 primeiros da fila,
+	 * que é a ordem por credibilidade da consulta de candidatos.
+	 */
+	@Test
+	void tetoDiarioLimitaAQuantidadeDeConvitesDaRodada() throws Exception {
+		String admin = adminKey("limites-admin-diario");
+		String maisCredivel = auth("limites-diario-alto").userId();
+		String segundo = auth("limites-diario-medio").userId();
+		String terceiro = auth("limites-diario-baixo").userId();
+		credibilidade(maisCredivel, 900);
+		credibilidade(segundo, 800);
+		credibilidade(terceiro, 700);
+		// O H2 é compartilhado pela classe: convites de outros testes contam no teto do dia. O que este
+		// teste mede é o CORTE, então a conta é relativa — não 2 absoluto.
+		int jaHoje = jdbc.queryForObject(
+			"select count(*) from didit_verification_grants where revoked_at is null", Integer.class);
+		int teto = jaHoje + 2;
+		// A credibilidade mínima é 0 porque as outras contas da suíte também entram na fila; o limite de
+		// simultâneas sobe para não cortar antes do teto diário.
+		updateSettings(admin, Map.of("usersPerRound", 5, "minReputation", 0, "dailyLimit", teto,
+			"maxSimultaneous", 100, "paused", false));
+
+		mockMvc.perform(post("/admin/identity/release/rounds").header("X-Session-Token", session(admin).token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.releasedCount").value(2));
+
+		// O teto corta a rodada, não a ordena: as duas vagas do dia foram para quem tem mais.
+		assertThat(temConvite(maisCredivel)).as("primeiro da fila").isTrue();
+		assertThat(temConvite(segundo)).as("segundo da fila").isTrue();
+		assertThat(temConvite(maisCredivel)).as("o de 900 entrou; o de 700 nao").isTrue();
+		assertThat(temConvite(terceiro)).as("terceiro fica para amanhã").isFalse();
+
+		// Segunda rodada no mesmo dia: o teto já foi consumido e a rodada para.
+		mockMvc.perform(post("/admin/identity/release/rounds").header("X-Session-Token", session(admin).token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.state").value("PAUSED"))
+			.andExpect(jsonPath("$.releasedCount").value(0));
+
+		updateSettings(admin, Map.of("dailyLimit", 30, "maxSimultaneous", 100, "usersPerRound", 5));
 	}
 
 	@Test
@@ -172,6 +219,26 @@ class DiditCapacityAndReleaseTests {
 			.andExpect(status().isServiceUnavailable())
 			.andExpect(jsonPath("$.code").value("IDENTITY_CAPACITY_EXHAUSTED"));
 		limparSessoesSimuladas(antes);
+	}
+
+	@Test
+	void tentativaSemDesfechoEmVinteEQuatroHorasECanceladaNaProximaLeitura() throws Exception {
+		TestAuthHelper.AuthSession session = auth("limites-vencida");
+		String userId = session.userId();
+		java.sql.Timestamp inicio = java.sql.Timestamp.from(Instant.now().minus(IdentityVerification.PRAZO)
+			.minusSeconds(60));
+		jdbc.update("""
+			insert into identity_verifications (id, user_id, provider, state, attempt_id, started_at, updated_at)
+			values (?, ?, 'didit', 'PENDING', ?, ?, ?)
+			""", "verif-vencida-" + userId, userId, "session-vencida", inicio, inicio);
+
+		mockMvc.perform(get("/identity").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.state").value("NOT_VERIFIED"))
+			.andExpect(jsonPath("$.verified").value(false));
+
+		// O trabalho de limpeza acha a linha pelo banco (a mesma consulta, no MySQL do teste).
+		assertThat(pendingCleanup.purge()).isZero();
 	}
 
 	@Test

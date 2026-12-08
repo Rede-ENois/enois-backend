@@ -36,18 +36,25 @@ public class StorageLifecycle {
 	private final StorageCatalogRepository catalog;
 	private final AuditTrail audit;
 	private final Clock clock;
-	private final StorageCatalogService cota;
+	private final StorageOwnerQuota cota;
+	/**
+	 * A política do bucket vem do serviço de versões — a mesma leitura que o gateway e o painel
+	 * fazem —, não do repositório: assim a régua de nome de bucket e o padrão de bucket sem política
+	 * são um ponto só.
+	 */
+	private final StorageVersionService versions;
 
 	/**
 	 * @param cota o serviço que mantém a conta do participante em memória; {@code null} nos testes
 	 *             que só medem a decisão de lapidar
 	 */
 	StorageLifecycle(StorageCatalogRepository catalog, AuditTrail audit, Clock clock,
-			@org.springframework.lang.Nullable StorageCatalogService cota) {
+			@org.springframework.lang.Nullable StorageOwnerQuota cota, StorageVersionService versions) {
 		this.catalog = catalog;
 		this.audit = audit;
 		this.clock = clock;
 		this.cota = cota;
+		this.versions = versions;
 	}
 
 	/**
@@ -56,7 +63,7 @@ public class StorageLifecycle {
 	 */
 	private void esqueceuAConta(StorageObject object) {
 		if (cota != null) {
-			cota.esquecerUsoDoParticipante(object.createdBy());
+			cota.esquecer(object.createdBy());
 		}
 	}
 
@@ -87,8 +94,7 @@ public class StorageLifecycle {
 
 		List<Purged> liberados = new ArrayList<>();
 		for (StorageObject version : catalog.supersededBefore(cutoff(now), MAX_OBJECTS)) {
-			StorageBucketPolicy policy = catalog.bucketPolicy(version.bucket())
-				.orElseGet(() -> StorageBucketPolicy.padrao(version.bucket()));
+			StorageBucketPolicy policy = versions.bucketPolicy(version.bucket());
 			// A varredura de repositório é global; a retenção é de cada bucket. Sem política, a
 			// versão não é liberada — o padrão é guardar.
 			Instant purgeAfter = policy.purgeAfterForSupersededAt(version.updatedAt());

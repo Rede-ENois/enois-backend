@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.network.application.port.out;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -60,9 +61,18 @@ public interface NetworkNodeRepository {
 	 */
 	void observeIp(String id, String ip, Instant now);
 
+	/**
+	 * O que o nó declarou conseguir executar das tarefas que a config autoriza (brief §8.2,
+	 * "Health checks"). Lista vazia é "declarou não conseguir nada"; nulo é "não declarou" e não é
+	 * gravado — o despacho não pode confundir "não subiu depois da atualização" com "não consegue".
+	 */
+	void observeExecutorTaskTypes(String id, java.util.List<String> taskTypes, Instant now);
+
 	/** Heartbeat: capacidade observada, versão do runtime e último contato. */
-	void touch(String id, String runtimeVersion, Double cpuPercent, Integer memoryMb, Integer runningTasks,
-			Long diskFreeMb, Long diskTotalMb, Long contentUsedMb, Long bytesInMb, Long bytesOutMb, Instant now);
+	void touch(String id, String runtimeVersion, Double cpuPercent, Integer memoryMb,
+			Integer memoryAvailableMb, Integer runningTasks, Long diskFreeMb, Long diskTotalMb,
+			Double diskIops, Double diskLatencyMs, BigDecimal temperatureC, Long contentUsedMb, Long bytesInMb,
+			Long bytesOutMb, Instant now);
 
 	long countByStatus(NodeStatus status);
 

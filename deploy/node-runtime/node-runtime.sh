@@ -54,6 +54,37 @@ EVENTS_MAX=20
 # apagar a linha que ainda não subiu). O arquivo é do nó, fica em 0600 junto da chave e é esvaziado
 # assim que o heartbeat leva as linhas.
 EVENTS_FILE="$NODE_HOME/pending-events"
+# Contadores do disco no fim do ciclo ANTERIOR (`/proc/diskstats`), para o I/O do intervalo. O
+# intervalo é entre heartbeats e não pode estar em memória: `cycle` roda num processo por volta.
+DISKSTATE_FILE="$NODE_HOME/disk-prev"
+# O arquivo de contadores do kernel lido pela medição de I/O do ciclo. Variável e não caminho fixo
+# para o harness poder servir contadores conhecidos; em produção o padrão é o do kernel.
+DISKSTATS_FILE="${DISKSTATS_FILE:-/proc/diskstats}"
+# Contadores de rede (acumulado, em BYTES) e instante da medida anterior, para a TAXA de entrada e
+# saída do intervalo. Mesmo motivo do disco: `cycle` roda num processo por volta, então o intervalo
+# que só o processo anterior viu fica em arquivo. É uma medida SEPARADA do acumulado que vai para o
+# painel do participante — aquele é o total desde o boot, este é MiB/s.
+NETSTATE_FILE="$NODE_HOME/net-prev"
+NET_DEV_FILE="${NET_DEV_FILE:-/proc/net/dev}"
+# Sensores de temperatura lidos pela mesma razão: caminho fixo em produção, sobreponível no harness
+# (e no container, quando o `/sys` do host é montado em outro ponto).
+THERMAL_HWMON_DIR="${THERMAL_HWMON_DIR:-/sys/class/hwmon}"
+THERMAL_ZONE_DIR="${THERMAL_ZONE_DIR:-/sys/class/thermal}"
+# Acima disto a leitura é descartada: nenhum componente em operação normal passa de 110 °C, e o que
+# passa é sensor de ponto de critério ou sensor quebrado.
+THERMAL_MAX_C="${THERMAL_MAX_C:-110}"
+# Diretório de processos lido pela contagem de threads (brief §8.2, "threads"). Variável e não
+# caminho fixo pelo mesmo motivo dos contadores de disco: o harness serve um diretório conhecido, e
+# em produção é o do kernel.
+PROC_ROOT="${PROC_ROOT:-/proc}"
+# Intervalo do release das habilidades do executor (brief §8.2, "Health checks"). A declaração vai
+# JUNTO da config que o nó já lê e verifica — não há segundo canal: o mesmo GET autenticado leva o
+# que a máquina consegue executar, e a resposta do Control Plane é a config assinada, com ou sem a
+# declaração. O intervalo evita repetir a declaração a cada ciclo; a primeira já sai com a primeira
+# config, porque não há nada publicado ainda.
+RELEASE_EVERY="${RELEASE_EVERY:-5}"
+RELEASE_LAST_FILE="$NODE_HOME/executor-capabilities.json"
+
 event() {
   # event <nivel> <mensagem>: guarda para o próximo heartbeat.
   local level="$1" message="$2"
@@ -127,12 +158,24 @@ json_flag() {
 
 # allowedTasks da config assinada — a ÚNICA fonte de permissão de execução.
 allowed_tasks() {
-  local config rc
+  local config rc cache capacity declaracao_body=()
   if [[ ! -s "$NODE_HOME/pinning-key" ]]; then
     notice_once sem-pino 'sem pinning-key — config não verificável; rode --start para pinar a chave'
     return 1
   fi
-  config=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+  # A declaração de capacidade vai JUNTO da leitura da config: é o mesmo GET autenticado que o nó já
+  # faz, e o Control Plane que ainda não conhece o campo o ignora (`--get` porque é leitura). Não há
+  # segundo canal nem segunda credencial — a declaração é dado do pedido que já existe.
+  #
+  # Ela sai sobre a lista que o nó está VIVENDO hoje (o cache verificado, se ainda vale): declarar
+  # sobre uma permissão que ninguém leu seria inventar. Sem cache válido a lista é vazia — nada
+  # autorizado, nada a declarar.
+  cache=$(allowed_tasks_da_cache 2>/dev/null) && cache=$(allowed_tasks_list <<<"$cache")
+  capacity=$(declaracao_de_capacidade "$cache")
+  if declaracao_vencida "$capacity"; then
+    declaracao_body=(--get --data-urlencode "executorTaskTypes=$capacity")
+  fi
+  config=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${declaracao_body[@]}" \
     "${auth[@]}" "$CONTROL_PLANE/network/nodes/me/config")
   rc=$?
   if (( rc != 0 )); then
@@ -144,12 +187,18 @@ allowed_tasks() {
       return 1
     fi
     # Queda de transporte: o Control Plane não respondeu. A permissão que ele assinou continua
-    # valendo enquanto o TTL dela não vence (doc 06 §6) — blip de rede não derruba nó sadio.
+    # valendo enquanto o TTL dela não vence (doc 06 §6) — blip de rede não derruba nó sadio. A
+    # declaração também não foi aceita: o instante NÃO é gravado (queda não é publicação).
     allowed_tasks_da_cache
     return $?
   fi
   config_valida "$config" || return 1
   config_cache_guardar "$config"
+  # A resposta veio e conferiu: a config é a resposta a ESTE pedido, e a declaração que viajou com ele
+  # foi aceita. O instante e o corpo ficam para o intervalo.
+  if (( ${#declaracao_body[@]} > 0 )); then
+    printf '%s\n%s' "$(date +%s)" "$capacity" > "$RELEASE_LAST_FILE" 2>/dev/null || true
+  fi
   printf '%s' "$config"
 }
 
@@ -1340,11 +1389,93 @@ exec_api_request() {
   printf '[executor] rota %s status=%s bytes=%s\n' "$route" "$status" "$bytes"
 }
 
+# O que cada tipo de tarefa EXIGE da máquina além do que o runtime já usa (bash, sed, awk, curl).
+# Só dependência externa entra aqui.
+executor_nao_roda() {
+  # executor_nao_roda <tipo>: 0 quando esta máquina NÃO consegue executar o tipo.
+  case "$1" in
+    MEDIA_TRANSCODE) ! command -v ffmpeg >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
+# A declaração de capacidade: dos tipos que a config AUTORIZA, os que esta máquina roda.
+#
+# <autorizados> é só a lista de nomes (como `allowed_tasks_list` a lê), não o JSON da config: misturar
+# os dois embrulharia os colchetes uma segunda vez e o Control Plane recusaria o corpo. Lista VAZIA é
+# declaração honesta ("o único tipo autorizado não roda aqui") e o despacho a respeita; a AUSÊNCIA da
+# declaração é "não declarou", e aí vale a permissão do perfil.
+declaracao_de_capacidade() {
+  local autorizados="${1:-}" tipo lista=''
+  for tipo in $(printf '%s' "$autorizados" | tr ',' ' '); do
+    tipo=$(printf '%s' "$tipo" | tr -d '" ')
+    [[ -n "$tipo" ]] || continue
+    executor_nao_roda "$tipo" && continue
+    lista="$lista${lista:+,}\"$tipo\""
+  done
+  printf '%s' "[$lista]"
+}
+
+# O intervalo: declaração igual à que o Control Plane JÁ RECEBEU e instante recente não se repetem.
+# O arquivo do NODE_HOME guarda o instante na primeira linha e o corpo na segunda. Só a resposta
+# aceita grava — tentativa que não chegou seria dada como publicada até a janela seguinte, e o
+# Control Plane seguiria sem saber que esta máquina perdeu o executor: o caso que a declaração existe
+# para evitar. Declaração DIFERENTE sai na hora (capacidade perdida não espera a janela).
+declaracao_vencida() {
+  # declaracao_vencida <capacidade>: 0 quando há de enviar a declaração neste ciclo.
+  local capacidade="$1" agora ultimo publicado=''
+  [[ -f "$RELEASE_LAST_FILE" ]] || return 0
+  ultimo=$(head -n 1 "$RELEASE_LAST_FILE" 2>/dev/null)
+  publicado=$(sed -n '2,$p' "$RELEASE_LAST_FILE" 2>/dev/null | tr -d '\n')
+  [[ "$ultimo" =~ ^[0-9]+$ ]] || return 0
+  [[ "$publicado" == "$capacidade" ]] || return 0
+  agora=$(date +%s)
+  (( agora - ultimo >= RELEASE_EVERY * ${NODE_POLL_SECONDS:-15} ))
+}
+
 cycle() {
   # 1. heartbeat: estado, modo e se pode pedir tarefa.
-  local hb mode accept_tasks observed_cpu observed_mem observed_disk observed_term term_part disk_part
+  local hb mode accept_tasks observed_cpu observed_mem observed_avail mem_swap mem_pressure observed_disk observed_term term_part disk_part mem_part
+  local disk_now disk_prev disk_prev_at disk_now_ns d_reads d_writes d_ms p_reads p_writes p_ms ops disk_io_iops disk_io_latency disk_io_part=
+  local net_now net_prev net_prev_at net_now_ns n_rx n_tx p_rx p_tx net_rate_part=
+  local temp_part temp_max_c temp_max_raw temp_file temp_raw temp_c
+  local runtime_part threads
   observed_cpu=$(awk 'NR==1 {printf "%.1f", $1}' /proc/loadavg 2>/dev/null || echo 0)
-  observed_mem=$(awk '/MemAvailable/ {printf "%d", ($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+  # Memória em DUAS medidas, como o Control Plane lê desde a V378: `memoryMb` é o USO e
+  # `memoryAvailableMb` o DISPONÍVEL. Antes o runtime media só `MemAvailable` e o mandava como
+  # `memoryMb`, que o Control Plane compara com o teto cedido — um nó com 7,9 GB livres de 8 GB
+  # declarados saía do balanceamento como "teto atingido", com a máquina ociosa. O uso é
+  # `MemTotal - MemAvailable` (a definição que o próprio relatório do sistema usa); swap é
+  # `SwapUsed` (o DEFAULT do kernel já é `SwapTotal - SwapFree`). Sem `/proc/meminfo` a medida não
+  # vai: ausente é "não medido", e 0 seria "máquina ociosa" para o que ninguém leu.
+  mem_part=''
+  if [[ -r /proc/meminfo ]]; then
+    mem_medido=$(awk '
+      /^MemTotal:/ {total = $2}
+      /^MemAvailable:/ {avail = $2}
+      /^SwapTotal:/ {stotal = $2}
+      /^SwapFree:/ {sfree = $2}
+      END {
+        if (avail == "" || total == "") exit 1
+        printf "%d %d", int((total - avail) / 1024), int(avail / 1024)
+        if (stotal != "") printf " %d", int((stotal - sfree) / 1024)
+      }' /proc/meminfo 2>/dev/null) || mem_medido=''
+    if [[ -n "$mem_medido" ]]; then
+      read -r observed_mem observed_avail mem_swap <<<"$mem_medido"
+      mem_part="\"memoryMb\":$observed_mem,\"memoryAvailableMb\":$observed_avail"
+      [[ "${mem_swap:-}" =~ ^[0-9]+$ ]] && mem_part="$mem_part,\"swapUsedMb\":$mem_swap"
+    fi
+  fi
+  # Pressão de memória (brief §8.2, "pressão de memória"): o PSI do kernel mede o tempo em que
+  # tarefas ficaram paradas esperando memória — o número que diz "o nó está sofrendo" antes de o
+  # uso chegar ao teto. Média de 300 s, em porcentagem; sem o arquivo (kernel anterior a 4.20, ou
+  # PSI desligado no boot) o campo NÃO vai.
+  if [[ -r /proc/pressure/memory ]]; then
+    mem_pressure=$(awk '
+      /^some/ {for (i = 1; i <= NF; i++) if ($i ~ /^avg300=/) {v = $i; sub(/^avg300=/, "", v); printf "%.1f", v}}
+    ' /proc/pressure/memory 2>/dev/null)
+    [[ -n "$mem_pressure" ]] && mem_part="$mem_part,\"memoryPressurePercent\":$mem_pressure"
+  fi
   # Disco livre MEDIDO no diretório de estado do nó — é este que o Control Plane mostra ao lado do
   # `declared_disk_mb` do enroll e que a capacidade do Storage leva em conta. O declarado é o que o
   # participante prometeu; este é o que existe. Sem a medida, um nó que perdeu disco continua sendo
@@ -1355,6 +1486,128 @@ cycle() {
   # linha para nomes com espaço.
   observed_disk=$(df -P -m "$NODE_HOME" 2>/dev/null | awk 'NR==2 {print $4}')
   [[ "$observed_disk" =~ ^[0-9]+$ ]] || observed_disk=''
+  # IOPS e latência de disco (brief §8.2), medidos como DELTA entre este ciclo e o anterior em
+  # `/proc/diskstats` — o arquivo apontado por `DISKSTATS_FILE`, que em produção é o do kernel. Ler o
+  # contador absoluto e mandar o total seria inútil: os campos são taxa e tempo por operação.
+  #
+  # O denominador é o intervalo desde a MEDIDA anterior, gravado em NANOSSEGUNDOS neste mesmo
+  # arquivo de estado. Tempo de arquivo (`stat -c %Y`) seria mais barato, mas a precisão dele varia
+  # com o sistema de arquivos da máquina do participante — e num intervalo de 5 s, 1 s de erro
+  # vira 20% de IOPS. O relógio do runtime é a única fonte que tem a mesma resolução no `/tmp`, em
+  # tmpfs e em qualquer volume.
+  #
+  # O que conta como disco: `sd*`, `nvme*n1`, `vd*`, `xvd*` e `hd*` — os nomes que o kernel dá aos
+  # discos físicos e virtuais. Ficam de fora partições (`sda1`) e dispositivos de bloco que não são
+  # disco (loop, ram, dm, md): o I/O deles já aparece no disco de baixo, e somar os dois contaria
+  # em dobro. Contadores não numéricos (disco removido) são ignorados.
+  #
+  # SEM MEDIDA no primeiro ciclo (não há anterior para subtrair) e sem amostra válida quando o
+  # intervalo é zero ou algum contador retrocedeu (disco trocado, contador de 32 bits reiniciado):
+  # nesses casos o campo NÃO vai. Retrocesso por campo é o que impede uma taxa falsa e enorme de
+  # virar o "IOPS" do nó no painel.
+  # Temperatura (brief §8.2, "quando disponível"). Vai a MAIOR leitura dentre as fontes: é a que
+  # decide risco de limiar, e uma média esconderia o componente que está cozinhando. Fontes: tudo
+  # que pendura em `/sys/class/hwmon/hwmon*/temp<N>_input` (CPU, GPU, NVMe, placa) e as zonas
+  # térmicas ACPI. O kernel publica milésimos de grau; o heartbeat manda graus com uma casa.
+  #
+  # Ausência é normal, não defeito: máquina virtual, container sem `--device`, kernel sem sensores e
+  # sessão sem permissão de leitura simplesmente não têm o arquivo — e então o campo NÃO vai. Mandar
+  # 0 °C seria afirmar uma medida que ninguém fez. Também não passa leitura fora da faixa de
+  # OPERAÇÃO (-40 a 110 °C): sensor quebrado e sensor de ponto de critério (~115-125 °C) devolveriam
+  # 120+ e virariam alarme. Variável `THERMAL_MAX_C` para máquina cujo limiar real é outro.
+  temp_part=''
+  temp_max_c=''
+  temp_max_raw=''
+  for temp_file in "$THERMAL_HWMON_DIR"/hwmon*/temp*_input "$THERMAL_ZONE_DIR"/thermal_zone*/temp; do
+    [[ -r "$temp_file" ]] || continue
+    read -r temp_raw < "$temp_file" 2>/dev/null || continue
+    [[ "$temp_raw" =~ ^-?[0-9]+$ ]] || continue
+    # A divisão do shell é INTEIRA: `39625 / 1000` é 39, e a fração do sensor morre antes de
+    # existir — a casa decimal que o Control Plane guarda (`BigDecimal` de uma casa) nunca seria
+    # exercitada pelo runtime, e dois sensores a 39,9 e 39,1 empatariam na escolha da maior. Em
+    # `awk`, como CPU, memória e I/O: o valor real compara (milésimos, inteiros) e o maior sai
+    # com uma casa.
+    temp_c=$(awk -v t="$temp_raw" 'BEGIN { printf "%.1f", t / 1000 }')
+    if awk -v t="$temp_raw" -v min=-40 -v max="$THERMAL_MAX_C" 'BEGIN { exit !(t / 1000 >= min && t / 1000 <= max) }'; then
+      if [[ -z "$temp_max_raw" ]] || (( temp_raw > temp_max_raw )); then
+        temp_max_raw=$temp_raw
+        temp_max_c=$temp_c
+      fi
+    fi
+  done
+  if [[ -n "$temp_max_raw" ]]; then
+    temp_part=",\"temperatureC\":$temp_max_c"
+  fi
+  # Processo do runtime (brief §8.2, "Runtime": threads). O runtime do nó é um `bash` por ciclo — cada
+  # volta é uma execução curta e sai —, então o que existe para medir aqui é o número de threads do
+  # processo que está medindo: `Threads:` de `/proc/<pid>/status`, que o kernel publica para a tarefa
+  # inteira (o thread de sinal do bash e o que ele abriu). Não é "threads do sistema": é o processo
+  # do nó, e é o que a §8.2 pede no bloco "Runtime".
+  #
+  # NÃO vai daqui: GC, heap e non-heap (não há coletor nem heap em shell — o do Control Plane é do
+  # processo Java dele), e uptime/reinicializações (o processo morre a cada ciclo; o que se mede de
+  # vida do HOST é `uptimeSeconds`, que já existe desde o ciclo anterior). Mandar 0 seria afirmar
+  # "zero threads", que é outra medida: sem `/proc/<pid>/status` o campo NÃO vai.
+  runtime_part=''
+  if [[ -r "$PROC_ROOT/self/status" ]]; then
+    threads=$(awk '/^Threads:/ {print $2; exit}' "$PROC_ROOT/self/status" 2>/dev/null)
+    if [[ "$threads" =~ ^[0-9]+$ ]]; then
+      runtime_part=",\"threads\":$threads"
+    fi
+  fi
+  disk_io_part=''
+  if [[ -r "$DISKSTATS_FILE" ]]; then
+    disk_now=$(awk '
+      {
+        name = $3
+        if (name !~ /^(sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+)$/) next
+        # Layout do kernel: 4 = leituras concluídas, 6 = setores lidos, 7 = ms lendo,
+        # 8 = escritas concluídas, 10 = setores escritos, 11 = ms escrevendo. As colunas de
+        # SETORES (6 e 10) não são tempo: usar 6/10 para latência daria sempre 0 ms.
+        if (NF < 11) next
+        reads += $4; writes += $8
+        ms += ($7 ~ /^[0-9]+$/ ? $7 : 0) + ($11 ~ /^[0-9]+$/ ? $11 : 0)
+        seen = 1
+      }
+      END {
+        if (!seen) exit 0
+        printf "%d %d %d", reads, writes, ms
+      }' "$DISKSTATS_FILE") || disk_now=''
+    if [[ -n "$disk_now" ]]; then
+      disk_prev_at=''
+      disk_prev=''
+      if [[ -r "$DISKSTATE_FILE" ]]; then
+        read -r disk_prev_at disk_prev < "$DISKSTATE_FILE" 2>/dev/null || true
+      fi
+      if [[ "$disk_now" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ && "$disk_prev" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ \
+            && "$disk_prev_at" =~ ^[0-9]+$ ]]; then
+        disk_now_ns=$(date +%s%N)
+        if [[ "$disk_now_ns" =~ ^[0-9]+$ ]] && (( disk_now_ns > disk_prev_at )); then
+          read -r d_reads d_writes d_ms <<<"$disk_now"
+          read -r p_reads p_writes p_ms <<<"$disk_prev"
+          if (( d_reads >= p_reads && d_writes >= p_writes && d_ms >= p_ms )); then
+            ops=$(( (d_reads - p_reads) + (d_writes - p_writes) ))
+            disk_io_iops=$(awk -v o="$ops" -v ns="$(( disk_now_ns - disk_prev_at ))" \
+              'BEGIN {printf "%.2f", o / (ns / 1000000000)}')
+            disk_io_part=",\"diskIops\":$disk_io_iops"
+            # Latência só faz sentido com operação concluída: sem I/O o tempo total é zero, e dividir
+            # afirmaria "0 ms", que não mede coisa nenhuma.
+            if (( ops > 0 )); then
+              disk_io_latency=$(awk -v ms="$(( d_ms - p_ms ))" -v o="$ops" 'BEGIN {printf "%.2f", ms / o}')
+              disk_io_part="$disk_io_part,\"diskLatencyMs\":$disk_io_latency"
+            fi
+          fi
+        fi
+      fi
+      # O estado do próximo ciclo é o de AGORA — mesmo quando esta rodada não mediu: se o arquivo
+      # não avançasse, um contador reiniciado deixaria o nó sem I/O até o processo reiniciar.
+      disk_now_ns=$(date +%s%N)
+      if [[ "$disk_now_ns" =~ ^[0-9]+$ ]]; then
+        printf '%s %s\n' "$disk_now_ns" "$disk_now" > "$DISKSTATE_FILE" 2>/dev/null \
+          && chmod 600 "$DISKSTATE_FILE" 2>/dev/null || true
+      fi
+    fi
+  fi
   # Tamanho do volume medido na MESMA chamada do livre: os dois saem da mesma linha do `df`, então
   # um não pode estar descrevendo um sistema de arquivos diferente do outro. É o que permite ao
   # Control Plane separar "espaço reservado pelo participante" (total - declarado) do "oferecido"
@@ -1378,17 +1631,84 @@ cycle() {
   # "quanto ele prometeu" -- a pergunta do §7 do brief do Storage. Zero é resposta legítima (nó
   # sem conteúdo), então o campo vai sempre que o cálculo roda; `df` que falhou não afeta.
   disk_part="$disk_part,\"usedMb\":$(( $(content_bytes) / 1048576 ))"
-  # Tráfego ACUMULADO das interfaces desde o boot (brief §8.2, "uso de rede"): o Control Plane já
-  # tem as colunas `observed_bytes_in_mb` / `observed_bytes_out_mb` (V345) e o heartbeat já aceita
-  # os campos — mas o runtime nunca os mediu, e o painel do nó não mostrava tráfego nenhum. Vai em
-  # MiB, como as outras medidas de tamanho; loopback fica de fora. Sem `/proc/net/dev` os campos
-  # NÃO vão: ausente é "não medido", nunca zero, que afirmaria "não transferiu nada".
+  # Tráfego (brief §8.2, "uso de rede"): o ACUMULADO das interfaces desde o boot, em MiB, fora o
+  # loopback. O Control Plane tinha as colunas (`V345`) e o heartbeat aceitava os campos, mas o
+  # runtime nunca os media — e o painel do participante (§18, "consultar tráfego") e o do admin
+  # mostravam tráfego nenhum.
+  #
+  # É o acumulado, e não a taxa por ciclo, porque é assim que o contrato o define: o participante
+  # vê `trafficInMb`/`trafficOutMb` e a FATIA de saída sobre o total (`outboundSharePercent`), e a
+  # V345 trata o valor como contador monotônico. Uma taxa por volta somada à coluna do último
+  # heartbeat daria o tráfego de UM ciclo no lugar do total, com um total que dança.
+  #
+  # O que soma: as interfaces que carregam tráfego de FORA — `eth*`, `en*`, `wl*` (Ethernet e Wi-Fi)
+  # e `ww*` (celular). Ficam de fora loopback (conversa do próprio nó), ponte (`br-*`), `docker0` e
+  # `veth*` (interfaces internas de container): o pacote de um container aparece nele e na ponte, e
+  # somar as duas contaria o mesmo tráfego duas vezes.
+  #
+  # Formato do kernel (`/proc/net/dev`): a linha da interface é `nome:` seguida de 16 contadores; o
+  # RECEBIDO (1º) e o TRANSMITIDO (9º) vêm em BYTES. Separar por `[: ]+` e contar posições fixas
+  # erraria: com o espaço depois de `:` a 2ª coluna fica vazia e o índice anda. Por isso os tokens
+  # são remontados após o `:` e o nome é comparado antes dele — o cabeçalho (`Inter-|`, `face |`)
+  # não termina em `:`, então nem entra. Sem `/proc/net/dev` e sem contador numérico os campos NÃO
+  # vão: ausente é "não medido", nunca zero, que afirmaria "não transferiu nada".
   net_part=''
-  if [[ -r /proc/net/dev ]]; then
-    net_medido=$(awk -F'[: ]+' '/^[ ]*[a-z]/ && $2 != "lo" { rx += $3; tx += $11 } END { printf "%d %d", rx / 1048576, tx / 1048576 }' /proc/net/dev)
-    read -r net_rx_mb net_tx_mb <<< "$net_medido"
-    if [[ "$net_rx_mb" =~ ^[0-9]+$ && "$net_tx_mb" =~ ^[0-9]+$ ]]; then
-      net_part=",\"bytesInMb\":$net_rx_mb,\"bytesOutMb\":$net_tx_mb"
+  if [[ -r "$NET_DEV_FILE" ]]; then
+    # Bytes crus (sem arredondar para MiB): a taxa do intervalo é a diferença entre dois ciclos, e
+    # arredondar cada leitura antes de subtrair perderia justamente o tráfego pequeno de um ciclo de
+    # 15 s. O campo do acumulado continua em MiB, como o contrato da V345 define.
+    net_medido=$(awk '
+      /^[ ]*[^ ]+:/ {
+        name = $1
+        sub(/:$/, "", name)
+        if (name !~ /^(eth|en|wl|ww)/) next
+        rest = $0
+        sub(/^[^:]*:/, "", rest)
+        n = split(rest, v, " ")
+        if (n < 9) next
+        if (v[1] !~ /^[0-9]+$/ || v[9] !~ /^[0-9]+$/) next
+        rx += v[1]; tx += v[9]
+        seen = 1
+      }
+      END {
+        if (!seen) exit 0
+        printf "%d %d", rx, tx
+      }' "$NET_DEV_FILE" 2>/dev/null) || net_medido=''
+    if [[ "$net_medido" =~ ^[0-9]+\ [0-9]+$ ]]; then
+      net_part=",\"bytesInMb\":$(( ${net_medido%% *} / 1048576 )),\"bytesOutMb\":$(( ${net_medido##* } / 1048576 ))"
+      # Taxa do intervalo (brief §8.2, "Throughput de entrada e saída"; §8.3, "throughput global"):
+      # MiB/s entre a medida ANTERIOR (instante em nanossegundos, no arquivo de estado) e esta. O
+      # acumulado diz "quanto já passou"; a taxa diz "quanto está passando", e a diferença entre
+      # amostras não pode ser refeita depois — o intervalo de cada uma não fica gravado.
+      #
+      # Sem medida anterior (primeiro ciclo), intervalo zero/não provável (relógio atrasado) ou
+      # contador que RETROCEDEU (interface recriada, contador de 32 bits reiniciado) os campos NÃO
+      # vão: uma taxa negativa ou de horas não é medida, e o painel diz "não medido" em vez de
+      # mostrar um valor que ninguém mediu.
+      net_prev_at=''
+      net_prev=''
+      if [[ -r "$NETSTATE_FILE" ]]; then
+        read -r net_prev_at net_prev < "$NETSTATE_FILE" 2>/dev/null || true
+      fi
+      net_now_ns=$(date +%s%N)
+      if [[ "$net_now_ns" =~ ^[0-9]+$ && "$net_prev" =~ ^[0-9]+\ [0-9]+$ \
+            && "$net_prev_at" =~ ^[0-9]+$ ]] && (( net_now_ns > net_prev_at )); then
+        read -r n_rx n_tx <<<"$net_medido"
+        read -r p_rx p_tx <<<"$net_prev"
+        if (( n_rx >= p_rx && n_tx >= p_tx )); then
+          net_rate=$(awk -v a="$n_rx" -v b="$p_rx" -v c="$n_tx" -v e="$p_tx" \
+            -v ns="$(( net_now_ns - net_prev_at ))" \
+            'BEGIN {s = ns / 1000000000; printf "%.3f %.3f", ((a - b) / 1048576) / s, ((c - e) / 1048576) / s}')
+          net_rate_part=",\"netInMbps\":${net_rate%% *},\"netOutMbps\":${net_rate##* }"
+        fi
+      fi
+      # O estado do próximo ciclo é o de AGORA — mesmo quando esta rodada não mediu: se o arquivo só
+      # avançasse nos ciclos bem-sucedidos, um contador reiniciado deixaria o nó sem taxa até alguém
+      # reiniciar o processo.
+      if [[ "$net_now_ns" =~ ^[0-9]+$ ]]; then
+        printf '%s %s\n' "$net_now_ns" "$net_medido" > "$NETSTATE_FILE" 2>/dev/null \
+          && chmod 600 "$NETSTATE_FILE" 2>/dev/null || true
+      fi
     fi
   fi
   # Linhas do ciclo vão JUNTO do heartbeat: é a única saída do nó (ele não abre porta), e o
@@ -1397,8 +1717,36 @@ cycle() {
   local events logs_part=""
   events=$(events_json)
   [[ -n "$events" ]] && logs_part=",\"logs\":[$events]"
+  # O corpo tem de ser JSON VÁLIDO. Ele é montado por fragmentos opcionais (`mem_part`,
+  # `temp_part`, `disk_io_part`, `disk_part`, `net_part`, `runtime_part`), e cada fragmento carrega
+  # a própria vírgula — é a única forma de o campo ausente não deixar vírgula solta. O separador
+  # depois de `runningTasks` esteve ausente e `temp_part`/`disk_io_part` começavam sem vírgula: com
+  # memória, temperatura ou I/O medidos o corpo ia malformado (`0"memoryMb"`), o Control Plane
+  # respondia 400 e o nó recebia "heartbeat falhou" a cada ciclo — saindo do balanceamento por
+  # `last_seen_at` velho, sem que nenhum campo da memória explicasse.
+  #
+  # A regra "cada fragmento carrega a própria vírgula" só fecha se o fragmento SEGUINTE só entrar
+  # quando o anterior entrou. No ciclo 163 apareceu o irmão do defeito: sem `/proc/meminfo`
+  # (`mem_part` vazio — o normal num container) e com temperatura medida, o corpo saía
+  # `"runningTasks":0,,"temperatureC"`; logo, 400 do Control Plane e o nó fora do balanceamento em
+  # toda máquina sem meminfo. Por isso o acúmulo é em `obs` e cada parte só entra se a anterior
+  # estiver lá. Provado por
+  # `node-traffic-test.sh`, que lê o corpo como JSON de verdade.
+  # Cada fragmento já começa com a vírgula dele. O PRIMEIRO a entrar não precisa dela (o `obs`
+  # ainda não tem nada depois de `runningTasks`): `${fragmento#,}` tira a vírgula da frente uma vez.
+  obs="\"cpuPercent\":$observed_cpu,\"runningTasks\":0"
+  primeiro=1
+  for fragmento in "$mem_part" "$temp_part" "$disk_io_part" "$disk_part" "$net_part" "$net_rate_part" "$runtime_part"; do
+    [[ -n "$fragmento" ]] || continue
+    if [[ "$primeiro" == 1 ]]; then
+      obs="$obs,${fragmento#,}"
+      primeiro=0
+    else
+      obs="$obs$fragmento"
+    fi
+  done
   hb=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
-    "${auth[@]}" -d "{\"runtimeVersion\":\"$RUNTIME_VERSION\",\"observed\":{\"cpuPercent\":$observed_cpu,\"memoryMb\":$observed_mem,\"runningTasks\":0$disk_part$net_part}$term_part$logs_part}" \
+    "${auth[@]}" -d "{\"runtimeVersion\":\"$RUNTIME_VERSION\",\"observed\":{$obs}$term_part$logs_part}" \
     "$CONTROL_PLANE/network/nodes/heartbeat") || { printf '[executor] heartbeat falhou\n' >&2; return 1; }
   : > "$EVENTS_FILE" 2>/dev/null || true
   mode=$(json_field "$hb" mode)

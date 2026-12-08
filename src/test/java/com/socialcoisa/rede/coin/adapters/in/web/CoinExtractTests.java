@@ -38,6 +38,7 @@ class CoinExtractTests {
 	@Autowired private ObjectMapper mapper;
 	@Autowired private CoinLedgerRepository ledger;
 	@Autowired private CoinService coins;
+	@Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
 	private TestAuthHelper.AuthSession owner;
 
 	@BeforeAll
@@ -120,14 +121,15 @@ class CoinExtractTests {
 		var receiver = auth("wallet-extract-receiver");
 		openWallet(sender, "wallet-extract-sender");
 		openWallet(receiver, "wallet-extract-receiver");
-		var transfer = coins.transfer(sender.userId(), "wallet-extract-sender", 1_000,
-				"Transferência de demonstração", receiver.userId(), "wallet-extract-receiver");
+		var transfer = new org.springframework.transaction.support.TransactionTemplate(transactionManager)
+			.execute(status -> coins.transfer(sender.userId(), "wallet-extract-sender", 1_000,
+				"Transferência de demonstração", receiver.userId(), "wallet-extract-receiver"));
 		JsonNode entries = read(extract(sender)).get("entries");
 		JsonNode sent = null;
 		for (JsonNode entry : entries) if (entry.get("kind").asText().equals("TRANSFER_OUT")) sent = entry;
 		assertThat(sent).isNotNull();
 		assertThat(sent.get("message").asText()).isEqualTo("Transferência de demonstração");
-		assertThat(sent.get("refId").asText()).isEqualTo(transfer.refId());
+		assertThat(sent.get("refId").asText()).isEqualTo(transfer.out().refId());
 	}
 
 	@ParameterizedTest
@@ -180,7 +182,7 @@ class CoinExtractTests {
 	}
 
 	private void add(String ref, String createdAt) {
-		ledger.insertEntry(CoinEntry.create("extract-fixture-" + ref, owner.userId(), 0,
+		ledger.append(CoinEntry.create("extract-fixture-" + ref, owner.userId(), 0,
 				CoinEntry.Kind.ADJUSTMENT, ref, null, "extract-fixture-" + ref,
 				"0".repeat(64), "0".repeat(64), Instant.parse(createdAt)));
 	}

@@ -192,7 +192,13 @@ class CoinEconomyServiceTests {
 		return service(0L);
 	}
 
+	/** O giro P2P é lido do DÉBITO do remetente (TRANSFER_OUT negativo: o mock devolve a soma crua). */
 	private CoinEconomyService service(long escrowUsage) {
+		return service(escrowUsage, 0L);
+	}
+
+	private CoinEconomyService service(long escrowUsage, long p2pUsage) {
+
 		rates = mock(CoinRateService.class);
 		CoinLedgerRepository ledger = mock(CoinLedgerRepository.class);
 		// O stub específico do escrow vem DEPOIS do coringa: no Mockito o último stub que casa
@@ -201,6 +207,8 @@ class CoinEconomyServiceTests {
 		when(ledger.sumAmountByKindBetween(any(), any(), any())).thenReturn(0L);
 		when(ledger.sumAmountByKindBetween(eq(CoinEntry.Kind.ESCROW_HOLD), any(), any()))
 			.thenReturn(escrowUsage);
+		when(ledger.sumAmountByKindBetween(eq(CoinEntry.Kind.TRANSFER_OUT), any(), any()))
+			.thenReturn(-p2pUsage);
 
 		when(rates.latest()).thenAnswer(invocation -> latest.get());
 		when(rates.publish(anyLong(), anyString())).thenAnswer(invocation -> {

@@ -25,6 +25,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.socialcoisa.rede.network.application.StorageCatalogService;
+import com.socialcoisa.rede.network.application.StorageReplicationService;
+import com.socialcoisa.rede.network.application.StorageVersionService;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NodeProfile;
 import com.socialcoisa.rede.network.domain.NodeStatus;
@@ -57,6 +59,12 @@ class NetworkStorageVersioningTests {
 
 	@Autowired
 	private StorageCatalogService storage;
+
+	@Autowired
+	private StorageVersionService versions;
+
+	@Autowired
+	private StorageReplicationService replication;
 
 	private TestAuthHelper auth;
 	private String admin;
@@ -162,7 +170,7 @@ class NetworkStorageVersioningTests {
 		assertThat(current.version()).isEqualTo(3L);
 		// O conteúdo restaurado é o da v1, e a v2 continua no histórico marcada como substituída.
 		assertThat(current.sha256()).isEqualTo(v1.sha256());
-		assertThat(storage.versions(bucket, "e.jpg")).extracting(StorageObject::id).contains(v1.id(), v2.id(),
+		assertThat(versions.versions(bucket, "e.jpg")).extracting(StorageObject::id).contains(v1.id(), v2.id(),
 			current.id());
 	}
 
@@ -327,7 +335,7 @@ class NetworkStorageVersioningTests {
 	 */
 	private StorageObject armazena(String bucket, String key, String content) {
 		StorageObject object = storage.beginUpload("u1", bucket, key, "application/octet-stream");
-		storage.store(localNode(), object.id(),
+		replication.store(localNode(), object.id(),
 			new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8)));
 		return storage.byId(object.id()).orElseThrow();
 	}

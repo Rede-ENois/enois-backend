@@ -128,7 +128,7 @@ public class QuestionAnswerService {
 		Runnable pay = () -> {
 			try {
 				rewardTransaction.executeWithoutResult(status -> coins.reward(answererId,
-					coins.scaledReward(HELP_REWARD), "resposta:" + postId, "Sua resposta resolveu uma dúvida"));
+					HELP_REWARD, "resposta:" + postId, "Sua resposta resolveu uma dúvida"));
 			}
 			catch (RuntimeException e) {
 				LOG.warn("answer_reward_failed error={}", e.getClass().getSimpleName());

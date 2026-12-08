@@ -65,12 +65,27 @@ class SeasonalCosmeticsFlowTests {
 		auth = new TestAuthHelper(mockMvc, objectMapper);
 	}
 
+	/**
+	 * Runs the check at a moment outside every January–October season (o Réveillon ocupa janeiro),
+	 * putting the clock back afterwards so the next test starts on the duel day.
+	 */
+	private void weather(Runnable check) {
+		var previous = clock.get();
+		clock.set(java.time.Instant.parse("2026-07-01T15:00:00Z"));
+		try {
+			check.run();
+		}
+		finally {
+			clock.set(previous);
+		}
+	}
+
 	private TestAuthHelper.AuthSession wallet(String name) throws Exception {
 		var user = auth.authenticate(name);
-		// Opens the wallet: 100 faíscas of genesis + 5 of presence = 105.000 mf.
+		// Opens the wallet: 100 faíscas of genesis + 3 of presence = 103.000 mf.
 		mockMvc.perform(get("/carteira").header("X-Session-Token", user.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(105_000));
+			.andExpect(jsonPath("$.balance").value(103_000));
 		return user;
 	}
 
@@ -99,15 +114,15 @@ class SeasonalCosmeticsFlowTests {
 
 	@Test
 	void catalogListsKindsCollectionsSeasonAndSaleFlags() throws Exception {
-		// Só a loja de hoje: os trinta clássicos mais Saci, Halloween, Essenciais e Aparências, na estação.
+		// Só a loja de hoje: os clássicos mais Saci, Halloween, Dia das Crianças, Essenciais e Aparências, na temporada.
 		mockMvc.perform(get("/loja"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.length()").value(182))
+			.andExpect(jsonPath("$.length()").value(200))
 			.andExpect(jsonPath("$[?(@.collection == 'saci')]").isNotEmpty())
 			.andExpect(jsonPath("$[?(@.collection == 'halloween')]").isNotEmpty())
 			.andExpect(jsonPath("$[?(@.collection == 'essenciais')]").isNotEmpty())
 			.andExpect(jsonPath("$[?(@.collection == 'aparencias')]").isNotEmpty())
-			.andExpect(jsonPath("$[?(@.collection == 'criancas')]").isEmpty())
+			.andExpect(jsonPath("$[?(@.collection == 'criancas')]").isNotEmpty())
 			.andExpect(jsonPath("$[?(@.collection == 'natal')]").isEmpty())
 			.andExpect(jsonPath("$[?(@.id == 'moldura-ambar')].collection").value(org.hamcrest.Matchers.contains(
 				org.hamcrest.Matchers.nullValue())))
@@ -128,7 +143,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath("$[?(@.id == 'efeito-redemoinho')].kind").value("PROFILE_EFFECT"))
 			.andExpect(jsonPath("$[?(@.id == 'garden-cerrado')].kind").value("GARDEN"))
 			.andExpect(jsonPath("$[?(@.id == 'garden-cerrado')].available").value(true))
-			.andExpect(jsonPath("$[?(@.id == 'tema-criancas')]").isEmpty())
+			.andExpect(jsonPath("$[?(@.id == 'tema-criancas')].available").value(true))
 			.andExpect(jsonPath("$[?(@.id == 'emblema-time-saci')].purchasable").value(false))
 			.andExpect(jsonPath("$[?(@.id == 'emblema-time-saci')].collection").value("saci"))
 			.andExpect(jsonPath("$[0].owned").doesNotExist())
@@ -137,13 +152,12 @@ class SeasonalCosmeticsFlowTests {
 
 	@Test
 	void collectionsExposeWindowsAvailabilityAndLooks() throws Exception {
-		// Duel day: só as coleções na temporada aparecem; as outras nem entram na lista.
+		// Duel day (31 de outubro): só as coleções com o mês na temporada aparecem; as outras nem entram na lista.
 		mockMvc.perform(get("/loja/colecoes"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.length()").value(4))
+			.andExpect(jsonPath("$.length()").value(5))
 			.andExpect(jsonPath("$[*].id")
-				.value(org.hamcrest.Matchers.contains("saci", "halloween", "essenciais", "aparencias")))
-			.andExpect(jsonPath("$[?(@.id == 'criancas')]").isEmpty())
+				.value(org.hamcrest.Matchers.contains("saci", "halloween", "criancas", "essenciais", "aparencias")))
 			.andExpect(jsonPath("$[?(@.id == 'natal')]").isEmpty())
 			// Essenciais is permanent: on sale whatever the season.
 			.andExpect(jsonPath("$[?(@.id == 'essenciais')].available").value(true))
@@ -161,8 +175,8 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath("$[?(@.id == 'aparencias')].looks[84].items[0]").value("tema-neumorfismo"))
 			.andExpect(jsonPath("$[?(@.id == 'saci')].name").value("Dia do Saci"))
 			.andExpect(jsonPath("$[?(@.id == 'saci')].available").value(true))
-			.andExpect(jsonPath("$[?(@.id == 'saci')].windows[0].start").value("10-15"))
-			.andExpect(jsonPath("$[?(@.id == 'saci')].windows[0].end").value("11-02"))
+			.andExpect(jsonPath("$[?(@.id == 'saci')].windows[0].start").value("10-01"))
+			.andExpect(jsonPath("$[?(@.id == 'saci')].windows[0].end").value("10-31"))
 			.andExpect(jsonPath("$[?(@.id == 'saci')].looks[0].id").value("look-saci"))
 			.andExpect(jsonPath("$[?(@.id == 'saci')].looks[0].title").value("Saci-pererê"))
 			.andExpect(jsonPath("$[?(@.id == 'saci')].looks[0].items[0]").value("tema-saci"))
@@ -186,18 +200,19 @@ class SeasonalCosmeticsFlowTests {
 		mockMvc.perform(get("/loja/colecoes"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[?(@.id == 'reveillon')].windows[0].start").value("12-26"))
-			.andExpect(jsonPath("$[?(@.id == 'reveillon')].windows[0].end").value("01-06"))
+			.andExpect(jsonPath("$[?(@.id == 'reveillon')].windows[0].end").value("01-31"))
 			.andExpect(jsonPath("$[?(@.id == 'reveillon')].looks.length()").value(1))
 			.andExpect(jsonPath("$[?(@.id == 'dev')]").isEmpty());
 	}
 
 	@Test
 	void seasonalCollectionsAndTheirItemsLeaveTheShopOutsideTheirWindow() throws Exception {
-		// Duas semanas depois do Dia do Saci: a coleção cai da loja e nenhuma peça dela fica de vitrine.
-		clock.set(java.time.Instant.parse("2026-11-20T15:00:00Z"));
+		// Fevereiro, depois do mês do Saci: a coleção cai da loja e nenhuma peça dela fica de vitrine.
+		clock.set(java.time.Instant.parse("2026-02-10T15:00:00Z"));
 		mockMvc.perform(get("/loja/colecoes"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$[*].id").value(org.hamcrest.Matchers.contains("essenciais", "aparencias")))
+			.andExpect(jsonPath("$[*].id").value(org.hamcrest.Matchers.contains("carnaval", "essenciais",
+				"aparencias")))
 			.andExpect(jsonPath("$[?(@.id == 'saci')]").isEmpty());
 		mockMvc.perform(get("/loja"))
 			.andExpect(status().isOk())
@@ -213,18 +228,20 @@ class SeasonalCosmeticsFlowTests {
 
 	@Test
 	void aSeasonalCollectionDoesNotAppearBeforeItsWindowOpens() throws Exception {
-		// Outubro começa fora da janela do Saci (15/10): no dia 5 a coleção ainda não existe na loja.
-		clock.set(java.time.Instant.parse("2026-10-05T15:00:00Z"));
+		// Setembro começa fora da janela do Saci (outubro): no dia 30 a coleção ainda não existe na loja — e o
+		// Dia das Crianças também fica para o mês dele.
+		clock.set(java.time.Instant.parse("2026-09-30T15:00:00Z"));
 		mockMvc.perform(get("/loja/colecoes"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[?(@.id == 'saci')]").isEmpty())
-			.andExpect(jsonPath("$[?(@.id == 'criancas')]").isNotEmpty());
+			.andExpect(jsonPath("$[?(@.id == 'criancas')]").isEmpty());
 		mockMvc.perform(get("/loja"))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$[?(@.collection == 'saci')]").isEmpty());
+			.andExpect(jsonPath("$[?(@.collection == 'saci')]").isEmpty())
+			.andExpect(jsonPath("$[?(@.collection == 'criancas')]").isEmpty());
 
 		// E no primeiro dia da janela ela já está lá, com as peças à venda.
-		clock.set(java.time.Instant.parse("2026-10-15T15:00:00Z"));
+		clock.set(java.time.Instant.parse("2026-10-01T15:00:00Z"));
 		mockMvc.perform(get("/loja/colecoes"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[?(@.id == 'saci')].available").value(true));
@@ -254,14 +271,50 @@ class SeasonalCosmeticsFlowTests {
 	}
 
 	@Test
+	void aSeasonStaysOnSaleUntilTheLastDayOfItsMonth() throws Exception {
+		// No fim de outubro o Saci ainda está à venda (a temporada vai até o dia 31, não até o Dia do Saci).
+		clock.set(java.time.Instant.parse("2026-10-31T23:30:00Z"));
+		mockMvc.perform(get("/loja/colecoes"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == 'saci')].available").value(true))
+			.andExpect(jsonPath("$[?(@.id == 'halloween')].available").value(true));
+		// Virada do dia 31 para 1º de novembro: o mês acabou e as duas coleções saem da loja.
+		clock.set(java.time.Instant.parse("2026-11-01T03:30:00Z"));
+		mockMvc.perform(get("/loja/colecoes"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == 'saci')]").isEmpty())
+			.andExpect(jsonPath("$[?(@.id == 'halloween')]").isEmpty());
+	}
+
+	@Test
+	void natalStaysOnSaleThroughDecemberAndTheNextMonth() throws Exception {
+		// Natal no último dia de dezembro; o Réveillon cobre janeiro inteiro e some em 1º de fevereiro.
+		clock.set(java.time.Instant.parse("2026-12-31T23:30:00Z"));
+		mockMvc.perform(get("/loja/colecoes"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == 'natal')].available").value(true))
+			.andExpect(jsonPath("$[?(@.id == 'natal')].windows[0].end").value("12-31"))
+			.andExpect(jsonPath("$[?(@.id == 'reveillon')].available").value(true));
+		clock.set(java.time.Instant.parse("2027-01-31T23:30:00Z"));
+		mockMvc.perform(get("/loja/colecoes"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == 'natal')]").isEmpty())
+			.andExpect(jsonPath("$[?(@.id == 'reveillon')].available").value(true));
+		clock.set(java.time.Instant.parse("2027-02-01T03:30:00Z"));
+		mockMvc.perform(get("/loja/colecoes"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == 'reveillon')]").isEmpty());
+	}
+
+	@Test
 	void buyRespectsSeasonSaleFlagAndOwnership() throws Exception {
 		var buyer = wallet("seasonal_buyer");
 		buy(buyer, "tema-saci");
-		assertThat(balance(buyer)).isEqualTo(101_000);
+		assertThat(balance(buyer)).isEqualTo(99_000);
 
 		mockMvc.perform(post("/loja/tema-saci/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
-		mockMvc.perform(post("/loja/tema-criancas/comprar").header("X-Session-Token", buyer.token()))
+		mockMvc.perform(post("/loja/tema-folclore/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OUT_OF_SEASON"));
 		mockMvc.perform(post("/loja/emblema-time-saci/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("NOT_FOR_SALE"));
@@ -269,23 +322,25 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"));
 		mockMvc.perform(post("/loja/tema-saci/comprar"))
 			.andExpect(status().isUnauthorized());
-		assertThat(balance(buyer)).isEqualTo(101_000);
+		assertThat(balance(buyer)).isEqualTo(99_000);
 
 		// Fora da temporada a peça não aparece mais na loja e não pode ser comprada; a que já é sua
 		// continua na lista (fora de venda) e pode ser equipada. A sessão não sobrevive ao salto do
 		// relógio, então esta parte fala direto com o serviço.
-		clock.set(java.time.Instant.parse("2026-11-03T15:00:00Z"));
-		var row = cosmetics.shop(buyer.userId(), "oldest").stream()
-			.filter(item -> item.item().id().equals("tema-saci")).findFirst().orElseThrow();
-		assertThat(row.available()).isFalse();
-		assertThat(row.owned()).isTrue();
-		var listed = cosmetics.onSaleNow(buyer.userId(), "oldest");
-		assertThat(listed).extracting(item -> item.item().id()).contains("tema-saci").doesNotContain("moldura-carapuca");
-		assertThat(cosmetics.onSaleNow(null, "oldest")).extracting(item -> item.item().id())
-			.doesNotContain("tema-saci", "moldura-carapuca");
-		assertThatThrownBy(() -> cosmetics.buy(buyer.userId(), "moldura-carapuca"))
-			.hasFieldOrPropertyWithValue("code", "OUT_OF_SEASON");
-		assertThat(cosmetics.equip(buyer.userId(), "tema-saci").cardTheme()).isEqualTo("tema-saci");
+		weather(() -> {
+			var row = cosmetics.shop(buyer.userId(), "oldest").stream()
+				.filter(item -> item.item().id().equals("tema-saci")).findFirst().orElseThrow();
+			assertThat(row.available()).isFalse();
+			assertThat(row.owned()).isTrue();
+			var listed = cosmetics.onSaleNow(buyer.userId(), "oldest");
+			assertThat(listed).extracting(item -> item.item().id()).contains("tema-saci")
+				.doesNotContain("moldura-carapuca");
+			assertThat(cosmetics.onSaleNow(null, "oldest")).extracting(item -> item.item().id())
+				.doesNotContain("tema-saci", "moldura-carapuca");
+			assertThatThrownBy(() -> cosmetics.buy(buyer.userId(), "moldura-carapuca"))
+				.hasFieldOrPropertyWithValue("code", "OUT_OF_SEASON");
+			assertThat(cosmetics.equip(buyer.userId(), "tema-saci").cardTheme()).isEqualTo("tema-saci");
+		});
 	}
 
 	@ParameterizedTest
@@ -303,7 +358,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath(item + ".available").value(true));
 		var buyer = wallet("hw_" + frame.substring("moldura-".length()));
 		buy(buyer, frame);
-		assertThat(balance(buyer)).isEqualTo(95_000);
+		assertThat(balance(buyer)).isEqualTo(93_000);
 		mockMvc.perform(post("/loja/" + frame + "/equipar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk());
 		assertThat(me(buyer).get("avatarFrame").asText()).isEqualTo(frame);
@@ -360,7 +415,7 @@ class SeasonalCosmeticsFlowTests {
 			.andReturn();
 		assertThat(objectMapper.readTree(bought.getResponse().getContentAsString()).get("bought").get(0).asText())
 			.isEqualTo("tema-saci");
-		assertThat(balance(buyer)).isEqualTo(82_000);
+		assertThat(balance(buyer)).isEqualTo(80_000);
 
 		JsonNode me = me(buyer);
 		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-saci");
@@ -388,7 +443,7 @@ class SeasonalCosmeticsFlowTests {
 
 		mockMvc.perform(post("/loja/looks/look-saci/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
-		assertThat(balance(buyer)).isEqualTo(82_000);
+		assertThat(balance(buyer)).isEqualTo(80_000);
 	}
 
 	@Test
@@ -404,7 +459,7 @@ class SeasonalCosmeticsFlowTests {
 			.andReturn();
 		assertThat(objectMapper.readTree(bought.getResponse().getContentAsString()).get("bought").get(0).asText())
 			.isEqualTo("tema-papel");
-		assertThat(balance(buyer)).isEqualTo(91_000);
+		assertThat(balance(buyer)).isEqualTo(89_000);
 
 		JsonNode me = me(buyer);
 		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-papel");
@@ -434,7 +489,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath("$.bought.length()").value(5))
 			// 24 faíscas of pieces, 75% = 18.
 			.andExpect(jsonPath("$.priceMf").value(18_000));
-		assertThat(balance(buyer)).isEqualTo(87_000);
+		assertThat(balance(buyer)).isEqualTo(85_000);
 
 		JsonNode me = me(buyer);
 		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-blahaj");
@@ -450,7 +505,7 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(status().isOk());
 		mockMvc.perform(post("/loja/looks/look-tubarao/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
-		assertThat(balance(buyer)).isEqualTo(87_000);
+		assertThat(balance(buyer)).isEqualTo(85_000);
 	}
 
 	@Test
@@ -462,9 +517,9 @@ class SeasonalCosmeticsFlowTests {
 			.andExpect(jsonPath("$.bought.length()").value(10))
 			// 27 faíscas still missing, 75% = 20.25, rounded to 20.
 			.andExpect(jsonPath("$.priceMf").value(20_000));
-		assertThat(balance(buyer)).isEqualTo(105_000 - 4_000 - 20_000);
+		assertThat(balance(buyer)).isEqualTo(103_000 - 4_000 - 20_000);
 
-		mockMvc.perform(post("/loja/looks/look-criancas/comprar").header("X-Session-Token", buyer.token()))
+		mockMvc.perform(post("/loja/looks/look-carnaval/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("OUT_OF_SEASON"));
 		mockMvc.perform(post("/loja/looks/look-nada/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"));
@@ -495,7 +550,7 @@ class SeasonalCosmeticsFlowTests {
 		finally {
 			pool.shutdownNow();
 		}
-		assertThat(balance(buyer)).isEqualTo(82_000);
+		assertThat(balance(buyer)).isEqualTo(80_000);
 	}
 
 	@Test

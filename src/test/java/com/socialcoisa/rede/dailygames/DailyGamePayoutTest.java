@@ -41,11 +41,12 @@ class DailyGamePayoutTest {
     }
 
     @Test void prizeTiersFollowTheAgreedBands() {
-        assertEquals(10_000L, DailyGameRewardsService.prizeFor(1));
-        assertEquals(5_000L, DailyGameRewardsService.prizeFor(2));
-        assertEquals(5_000L, DailyGameRewardsService.prizeFor(3));
-        assertEquals(3_000L, DailyGameRewardsService.prizeFor(4));
-        assertEquals(3_000L, DailyGameRewardsService.prizeFor(10));
+        // Prêmio fixo de 1 faísca em todas as faixas: jogo é diversão, não fonte de renda.
+        assertEquals(1_000L, DailyGameRewardsService.prizeFor(1));
+        assertEquals(1_000L, DailyGameRewardsService.prizeFor(2));
+        assertEquals(1_000L, DailyGameRewardsService.prizeFor(3));
+        assertEquals(1_000L, DailyGameRewardsService.prizeFor(4));
+        assertEquals(1_000L, DailyGameRewardsService.prizeFor(10));
         assertEquals(1_000L, DailyGameRewardsService.prizeFor(11));
     }
 

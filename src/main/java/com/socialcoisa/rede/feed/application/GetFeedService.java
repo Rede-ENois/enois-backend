@@ -66,15 +66,16 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 	private final SubscribedBlogAuthorsReader subscribedBlogAuthors;
 	private final com.socialcoisa.rede.corporate.application.port.out.CorporateProfileRepository corporateProfiles;
 	private final com.socialcoisa.rede.feed.application.port.out.ReaderPreferencesReader readerPreferences;
-	private final PostNoteService postNotes;
-	private final com.socialcoisa.rede.feed.application.port.out.PollRepository polls;
 	private final com.socialcoisa.rede.feed.application.port.out.PostRepostRepository postReposts;
-	private final com.socialcoisa.rede.media.application.port.in.GetMediaSummariesUseCase mediaSummaries;
 	private final com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate;
 	private final com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository identityVerifications;
 	private final com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes;
 	private final java.time.Clock clock;
 	private final com.socialcoisa.rede.shared.birthday.DiaDoNascimento aniversarios;
+	private final com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository profilePins;
+
+	/** O mesmo montador que transforma posts em página para todo tipo de feed. */
+	private final FeedPageAssembler pages;
 
 	private static final Instant DEFAULT_BEFORE = Instant.parse("9999-12-31T23:59:59Z");
 
@@ -104,17 +105,17 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 			SubscribedBlogAuthorsReader subscribedBlogAuthors,
 			com.socialcoisa.rede.corporate.application.port.out.CorporateProfileRepository corporateProfiles,
 			com.socialcoisa.rede.feed.application.port.out.ReaderPreferencesReader readerPreferences,
-			PostNoteService postNotes,
-			com.socialcoisa.rede.feed.application.port.out.PollRepository polls,
 			com.socialcoisa.rede.feed.application.port.out.PostRepostRepository postReposts,
-			com.socialcoisa.rede.media.application.port.in.GetMediaSummariesUseCase mediaSummaries,
 			com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate,
 			com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository identityVerifications,
 			com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes,
-			java.time.Clock clock) {
+			java.time.Clock clock,
+			com.socialcoisa.rede.feed.application.port.out.ProfilePinRepository profilePins,
+			FeedPageAssembler pages) {
+		this.pages = pages;
+		this.profilePins = profilePins;
 		this.doacoes = doacoes;
 		this.clock = clock;
-		this.mediaSummaries = mediaSummaries;
 		this.sanctionGate = sanctionGate;
 		this.identityVerifications = identityVerifications;
 		this.postRepository = postRepository;
@@ -132,8 +133,6 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 		this.subscribedBlogAuthors = subscribedBlogAuthors;
 		this.corporateProfiles = corporateProfiles;
 		this.readerPreferences = readerPreferences;
-		this.postNotes = postNotes;
-		this.polls = polls;
 		this.postReposts = postReposts;
 		this.aniversarios = new com.socialcoisa.rede.shared.birthday.DiaDoNascimento(userProfileRepository, clock);
 	}
@@ -284,18 +283,6 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 
 		List<Post> page = visible.stream().limit(limit).toList();
 
-		List<PostView> enriched = enrich(page, query.viewerId());
-		UserProfile ownerProfile = userProfileRepository.findById(authorId).orElse(null);
-		if (ownerProfile != null && !repostedIds.isEmpty()) {
-			enriched = enriched.stream()
-				.map(v -> repostedSet.contains(v.id()) && !v.authorId().equals(authorId)
-					? v.withRepostedBy(new PostView.RepostedByView(
-						ownerProfile.displayWithNickname(), ownerProfile.username(), ownerProfile.avatar(),
-						repostDates.get(v.id())))
-					: v)
-				.toList();
-		}
-
 		// Cursor: quando a pagina filtrada esvazia mas a janela encheu, usa o ultimo
 		// item da janela de origem como cursor pra continuar buscando na proxima pagina.
 		Instant lastPageDate = page.isEmpty() ? null
@@ -313,6 +300,41 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 			// ALL: comportamento original.
 			nextCursor = page.size() == limit && lastPageDate != null
 				? cursorCodec.encode(lastPageDate) : null;
+		}
+
+		List<PostView> enriched = enrich(page, query.viewerId());
+		UserProfile ownerProfile = userProfileRepository.findById(authorId).orElse(null);
+		if (ownerProfile != null && !repostedIds.isEmpty()) {
+			enriched = enriched.stream()
+				.map(v -> repostedSet.contains(v.id()) && !v.authorId().equals(authorId)
+					? v.withRepostedBy(new PostView.RepostedByView(
+						ownerProfile.displayWithNickname(), ownerProfile.username(), ownerProfile.avatar(),
+						repostDates.get(v.id())))
+					: v)
+				.toList();
+		}
+		String fixadoId = profilePins.findPostId(new UserId(authorId)).orElse(null);
+		java.util.Optional<PostView> naPagina = fixadoId == null ? java.util.Optional.empty()
+			: enriched.stream().filter(v -> fixadoId.equals(v.id())).findFirst();
+		if (naPagina.isPresent()) {
+			// Na primeira página o fixado abre o perfil, fora da ordem cronológica (#1139 do app). Nas
+			// seguintes ele é só marcado: puxar de novo repetiria o topo e bagunçaria o cursor.
+			if (query.primeiraPagina()) {
+				PostView fixado = naPagina.get().withPinned(true);
+				List<PostView> comTopo = new java.util.ArrayList<>();
+				comTopo.add(fixado);
+				for (PostView view : enriched) {
+					if (!fixado.id().equals(view.id())) comTopo.add(view);
+				}
+				return new FeedPage(comTopo, nextCursor);
+			}
+			return new FeedPage(enriched.stream().map(v -> v.id().equals(fixadoId) ? v.withPinned(true) : v).toList(),
+				nextCursor);
+		}
+		if (fixadoId != null && query.primeiraPagina() && tab == ProfileTab.ALL) {
+			// Fora da janela (post antigo): lido à parte e anexado ao topo. O cursor continua o da
+			// página, senão a próxima repetiria item. Nas abas filtradas fica de fora — não é daquela aba.
+			return new FeedPage(prependPinned(enriched, fixadoId, query.viewerId()), nextCursor);
 		}
 		return new FeedPage(enriched, nextCursor);
 	}
@@ -582,8 +604,28 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 		return page(enrich(posts, viewer), posts, limit);
 	}
 
+	/**
+	 * O fixado no topo, lido e enriquecido como o resto da página. Se ele saiu do ar (apagado,
+	 * arquivado, transformado em página) desde a fixação, o topo volta vazio: o perfil não quebra por
+	 * uma fixação que a pessoa mesma desfez ao editar o post.
+	 */
+	private List<PostView> prependPinned(List<PostView> page, String pinnedId, UserId viewerId) {
+		List<Post> pinnedPost = postRepository.findById(new PostId(pinnedId))
+			.filter(Post::isActive)
+			.filter(p -> p.type() != PostType.PAGE && p.type() != PostType.BLOG && p.channelId() == null)
+			.<List<Post>>map(List::of)
+			.orElse(List.of());
+		List<PostView> pinnedView = enrich(pinnedPost, viewerId);
+		if (pinnedView.isEmpty()) return page;
+		PostView view = pinnedView.getFirst().withPinned(true);
+		List<PostView> withTop = new java.util.ArrayList<>();
+		withTop.add(view);
+		withTop.addAll(page);
+		return withTop;
+	}
+
 	private List<PostView> enrich(List<Post> posts, UserId currentUserId) {
-		return enrich(posts, currentUserId, null);
+		return pages.enrich(posts, currentUserId);
 	}
 
 	/**
@@ -592,178 +634,7 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 	 * bloqueio/mute a cada chamada. Null busca por conta própria (todos os outros caminhos).
 	 */
 	private List<PostView> enrich(List<Post> posts, UserId currentUserId, Set<String> knownHidden) {
-		if (posts.isEmpty()) {
-			return List.of();
-		}
-		// Efêmero vencido sai da listagem mesmo antes do worker passar (janela de até 5 min).
-		java.time.Instant now = clock.instant();
-		List<Post> unexpired = posts.stream().filter(post -> !post.expired(now)).toList();
-		if (unexpired.isEmpty()) {
-			return List.of();
-		}
-		Set<String> hidden = knownHidden != null ? knownHidden
-			: blockedUsersReader.hiddenIdsFor(currentUserId != null ? currentUserId.value() : null);
-		List<Post> visible = hidden.isEmpty() ? unexpired
-			: unexpired.stream().filter(post -> !hidden.contains(post.authorId().value())).toList();
-		if (visible.isEmpty()) {
-			return List.of();
-		}
-		Set<String> authorIds = visible.stream()
-			.map(p -> p.authorId().value())
-			.collect(Collectors.toSet());
-		Map<String, UserProfile> profiles = userProfileRepository.findAllByIds(authorIds).stream()
-			.collect(Collectors.toMap(UserProfile::id, Function.identity()));
-		// Banido vira "Usuário" (issue #1021): o post/comentário continua — sumir deixava o fio
-		// desconexo — mas sem nome, @, avatar nem badges, que é a anonimização que o perfil já
-		// aplica. Em lote, uma consulta por página.
-		Set<String> bannedAuthors = sanctionGate.bannedAmong(profiles.keySet());
-		// Quem tem selo ativo ganha a tag "Contribuinte" junto do nome, em lote.
-		Set<String> contributorIds = userSeals.findActiveUserIds(profiles.keySet());
-		// Selo "Humanidade Comprovada": também em lote (uma consulta por página).
-		Set<String> humanityVerified = identityVerifications.verifiedAmong(profiles.keySet());
-		Set<String> apoiadores = doacoes.confirmedUserIds(profiles.keySet());
-		Set<String> aniversariantes = aniversarios.aniversariantes(profiles.keySet());
-		// A apresentação de quem assinou: post CORPORATE mostra o perfil profissional (nome, @,
-		// avatar), nunca a identidade pessoal. Uma consulta em lote para a página inteira.
-		Set<String> corporateAuthorIds = visible.stream()
-			.filter(p -> p.authorIdentity() == AuthorIdentity.CORPORATE)
-			.map(p -> p.authorId().value())
-			.collect(Collectors.toSet());
-		Map<String, CorporateProfile> corporate = corporateAuthorIds
-			.isEmpty() ? Map.of()
-			: corporateProfiles.findByUserIds(corporateAuthorIds).stream()
-				.collect(Collectors.toMap(CorporateProfile::userId,
-					Function.identity()));
-		// Comunidade dos posts da pagina: nome para o "publicou em ..." e se o leitor ja participa
-		// (a consulta e em lote, uma para a pagina inteira).
-		java.util.Set<String> communityIds = visible.stream()
-			.map(Post::communityId)
-			.filter(java.util.Objects::nonNull)
-			.collect(Collectors.toSet());
-		Map<String, PostCommunityReader.CommunityRef> communities = postCommunityReader
-			.byIds(communityIds, currentUserId == null ? null : currentUserId.value());
-
-		List<PostId> postIds = visible.stream().map(Post::id).toList();
-		List<String> postIdValues = postIds.stream().map(PostId::value).toList();
-		Map<String, List<PostNoteView>> notesByPost = postNotes.viewsByPost(postIdValues, hidden);
-		Map<String, MyPostNoteView> myNotes = currentUserId == null ? Map.of()
-			: postNotes.mineByPost(currentUserId.value(), postIdValues);
-		// Sem sessao (link compartilhado aberto por quem recebeu) nao ha reacao do visitante para
-		// buscar: a leitura publica nao pode depender de um usuario logado.
-		Map<PostId, ReactionType> currentUserReactions = currentUserId == null ? Map.of()
-			: postInteractionRepository.findReactionsByUserAndPostIds(currentUserId, postIds);
-		// Reaction pills for the whole page in one query: the card used to fetch them per post.
-		Map<PostId, Map<ReactionType, Long>> reactionSummaries = postInteractionRepository
-			.countReactionsByPostIds(postIds, hidden);
-		// Enquete: alternativas, contagem e o voto de quem le, em lote para a página inteira.
-		Map<String, List<String>> pollOptions = polls.optionsByPostIds(postIdValues);
-		Map<String, Map<Integer, Long>> pollCounts = pollOptions.isEmpty() ? Map.of()
-			: polls.countsByPostIds(pollOptions.keySet());
-		Map<String, List<Integer>> myVotes = currentUserId == null || pollOptions.isEmpty() ? Map.of()
-			: polls.myVotesByPostIds(currentUserId, pollOptions.keySet());
-		// Configuracao (multipla escolha e prazo); enquete antiga sem linha le como SIMPLES.
-		Map<String, com.socialcoisa.rede.feed.domain.PollConfig> pollConfigs = pollOptions.isEmpty() ? Map.of()
-			: polls.configsByPostIds(pollOptions.keySet());
-		Map<String, Long> pollVoters = pollOptions.isEmpty() ? Map.of() : polls.votersCountByPostIds(pollOptions.keySet());
-		// Reposts puros do viewer: batch check para marcar currentUserReposted.
-		Set<String> repostedByViewer = currentUserId == null ? Set.of()
-			: postReposts.findPostIdsRepostedByUser(currentUserId.value(), postIdValues);
-		// Citação do repost com opinião: busca em UMA consulta o post que cada pessoa repostou. É ele
-		// que o card cita — citar o original raiz sumia com a opinião de quem foi repostado.
-		java.util.Set<String> quotedIds = visible.stream()
-			.filter(p -> p.repostWithOpinion() && p.repostOf() != null)
-			.map(Post::repostOf)
-			.collect(Collectors.toSet());
-		Map<String, Post> quotedPosts = quotedIds.isEmpty() ? Map.of()
-			: postRepository.findByIds(quotedIds.stream().map(PostId::new).toList()).stream()
-				.collect(Collectors.toMap(p -> p.id().value(), Function.identity()));
-		// Autores dos posts citados: busca em lote pra exibir o avatar no crédito do repost.
-		// Variável final porque o lambda do stream abaixo referencia ela.
-		java.util.Set<String> quotedAuthorIds = quotedPosts.values().stream()
-			.map(p -> p.authorId().value())
-			.filter(id -> !profiles.containsKey(id))
-			.collect(Collectors.toSet());
-		final Map<String, UserProfile> allProfiles;
-		if (quotedAuthorIds.isEmpty()) {
-			allProfiles = profiles;
-		} else {
-			allProfiles = new java.util.HashMap<>(profiles);
-			userProfileRepository.findAllByIds(quotedAuthorIds)
-				.forEach(p -> allProfiles.put(p.id(), p));
-		}
-		// Attachments of the whole page (address, type, pixel size) in ONE query, so the card draws
-		// at its final height instead of fetching each media and growing after it loads.
-		Map<String, com.socialcoisa.rede.media.application.MediaSummaryView> mediaById = mediaSummaries
-			.visibleByIds(visible.stream().flatMap(p -> p.mediaIds().stream()).collect(Collectors.toSet()));
-		return visible.stream()
-			.map(post -> {
-				UserProfile profile = allProfiles.get(post.authorId().value());
-				var corporateProfile = corporate.get(post.authorId().value());
-				// Conta banida (com perfil ainda no banco) ou com perfil removido: o conteúdo fica,
-				// a identidade não — o nome cai para o rótulo genérico, nunca para o id cru (#1021).
-				boolean banned = bannedAuthors.contains(post.authorId().value());
-				boolean autorSemPerfil = corporateProfile == null && profile == null;
-				PostView view = PostView.from(post,
-					banned ? null
-						: corporateProfile != null ? corporateProfile.username()
-							: profile != null ? profile.username() : null,
-					banned || autorSemPerfil ? BANNED_DISPLAY_NAME
-						: corporateProfile != null ? corporateProfile.name()
-							: profile.displayWithNickname(),
-					banned ? null
-						: corporateProfile != null ? corporateProfile.avatar()
-							: profile != null ? profile.avatar() : null,
-					banned ? List.of() : profile != null ? profile.allBadges() : List.of())
-					.withAvatarFrame(banned ? null : profile != null ? profile.avatarFrame() : null)
-					.withAuthorStyle(corporateProfile == null ? NameStyleView.from(profile) : null)
-					.withContributor(corporateProfile == null && contributorIds.contains(post.authorId().value())
-						? ContributorTagView.from(profile) : null)
-					.withAuthorHumanityVerified(corporateProfile == null
-						&& humanityVerified.contains(post.authorId().value()))
-					.withAuthorApoiador(corporateProfile == null && apoiadores.contains(post.authorId().value()))
-					.withAuthorBirthdayToday(corporateProfile == null
-						&& aniversariantes.contains(post.authorId().value()))
-					.withAuthorHeadline(corporateProfile != null ? corporateProfile.headline()
-						: profile != null ? profile.headline() : null);
-				ReactionType reaction = currentUserReactions.get(post.id());
-				PostView withReaction = (reaction != null ? view.withCurrentUserReaction(reaction) : view)
-					.withReactionSummary(reactionSummaries.getOrDefault(post.id(), Map.of()));
-				if (post.repostWithOpinion() && post.repostOf() != null) {
-					Post quoted = quotedPosts.get(post.repostOf());
-					if (quoted != null) {
-						UserProfile quotedAuthor = allProfiles.get(quoted.authorId().value());
-						withReaction = withReaction.withRepostQuote(quoted.content(), quoted.mediaIds(),
-							quotedAuthor != null ? quotedAuthor.avatar() : null);
-					}
-				}
-				PostCommunityReader.CommunityRef community = post.communityId() == null ? null
-					: communities.get(post.communityId());
-				PostView withCommunity = community == null ? withReaction
-					: withReaction.withCommunity(community.id(),
-						new PostView.CommunityView(community.id(), community.name(), community.joined()));
-				PostView withNotesView = withCommunity.withNotes(
-					notesByPost.getOrDefault(post.id().value(), List.of()), myNotes.get(post.id().value()));
-				boolean userReposted = repostedByViewer.contains(post.id().value());
-				PostView withRepostedFlag = userReposted ? withNotesView.withCurrentUserReposted(true) : withNotesView;
-				List<String> options = pollOptions.get(post.id().value());
-				if (options == null) {
-					return withRepostedFlag;
-				}
-				Map<Integer, Long> counts = pollCounts.getOrDefault(post.id().value(), Map.of());
-				List<Long> perOption = new java.util.ArrayList<>(options.size());
-				for (int position = 0; position < options.size(); position++) {
-					perOption.add(counts.getOrDefault(position, 0L));
-				}
-				// Na multipla escolha a pessoa pode marcar varias: o total conta PESSOAS, nao votos.
-				long total = pollVoters.getOrDefault(post.id().value(), 0L);
-				var config = pollConfigs.getOrDefault(post.id().value(),
-					com.socialcoisa.rede.feed.domain.PollConfig.SIMPLES);
-				return withRepostedFlag.withPoll(new PollView(options, perOption,
-					myVotes.getOrDefault(post.id().value(), List.of()), total, config.multipleChoice(),
-					config.endsAt()));
-			})
-			.map(view -> view.withMedia(mediaById))
-			.toList();
+		return pages.enrich(posts, currentUserId, knownHidden);
 	}
 
 	private List<PostView> filterByTab(List<PostView> posts, FeedTab tab) {
@@ -947,9 +818,7 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 	}
 
 	private FeedPage page(List<PostView> views, List<Post> fetched, int limit) {
-		String nextCursor = fetched.size() == limit
-			? cursorCodec.encode(fetched.get(fetched.size() - 1).createdAt()) : null;
-		return new FeedPage(views, nextCursor);
+		return new FeedPage(views, pages.nextCursor(fetched, limit));
 	}
 
 	private int normalizeLimit(int limit) {

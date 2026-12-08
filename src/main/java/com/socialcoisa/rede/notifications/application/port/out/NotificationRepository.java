@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.socialcoisa.rede.notifications.domain.Notification;
+import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 
 public interface NotificationRepository {
 
@@ -16,10 +17,10 @@ public interface NotificationRepository {
 			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit);
 
 	/**
-	 * Page with the unread first, in arrival order, then the read ones; {@code offset} is how many
-	 * rows of that same order were already delivered.
+	 * Page with the unread first, in arrival order, then the read ones; {@code cursor} is the last
+	 * notice of the previous page (null on the first page).
 	 */
-	List<Notification> findUnreadFirstByUserId(String userId, long offset,
+	List<Notification> findUnreadFirstByUserId(String userId, UnreadFirstCursor cursor,
 			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit);
 
 	/** Unread notifications per kind, actor and href (a null context keeps every kind). */

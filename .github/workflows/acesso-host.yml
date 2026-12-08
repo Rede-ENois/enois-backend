@@ -22,6 +22,8 @@ on:
         options:
           - qa
           - prod
+          - front
+          - portainer
       comando:
         description: "Comando a executar no host (como root). Aceita múltiplas linhas."
         required: true
@@ -40,11 +42,20 @@ jobs:
     name: 🖥️ Host (${{ inputs.alvo }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Quem autoriza: o ambiente protegido, nao o nome de quem apertou o botao. `inputs.alvo` e uma
-    # lista fechada (`qa` ou `prod`), entao o nome do ambiente nao vem de texto livre. Cada um exige
-    # aprovacao de um owner da organizacao que nao seja quem disparou, vale so a partir da `main`, e
-    # nao tem bypass de administrador.
-    environment: acesso-host-${{ inputs.alvo }}
+    # SEM aprovacao manual: decisao expressa da mantenedora (2026-12-01), a mesma que libera o deploy
+    # de producao sem gate. Antes o job ficava no ambiente protegido `acesso-host-<alvo>`, com
+    # aprovacao de um owner que nao fosse quem disparou, e cada diagnostico esperava uma pessoa.
+    #
+    # O que continua contendo o risco, sem o portao humano:
+    #   - so roda por `workflow_dispatch` (o disparo e um ato explicito, e so quem tem escrita no
+    #     repositorio consegue);
+    #   - o alvo vem de lista fechada e a lista de `on.workflow_dispatch` so muda por PR revisado;
+    #   - o comando e quem dispara quem escreve, com o acesso que a mantenedora ja aprovou: `qa`
+    #     (endpoint 8), `prod` (11, backend), `front` (10) e `portainer` (a API, sem container);
+    #   - o container de acesso e efemero e sai sempre; a saida fica no log da run.
+    #
+    # Para voltar o portao: acrescentar `environment:` aqui e configurar os aprovadores do ambiente.
+    # 
     steps:
       - name: 🧱 Confirmar runner hospedado pelo GitHub
         run: |
@@ -70,6 +81,23 @@ jobs:
               echo "endpoint=${EP}"                >> "$GITHUB_OUTPUT"
               echo "rotulo=enois-node2 (produção)"      >> "$GITHUB_OUTPUT"
               ;;
+            portainer)
+              # Nao e um host: roda nesse runner, com as credenciais das actions, para exercitar a
+              # MESMA chamada que o deploy faz a API do Portainer (PUT /api/stacks/{id}). Os alvos
+              # de host so falam o socket do Docker e nao enxergam essa API.
+              EP=8
+              echo "endpoint=${EP}"                    >> "$GITHUB_OUTPUT"
+              echo "rotulo=api do Portainer"            >> "$GITHUB_OUTPUT"
+              echo "portainer=1"                       >> "$GITHUB_OUTPUT"
+              ;;
+            front)
+              # enois-node1: o host do FRONT de produção (stack 352). Ficava sem alvo aqui, então
+              # uma queda do front público não tinha como ser medida pelo repositório — o `prod`
+              # (endpoint 11, enois-node2) é o do backend.
+              EP=10
+              echo "endpoint=${EP}"                     >> "$GITHUB_OUTPUT"
+              echo "rotulo=enois-node1 (front produção)" >> "$GITHUB_OUTPUT"
+              ;;
             *)
               echo "::error::alvo desconhecido: ${ALVO}"
               exit 1
@@ -78,6 +106,22 @@ jobs:
           echo "alvo=${ALVO} endpoint=${EP}"
         env:
           ALVO: ${{ inputs.alvo }}
+
+      - name: 🌐 Sondar a API do Portainer (sem container)
+        if: steps.alvo.outputs.portainer == '1'
+        env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          COMANDO: ${{ github.event.inputs.comando }}
+        run: |
+          set -uo pipefail
+          export PORTAINER_BASE_URL PORTAINER_API_KEY
+          echo "host=api do Portainer solicitante=${GITHUB_ACTOR} execucao=${GITHUB_RUN_ID}"
+          echo "--- comando ---"
+          printf '%s\n' "${COMANDO}"
+          echo "--- saida ---"
+          bash -c "${COMANDO}" || echo "::error::o comando terminou com codigo $?"
+          echo "--- fim ---"
 
       - name: 🐚 Abrir o container de acesso
         id: abrir
@@ -163,6 +207,13 @@ jobs:
                       "/var/run/docker.sock:/var/run/docker.sock",
                   ],
                   "Privileged": True,
+                  # NetworkMode host: sem isto o container de acesso fica na rede DELE e as medidas
+                  # de porta mentem — `ss -ltn` mostra o netns do container (vazio), `iptables -t
+                  # nat -S` só as políticas padrão e `curl 127.0.0.1:<porta>` dá 000 mesmo com o
+                  # serviço de pé no host. Em 2026-11-30 isso levou a diagnosticar portas fechadas
+                  # que estavam publicadas: só as consultas ao daemon (`docker inspect`, `ps`) viam
+                  # a verdade. Com `host`, o comando enxerga a rede do servidor de verdade.
+                  "NetworkMode": "host",
                   "RestartPolicy": {"Name": "no"},
               },
           }, open(sys.argv[1], "w"))

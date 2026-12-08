@@ -95,7 +95,13 @@ class RequestOriginFilter extends OncePerRequestFilter {
 		// e a operação real continua passando por este filtro. Recusar o OPTIONS só transforma a
 		// recusa em falha de CORS no navegador — a ação aparece como "sem conexão" sem nunca ter
 		// chegado ao servidor.
-		if ("OPTIONS".equalsIgnoreCase(method)) {
+		//
+		// A exceção é o gateway S3: o `OPTIONS` sem `Origin` ali não é preflight, é a pergunta do
+		// cliente de credencial sobre o que ela pode fazer. Quem responde é o `S3OptionsFilter`, que
+		// roda depois deste (HIGHEST_PRECEDENCE + 6) e fala o vocabulário do S3 — `Allow` da
+		// credencial com assinatura, `403` em XML sem ela. Responder `204` aqui engolia a pergunta
+		// e dizia que a credencial podia tudo (#1121).
+		if ("OPTIONS".equalsIgnoreCase(method) && !optionsDoGatewayS3(request, path)) {
 			String preflightOrigin = request.getHeader("Origin");
 			if (StringUtils.hasText(preflightOrigin)) {
 				setCors(response, preflightOrigin);
@@ -235,6 +241,19 @@ class RequestOriginFilter extends OncePerRequestFilter {
 	private static void setCors(HttpServletResponse response, String origin) {
 		response.setHeader("Access-Control-Allow-Origin", origin);
 		response.setHeader("Vary", "Origin");
+	}
+
+	/**
+	 * O `OPTIONS` de `/s3` e `/s3/...` (nunca `/s3alguma-coisa`) que não é preflight de navegador:
+	 * sem `Access-Control-Request-Method` ele não pergunta pela política de CORS, e o preflight real
+	 * continua respondido aqui como em qualquer rota.
+	 */
+	private static boolean optionsDoGatewayS3(HttpServletRequest request, String path) {
+		return eGatewayS3(path) && !StringUtils.hasText(request.getHeader("Access-Control-Request-Method"));
+	}
+
+	private static boolean eGatewayS3(String path) {
+		return path.startsWith("/s3") && (path.length() == 3 || path.charAt(3) == '/');
 	}
 
 	/**

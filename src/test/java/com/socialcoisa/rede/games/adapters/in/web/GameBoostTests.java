@@ -67,7 +67,7 @@ class GameBoostTests {
 		mockMvc.perform(post("/games/" + gameId + "/boost").header("X-Session-Token", outro.token()))
 			.andExpect(status().isForbidden());
 
-		// O criador impulsa: 5.000 mf saem (105.000 -> 100.000) e o jogo fica em destaque.
+		// O criador impulsa: 5.000 mf saem (103.000 -> 98.000) e o jogo fica em destaque.
 		mockMvc.perform(post("/games/" + gameId + "/boost").header("X-Session-Token", creator.token()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.boosted").value(true));
@@ -76,7 +76,7 @@ class GameBoostTests {
 			.andReturn();
 		org.assertj.core.api.Assertions.assertThat(
 			objectMapper.readTree(wallet.getResponse().getContentAsString()).get("balance").asLong())
-			.isEqualTo(100_000);
+			.isEqualTo(98_000);
 
 		// O segundo impulso na mesma semana recusa (um por semana por jogo).
 		mockMvc.perform(post("/games/" + gameId + "/boost").header("X-Session-Token", creator.token()))

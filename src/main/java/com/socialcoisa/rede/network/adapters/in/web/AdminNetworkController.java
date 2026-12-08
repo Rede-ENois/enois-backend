@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.network.adapters.in.web;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.socialcoisa.rede.network.application.NetworkAlertHistoryService;
 import com.socialcoisa.rede.network.application.NetworkDashboardService;
 import com.socialcoisa.rede.network.application.ChangeCaptureReadinessService;
 import com.socialcoisa.rede.network.application.NetworkNodeService;
@@ -52,6 +54,7 @@ class AdminNetworkController {
 	private final NetworkNodeService nodes;
 	private final NodeKeyService keys;
 	private final NetworkDashboardService dashboard;
+	private final NetworkAlertHistoryService history;
 	private final AuditTrail audit;
 	private final CurrentUserResolver currentUserResolver;
 	private final AdminGuard adminGuard;
@@ -79,6 +82,7 @@ class AdminNetworkController {
 			ChangeCaptureReadinessService changeCapture, StorageOverviewService storageOverview,
 			StorageHealer healer, StorageReplicationDispatcher dispatcher, NetworkTaskRepository tasks,
 			com.socialcoisa.rede.network.application.NetworkTopologyService topology,
+			NetworkAlertHistoryService history,
 			StorageTombstoneCollector tombstones,
 			com.socialcoisa.rede.network.application.NodeUptimeService uptime,
 			NodeStorageImpact nodeStorageImpact) {
@@ -99,6 +103,7 @@ class AdminNetworkController {
 		this.dispatcher = dispatcher;
 		this.tasks = tasks;
 		this.topology = topology;
+		this.history = history;
 		this.tombstones = tombstones;
 		this.uptime = uptime;
 		this.nodeStorageImpact = nodeStorageImpact;
@@ -222,6 +227,49 @@ class AdminNetworkController {
 	 * aresta entre dois nós: a tarefa não guarda o nó de origem, e o que existe é o vínculo
 	 * nó → domínio. Ver {@link com.socialcoisa.rede.network.application.NetworkTopologyService}.</p>
 	 */
+	/**
+	 * O histórico de resolução dos alertas (§8.8): o que o quadro mede agora é o retrato; isto é o
+	 * filme — quando começou, quantas vezes voltou e quem fechou (humano, com motivo auditado, ou a
+	 * medida que deixou de vê-lo). Ver {@link NetworkAlertHistoryService}.
+	 */
+	@GetMapping("/alerts-history")
+	Map<String, Object> alertHistory(
+			@RequestParam(required = false) String subject,
+			@RequestParam(defaultValue = "100") int limit,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		admin(sessionToken);
+		Instant ultima = history.lastScan();
+		Map<String, Object> corpo = new LinkedHashMap<>();
+		// Sem varredura, `lastScanAt` nulo e a lista vazia dizem a verdade: ninguém olhou ainda.
+		corpo.put("lastScanAt", ultima);
+		corpo.put("open", history.open(limit));
+		corpo.put("entries", history.history(subject, limit));
+		return corpo;
+	}
+
+	/**
+	 * Fecha um alerta aberto por decisão humana. Exige o motivo — o histórico existe para quem
+	 * pergunta depois "por que pararam de olhar para isso?", e "resolvido" sem motivo não responde.
+	 */
+	@PostMapping("/alerts-history/{key}/resolve")
+	Map<String, Object> resolveAlert(@PathVariable String key, @RequestBody(required = false) ResolveBody body,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		var sessao = admin(sessionToken);
+		if (body == null || body.note() == null || body.note().isBlank()) {
+			throw new ApiException(400, "ALERT_RESOLUTION_REASON_REQUIRED",
+				"Informe o motivo da resolucao: o historico guarda o porque.");
+		}
+		boolean fechado = history.resolve(key, sessao.id().value(), body.note());
+		if (!fechado) {
+			throw new ApiException(404, "ALERT_NOT_OPEN",
+				"Nenhum alerta aberto com esta chave.");
+		}
+		return Map.of("key", key, "resolved", true);
+	}
+
+	record ResolveBody(String note) {
+	}
+
 	@GetMapping("/topology")
 	com.socialcoisa.rede.network.application.NetworkTopologyService.Topology topologyView(
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {

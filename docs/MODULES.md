@@ -793,20 +793,18 @@ Implementa: `CreateMediaUploadUseCase`, `GetMediaAssetUseCase`, `GetMediaSummari
 |---|---|
 | `Job` | Entidade: id, title, company, logo, location, type, level, salary, skills, postedBy |
 
-### JobContractController
+### JobController / JobApplicationController
 
-**Arquivo**: `src/main/java/com/socialcoisa/rede/jobs/adapters/in/web/JobContractController.java`
+A superfície `/api/jobs/**` (antes num único `JobContractController`) é hoje dois arquivos, um por
+lado do contrato; os tipos de resposta ficam em `JobContractViews`.
 
-| Função | Rota |
-|---|---|
-| `create(...)` | POST /api/jobs |
-| `jobs(...)` | GET /api/jobs |
-| `job(...)` | GET /api/jobs/{jobId} |
-| `update(...)` | PUT /api/jobs/{jobId} |
-| `delete(...)` | DELETE /api/jobs/{jobId} |
-| `apply(...)` | POST /api/jobs/{jobId}/applications |
-| `save(...)` | POST /api/jobs/{jobId}/saves |
-| `removeSave(...)` | DELETE /api/jobs/{jobId}/saves |
+| Arquivo | Papel | Rota |
+|---|---|---|
+| `JobController` | a VAGA | POST /api/jobs, GET /api/jobs, GET/PUT/DELETE /api/jobs/{jobId}, /close, /reopen, /deadline, /mine, /saved, /companies, /platforms |
+| | vagas externas | POST /api/jobs/external, /external/mine, /external/{externalJobId}, /external/{externalJobId}/application, /external/applications/mine |
+| `JobApplicationController` | candidaturas | POST/GET /api/jobs/{jobId}/applications, /applications/mine, /applications, /draft, /{applicationId} (PATCH), /journey |
+| | entrevista | /api/jobs/{jobId}/applications/{applicationId}/interview |
+| | favoritas | POST/DELETE /api/jobs/{jobId}/saves |
 
 ### Processo seletivo (ATS)
 
@@ -1713,7 +1711,7 @@ Não avisa o autor nem identidades bloqueadas nos dois sentidos; revalida public
 na entrega. Recusa, edição e restauração não geram novo lançamento. Contrato e limites em
 [`DIGEST.md`](DIGEST.md#novos-projetos-da-comunidade).
 
-O HTML dos projetos passa pelo `SafeHtml` e tem teto de 200.000 caracteres depois da limpeza.
+O HTML dos projetos passa pelo `SafeHtml` e tem teto de 200.000 caracteres no documento colado (e depois da limpeza).
 A coluna `user_projects.html` é `LONGTEXT` com charset `utf8mb4`, inclusive em bancos legados:
 a V287 aplica essa conversão em uma versão nova, sem depender da alteração histórica da V117.
 Conteúdo existente e nulidade são preservados; ids e referências não mudam. Não há alteração
@@ -1763,6 +1761,10 @@ Arquivos: `V1ApiController`, `V1AliasFilter`.
 
 Blogs com assinatura: posts por usuário, página pública, assinantes e newsletter por e-mail no
 publish.
+
+Teto de conteúdo: HTML (tema e post) e markdown do post têm o mesmo limite, 200.000 caracteres —
+o mesmo do post de página e da página do portfólio. O teto vale sobre o documento colado, não sobre
+o que sobra depois da limpeza.
 
 | Rota | Descrição |
 |---|---|

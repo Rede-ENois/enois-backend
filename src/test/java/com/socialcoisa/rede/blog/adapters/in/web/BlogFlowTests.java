@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import com.socialcoisa.rede.shared.html.SafeHtml;
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
 
 /**
@@ -133,6 +134,48 @@ class BlogFlowTests {
 		mockMvc.perform(get("/blogs/" + slug))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items").isEmpty());
+	}
+
+	@Test
+	void postLongoGravaInteiroNoMesmoTetoDoPortfolio() throws Exception {
+		var author = auth.authenticate("blog_longo1");
+
+		// O mesmo desejo que passava no portfolio e era recusado aqui: o teto e um so.
+		String svg = "<style>.c{fill:#123456;stroke:#abcdef}</style><svg viewBox=\"0 0 10 10\">"
+			+ "<path d=\"M0 0 L10 10\"/>".repeat(1_300) + "</svg>";
+		assertThat(svg.length()).isGreaterThan(20_000).isLessThan(SafeHtml.MAX_BLOG_HTML);
+		String slug = saveBlog(author, "Cantinho longo", null);
+		publish(author, "Post longo", svg, "HTML");
+
+		MvcResult blog = mockMvc.perform(get("/blogs/" + slug)).andExpect(status().isOk()).andReturn();
+		String body = objectMapper.readTree(blog.getResponse().getContentAsString()).get("items").get(0)
+			.get("body").asText();
+		assertThat(body.length()).isGreaterThan(20_000);
+		assertThat(body).contains("M0 0 L10 10").contains(".c{fill:#123456");
+
+		// Acima do teto continua recusado, com o codigo que o front mostra.
+		String gigante = "a".repeat(SafeHtml.MAX_BLOG_HTML + 1);
+		mockMvc.perform(post("/blogs/me/posts")
+				.header("X-Session-Token", author.token())
+				.header("Idempotency-Key", "blog-post-gigante-" + author.userId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("title", "Gigante", "body", gigante, "format", "HTML"))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BLOG_HTML_TOO_LONG"));
+
+		// Markdown segue o mesmo teto do HTML: 25 mil de texto simples passa inteiro.
+		String texto = "Linha de diario com acento e pontuacao.\n".repeat(700);
+		assertThat(texto.length()).isGreaterThan(20_000);
+		String markdownId = publish(author, "Diario longo", texto, "MARKDOWN");
+		MvcResult markdownBlog = mockMvc.perform(get("/blogs/" + slug)).andExpect(status().isOk()).andReturn();
+		JsonNode posts = objectMapper.readTree(markdownBlog.getResponse().getContentAsString()).get("items");
+		String guardado = null;
+		for (JsonNode post : posts) {
+			if (markdownId.equals(post.get("id").asText())) {
+				guardado = post.get("body").asText();
+			}
+		}
+		assertThat(guardado).isNotNull().hasSize(texto.trim().length());
 	}
 
 	@Test

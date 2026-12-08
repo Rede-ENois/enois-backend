@@ -88,7 +88,7 @@ class GameIdentityTests {
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TOKEN_ALREADY_USED"));
 
-		// GASTO confirmado do NOSSO lado: 1.000 mf saem (genesis 105.000 -> 104.000).
+		// GASTO confirmado do NOSSO lado: 1.000 mf saem (genesis 103.000 -> 102.000).
 		mockMvc.perform(post("/games/" + gameId + "/despesas")
 				.header("X-Session-Token", player.token())
 				.header("Idempotency-Key", "gid-spend")
@@ -102,7 +102,7 @@ class GameIdentityTests {
 			.andReturn();
 		org.assertj.core.api.Assertions.assertThat(
 			objectMapper.readTree(wallet.getResponse().getContentAsString()).get("balance").asLong())
-			.isEqualTo(104_000);
+			.isEqualTo(102_000);
 
 		// O MESMO pedido do jogo de novo: não cobra duas vezes (idempotente por requestId).
 		mockMvc.perform(post("/games/" + gameId + "/despesas")
@@ -117,7 +117,7 @@ class GameIdentityTests {
 			.andReturn();
 		org.assertj.core.api.Assertions.assertThat(
 			objectMapper.readTree(wallet2.getResponse().getContentAsString()).get("balance").asLong())
-			.as("o pedido repetido não cobra de novo").isEqualTo(104_000);
+			.as("o pedido repetido não cobra de novo").isEqualTo(102_000);
 	}
 
 	private void openWallet(String token) throws Exception {

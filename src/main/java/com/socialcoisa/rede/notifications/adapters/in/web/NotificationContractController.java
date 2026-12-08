@@ -27,6 +27,7 @@ import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationContext;
 import com.socialcoisa.rede.notifications.domain.NotificationModule;
 import com.socialcoisa.rede.notifications.domain.NotificationPlace;
+import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 import com.socialcoisa.rede.profile.application.NameStyleView;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.domain.UserProfile;
@@ -81,16 +82,16 @@ class NotificationContractController {
 		// pedia a lista inteira de uma vez. A lista carrega aos poucos, como o feed e as mensagens.
 		limit = Math.clamp(limit, 1, MAX_PAGE_SIZE);
 		boolean unreadFirstMode = Boolean.TRUE.equals(unreadFirst);
-		// Modo dos nao lidos: pagina pela posicao (quantas linhas desta ordem ja foram entregues); no
-		// modo de sempre, pelo instante da ultima linha.
-		long offset = unreadFirstMode ? cursorCodec.decodeOffset(cursor).orElse(0L) : 0L;
+		// Modo dos não lidos: pagina pela chave do último aviso entregue; no modo de sempre, pelo
+		// instante da última linha.
+		UnreadFirstCursor unreadFirstCursor = unreadFirstMode ? unreadFirstCursor(cursor) : null;
 		Instant before = unreadFirstMode ? null : cursorCodec.decode(cursor).orElse(null);
 		// Bloqueio: notificacao de quem foi bloqueado (ou de quem bloqueou) nao aparece mais.
 		Set<String> hidden = blockedUsersReader.hiddenIdsFor(user.id().value());
 		// O cursor sai da pagina LIDA, antes do filtro de bloqueio: senao a pagina que perde itens
 		// para o filtro parecia a ultima e as notificacoes seguintes ficavam inalcancaveis.
 		List<Notification> page = unreadFirstMode
-			? notificationService.listUnreadFirst(user.id().value(), offset, parseContext(context), limit)
+			? notificationService.listUnreadFirst(user.id().value(), unreadFirstCursor, parseContext(context), limit)
 			: notificationService.list(user.id().value(), before, parseContext(context), limit);
 		List<Notification> notifications = page.stream()
 			.filter(n -> n.actorId() == null || !hidden.contains(n.actorId()))
@@ -122,11 +123,12 @@ class NotificationContractController {
 					target.eventDate() != null ? target.eventDate().toString() : null);
 			})
 			.toList();
-		// Modo dos nao lidos: a posicao anda pelo tamanho LIDO, entao o filtro de bloqueio nao repete
-		// nem pula a linha seguinte; no modo de sempre, o instante da ultima linha, como antes.
+		// O cursor é a última linha LIDA do banco, então o filtro de bloqueio não repete nem pula a
+		// linha seguinte: no modo dos não lidos, a chave dela; no de sempre, o instante, como antes.
+		Notification last = page.isEmpty() ? null : page.get(page.size() - 1);
 		String nextCursor = page.size() < limit ? null
-			: unreadFirstMode ? cursorCodec.encodeOffset(offset + page.size())
-				: cursorCodec.encode(page.get(page.size() - 1).createdAt());
+			: unreadFirstMode ? encodeUnreadFirst(UnreadFirstCursor.after(last))
+				: cursorCodec.encode(last.createdAt());
 		return new PageResponse<>(items, nextCursor);
 	}
 
@@ -150,6 +152,18 @@ class NotificationContractController {
 			.filter(Objects::nonNull)
 			.collect(Collectors.toSet());
 		return corporateProfiles.activeByUserIds(actorIds);
+	}
+
+	/** Seção que a lista não conhece é cursor inválido, como qualquer outro lixo. */
+	private UnreadFirstCursor unreadFirstCursor(String cursor) {
+		return cursorCodec.decodeSectionedPage(cursor)
+			.map(decoded -> UnreadFirstCursor.ofSection(decoded.section(), decoded.instant(), decoded.tieBreak())
+				.orElseThrow(() -> new ApiException(400, "INVALID_CURSOR", "Cursor invalido.")))
+			.orElse(null);
+	}
+
+	private String encodeUnreadFirst(UnreadFirstCursor cursor) {
+		return cursorCodec.encodeSectionedPage(cursor.section(), cursor.createdAt(), cursor.id());
 	}
 
 	/** Blank keeps every context (older clients); otherwise SOCIAL or PROFESSIONAL. */

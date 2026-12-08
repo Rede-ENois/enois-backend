@@ -64,13 +64,14 @@ class IdentityReleaseAdminController {
 			request.reservedQuotaPercent() == null ? current.reservedQuotaPercent() : request.reservedQuotaPercent(),
 			request.maxSimultaneous() == null ? current.maxSimultaneous() : request.maxSimultaneous(),
 			request.paused() == null ? current.paused() : request.paused(),
-			current.nextRoundAt());
+			current.nextRoundAt(),
+			request.dailyLimit() == null ? current.dailyLimit() : request.dailyLimit());
 		ReleasePolicy saved = releases.updatePolicy(next);
 		auditLogs.record(admin.id(), "identity.release.settings", "didit_release_settings",
 			"usersPerRound=" + saved.usersPerRound() + " intervalMinutes=" + saved.intervalMinutes()
 				+ " minReputation=" + saved.minReputation() + " reservedQuotaPercent="
 				+ saved.reservedQuotaPercent() + " maxSimultaneous=" + saved.maxSimultaneous()
-				+ " paused=" + saved.paused());
+				+ " paused=" + saved.paused() + " dailyLimit=" + saved.dailyLimit());
 		return view(releases.overview());
 	}
 
@@ -99,7 +100,8 @@ class IdentityReleaseAdminController {
 			overview.budgetUsd().toPlainString(), overview.monthlyLimit(),
 			new PolicyView(policy.usersPerRound(), policy.intervalMinutes(), policy.minReputation(),
 				policy.reservedQuotaPercent(), policy.maxSimultaneous(), policy.paused(),
-				policy.nextRoundAt() == null ? null : policy.nextRoundAt().toString()),
+				policy.nextRoundAt() == null ? null : policy.nextRoundAt().toString(),
+				policy.dailyLimit()),
 			overview.lastRound() == null ? null : round(overview.lastRound()),
 			verifications.providerAvailable());
 	}
@@ -111,11 +113,11 @@ class IdentityReleaseAdminController {
 	}
 
 	record ReleaseSettingsRequest(Integer usersPerRound, Integer intervalMinutes, Integer minReputation,
-			Integer reservedQuotaPercent, Integer maxSimultaneous, Boolean paused) {
+			Integer reservedQuotaPercent, Integer maxSimultaneous, Boolean paused, Integer dailyLimit) {
 	}
 
 	record PolicyView(int usersPerRound, int intervalMinutes, int minReputation, int reservedQuotaPercent,
-			int maxSimultaneous, boolean paused, String nextRoundAt) {
+			int maxSimultaneous, boolean paused, String nextRoundAt, int dailyLimit) {
 	}
 
 	record RoundView(String id, String executedAt, int eligibleCount, int releasedCount, int minReputation,

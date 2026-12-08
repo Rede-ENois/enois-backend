@@ -36,10 +36,17 @@ POST /network/nodes/heartbeat
   "logs": [ { "level": "INFO", "message": "tarefa tk_1 concluida", "at": "2026-11-12T12:00:00Z" } ] }
 ```
 
-`bytesInMb`/`bytesOutMb` são o **tráfego acumulado** das interfaces desde o boot (fora o loopback),
-em MiB, lido de `/proc/net/dev`. O Control Plane já tinha as colunas (`V345`) e o heartbeat já
-aceitava os campos desde então — mas o runtime não os media, e o painel não mostrava tráfego nenhum.
-Sem `/proc/net/dev` os dois campos **não vão**: ausente é "não medido", nunca zero.
+`bytesInMb`/`bytesOutMb` são o **tráfego acumulado** das interfaces desde o boot, em MiB, lido de
+`/proc/net/dev`. Desde o ciclo 161 o runtime os mede (antes: o backend aceitava e o nó não mandava).
+Somam as interfaces que carregam tráfego de fora — `eth*`, `en*`, `wl*` e `ww*`; loopback, ponte
+(`br-*`), `docker0` e `veth*` ficam de fora, porque o pacote de um container aparece nele e na ponte
+e somar os dois contaria o mesmo tráfego duas vezes. Sem `/proc/net/dev` os dois campos **não vão**:
+ausente é "não medido", nunca zero. É acumulado, e não taxa, por contrato: o painel do participante
+mostra o total e a fatia de saída (doc 17 §tráfego).
+
+O corpo inteiro do heartbeat tem de ser JSON válido — o harness `node-traffic-test.sh` o lê como
+documento, porque um fragmento opcional sem a vírgula derrubava todo heartbeat com memória,
+temperatura ou I/O medidos (corrigido no ciclo 161).
 
 O efeito visível é o de um quadro ao vivo (atualizado a cada heartbeat, e a tela recarrega a rota);
 o caminho é o que a arquitetura permite. `logs` é opcional: um runtime anterior a esta fase
@@ -104,8 +111,11 @@ carrega linha nenhuma — o segundo é o que a leva. O harness fixa os dois lado
 | verificação | resultado |
 |---|---|
 | `NetworkNodeObservabilityTests` | 5 — heartbeat alimenta série e console; dois no mesmo minuto = um ponto; teto de 200 na escrita; janela de um nó não vaza para outro; admin exigido e nó desconhecido é 404 |
-| `node-executor-test` | **177** asserções (172 + 5 do painel): primeiro heartbeat sem linha, segundo com `"logs":[`, nível, mensagem e instante |
+| `NetworkHeartbeatTemperatureTests` | 3 — a temperatura medida chega ao banco e ao quadro; a casa decimal é da medida (39,6 ≠ 39,4); sem sensor, série e `summary` nulos |
+| `node-temperature-migration-test` | **23** asserções em MariaDB 11.4 real: `V382` 2×, nó e amostra antigos com `NULL`, 39,6 preservado |
+| `node-executor-test` | **239** asserções (177 do painel e anteriores + 12 de IOPS/latência + as do ciclo 157): primeiro heartbeat sem linha, segundo com `"logs":[`, nível, mensagem e instante; e, no mesmo arquivo, os quatro ciclos de I/O — ver `20-painel-admin-observabilidade-nos.md` §9 |
 | `node-observability-migration-test` | **26** asserções em MariaDB 11.4 real, migrações 2× com dados |
+| `node-disk-io-migration-test` | **26** asserções em MariaDB 11.4 real: `V380` 2×, nó e amostra antigos preservados com `NULL`, zero medido distinto de nulo |
 
 Mutações conferidas: remover a gravação da amostra/linha no heartbeat derruba 4 dos 5 testes;
 remover `trimLogs` derruba `oTetoDoConsoleValeNaEscrita…`; tirar `logs_part` do corpo do heartbeat
@@ -126,6 +136,20 @@ derruba `heartbeat carrega as linhas do painel`.
   ciclo" rodava depois de um segundo ciclo; foi movida para o instante certo.
 - **Harness intermitente.** O `mariadb:11.4` reinicia o mysqld ao fim do init; "respondeu uma vez"
   não é "ficou no ar". A prontidão passou a exigir um create/drop de tabela após uma pausa.
+
+## 6.4 Retentativas no painel do nó (ciclo 162)
+
+O `latency` de `GET /admin/network/nodes/{id}/observability` carrega, desde a V387, a pergunta das
+**retentativas** (brief §8.2): `retriesInWindow` é quantas das tarefas concluídas na janela de 24 h
+já tinham sido devolvidas à fila ao menos uma vez, e `retriesP50`/`retriesP95`/`retriesP99` dão a
+distribuição de **tentativas perdidas até concluir** — na mesma interpolação por faixa dos percentis
+de duração.
+
+A tentativa entra na coluna `retries`, **não** em `samples`: o tempo até uma falha não é tempo de
+execução, e misturar esticaria a cauda do p95/p99 de duração com trabalho que não terminou. A origem
+é a entrega que concluiu — o `attempt` que ela declarou, menos um. Sem tarefa retentada na janela, os
+percentis são `null` (0 afirmaria "precisou de zero tentativas"). O racional completo, com as
+mutações, está no doc 20 §11.1.
 
 ## 6.5 A idade da série: `freshness`
 
@@ -449,3 +473,43 @@ com região real; contar quem **não** tem região em `declaredConnections`; `al
 `outOfService` ignorado — **4 de 4 derrubam** (a do `declaredConnections` só passou a derrubar depois
 de o teste ganhar um terceiro nó sem região: com 2 de cada lado, contar o grupo errado dava o mesmo
 número).
+
+## 12. Os alertas da rede inteira e o histórico de resolução (ciclos 170–174)
+
+O §8.8 do brief pede as quatro dimensões de saúde **e** os alertas com severidade, deduplicação,
+agrupamento e histórico de resolução. O caminho foi em quatro passos, cada um num ciclo:
+
+1. **As quatro dimensões na rede (170).** `GET /admin/network/nodes/dashboard` ganhou `health`: quantos
+   nós em cada estado por dimensão (`HOST`, `RUNTIME`, `APPLICATION`, `NETWORK`), o status de cada um e
+   **um alerta por nó**, o mais grave. Pendente de aprovação fica fora do quadro.
+2. **O trabalho que ninguém pode pegar (172).** `WORK_NO_TARGET`: um tipo de trabalho com fila e
+   nenhum nó capaz — o alerta é da rede (`nodeId` nulo).
+3. **A causa da degradação (173).** `NETWORK_DIVERGED` e `NETWORK_CAPTURE_NOT_READY`, com a mesma conta
+   do modo (`NetworkHealth`). Cada alerta carrega `severity` de 0 a 4 e a lista ordena por ela.
+4. **O histórico de resolução (174).** `network_alert_history` (V395) deduplica por `código:sujeito`,
+   agrupa por sujeito e guarda a resolução: humana (`resolved_by` = quem, `resolution_note` = por quê,
+   auditada como `NETWORK_ALERT_RESOLVED`) ou medida (`auto: sem reaparecer`, depois de
+   `rede.network.alert-history.gone-cycles` varreduras seguidas sem vê-lo). Rotas:
+   `GET /admin/network/nodes/alerts-history` e `POST /admin/network/nodes/alerts-history/{key}/resolve`.
+
+O quadro do painel (`GET /admin/network/nodes/dashboard`) traz `health` com estes campos:
+
+| campo | o que diz |
+|---|---|
+| `countedNodes`, `byStatus` | quantos nós no quadro e quantos em cada status (pendente de aprovação fica fora) |
+| `ok` / `degraded` / `failing` | por dimensão, quantos nós em cada estado |
+| `measured` | `false` quando o atraso de sincronização de algum nó não foi consultado (acima de 50 nós por ciclo) |
+| `alerts` / `alertsTotal` | um alerta por nó (ou da rede), com `nodeId`, `dimension`, `code`, `reason` e `severity` (0 a 4; 4 = incidente de dado da rede, 0 = nó fora da rede); a lista vem cortada em 50 com o total ao lado |
+
+Códigos: `NODE_SILENT`, `NODE_SUSPENDED`, `NODE_REVOKED`, `NODE_QUARANTINED`, `NODE_NO_WORK`,
+`NODE_FAILING`, `NODE_BEHIND`, `NODE_SATURATED`, `NODE_MEMORY_FULL`, `NODE_FULL`, `WORK_NO_TARGET`
+(um por tipo com fila e nenhum nó capaz), `NETWORK_DIVERGED` e `NETWORK_CAPTURE_NOT_READY`.
+
+O histórico mede o quadro a cada `rede.network.alert-history.delay-ms` (60 s) e registra em
+`network_alert_scan` quando rodou — um histórico sem varredura diz "ninguém olhou", não "está tudo bem".
+
+Ainda sem medida, e por isso sem alerta: "Master sobrecarregado enquanto existem réplicas ociosas"
+(o Control Plane não mede a própria carga por serviço), "comportamento incompatível com a capacidade",
+"storage com integridade comprometida" e "operação não autorizada" (precisa de um registro de recusas
+por nó). A contagem, as decisões e as mutações de cada passo estão no
+[doc 20 §14](20-painel-admin-observabilidade-nos.md).

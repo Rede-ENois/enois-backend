@@ -61,6 +61,7 @@ class StorageScrubberReadBackTests {
 	private AuditTrail audit;
 	private NodeBodyStore nodeBodies;
 	private StorageCatalogService service;
+	private StorageReplicationService replication;
 	private StorageScrubber scrubber;
 
 	@BeforeEach
@@ -73,6 +74,8 @@ class StorageScrubberReadBackTests {
 		nodeBodies = new NodeBodyStore(root.resolve("no-local/objects").toString());
 		service = new StorageCatalogService(catalog, audit, Clock.fixed(NOW, ZoneOffset.UTC), 10_000, root.toString(),
 			stubPlacement(), nodeBodies);
+		replication = new StorageReplicationService(service, catalog, service.ownerQuota(), audit,
+			Clock.fixed(NOW, ZoneOffset.UTC));
 		scrubber = new StorageScrubber(catalog, stubPlacement(), audit, Clock.fixed(NOW, ZoneOffset.UTC), service,
 			nodeBodies, nodes);
 	}
@@ -105,7 +108,7 @@ class StorageScrubberReadBackTests {
 	 */
 	private StorageObject gravado(byte[] content) {
 		StorageObject object = service.beginUpload("user_1", "fotos", "gato-" + content.length + ".jpg", "image/jpeg");
-		service.store(node(), object.id(), new ByteArrayInputStream(content));
+		replication.store(node(), object.id(), new ByteArrayInputStream(content));
 		return catalog.findById(object.id()).orElseThrow();
 	}
 
@@ -260,7 +263,7 @@ class StorageScrubberReadBackTests {
 			gravado(body("arquivo grande o bastante".repeat(40 + i)));
 		}
 		StorageObject deMidia = service.beginUpload("user_1", "midia", "a.mp4", "video/mp4");
-		service.store(node(), deMidia.id(), new ByteArrayInputStream(body("video")));
+		replication.store(node(), deMidia.id(), new ByteArrayInputStream(body("video")));
 
 		StorageScrubber.Report report = scrubber.scan(null, 300);
 
@@ -296,6 +299,12 @@ class StorageScrubberReadBackTests {
 		}
 
 		@Override
+		public boolean storageNodeExists(String nodeId) {
+			return false;
+		}
+
+		@Override
+
 		public Optional<StorageObject> findById(String id) {
 			return objects.stream().filter(o -> o.id().equals(id)).findFirst();
 		}

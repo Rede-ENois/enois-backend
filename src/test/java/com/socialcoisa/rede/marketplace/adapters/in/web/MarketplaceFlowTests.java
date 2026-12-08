@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -113,13 +113,15 @@ class MarketplaceFlowTests {
 		}
 	}
 
-	@ParameterizedTest(name = "cotação {0}: presença {1} mf, saldo retido {3} mf")
-	@CsvSource({
-		"10000, 5000, 105000, 55000, 150000, 5000",
-		"9900, 5051, 105051, 55051, 150051, 5051"
-	})
-	void listarComprarConfirmarEReembolsar(long cotacao, long presenca, long inicial,
-			long aposCompra, long aposRepasse, long segundaRetencao) throws Exception {
+	@ParameterizedTest(name = "cotação {0}: saldo retido {2} mf")
+	@ValueSource(longs = { 10000, 9900 })
+	void listarComprarConfirmarEReembolsar(long cotacao) throws Exception {
+		// Presença de 3 faíscas fixa (sem cotação): genesis 100.000 + 3.000 = 103.000; compra de 50.000.
+		long presenca = 3_000;
+		long inicial = 103_000;
+		long aposCompra = 53_000;
+		long aposRepasse = 148_000;
+		long segundaRetencao = 3_000;
 		var cotacaoPublicada = rates.publish(cotacao, marcador);
 		cotacaoCenario = cotacaoPublicada.id();
 		assertThat(rates.latest().id()).isEqualTo(cotacaoPublicada.id());

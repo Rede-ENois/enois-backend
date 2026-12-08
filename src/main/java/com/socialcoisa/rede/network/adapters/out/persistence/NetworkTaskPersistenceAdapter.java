@@ -162,6 +162,25 @@ class NetworkTaskPersistenceAdapter implements NetworkTaskRepository {
 	}
 
 	@Override
+	public long countPendingByType(String type) {
+		return repository.countByTaskTypeAndStatus(type, TaskStatus.PENDING.name());
+	}
+
+	@Override
+	public long countRetried() {
+		return repository.countRetried();
+	}
+
+	@Override
+	public List<QueueCount> countByQueueAndStatus() {
+		return repository.countGroupedByQueueAndStatus()
+			.stream()
+			.map(row -> new QueueCount(TaskType.valueOf(row.getTaskType()), TaskStatus.valueOf(row.getStatus()),
+				row.getTasks()))
+			.toList();
+	}
+
+	@Override
 	public Map<String, Long> countDoneByNode(Collection<String> nodeIds) {
 		if (nodeIds.isEmpty()) {
 			return Map.of();

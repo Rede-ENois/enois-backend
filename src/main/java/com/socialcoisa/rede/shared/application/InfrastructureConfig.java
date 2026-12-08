@@ -20,6 +20,11 @@ public class InfrastructureConfig {
 	}
 
 	@Bean
+	com.socialcoisa.rede.coin.economy.PlatformClock platformClock(Clock clock) {
+		return new com.socialcoisa.rede.coin.economy.PlatformClock(clock);
+	}
+
+	@Bean
 	IdGenerator idGenerator() {
 		return () -> new PostId("post_" + UUID.randomUUID().toString().replace("-", ""));
 	}

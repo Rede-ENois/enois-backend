@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository;
 import com.socialcoisa.rede.identity.domain.IdentityVerification;
@@ -43,6 +44,13 @@ class IdentityVerificationPersistenceAdapter implements IdentityVerificationRepo
 	@Override
 	public boolean isVerified(String userId) {
 		return repository.existsByUserIdAndState(userId, IdentityVerificationStatus.VERIFIED);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public java.util.List<String> pendingStartedBefore(Instant since, int limit) {
+		return repository.findUserIdsByStateStartedBefore(IdentityVerificationStatus.PENDING, since,
+			org.springframework.data.domain.PageRequest.of(0, Math.max(1, limit)));
 	}
 
 	@Override

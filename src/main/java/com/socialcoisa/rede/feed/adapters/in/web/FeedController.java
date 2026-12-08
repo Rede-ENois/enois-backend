@@ -98,6 +98,8 @@ class FeedController {
 	private final com.socialcoisa.rede.feed.application.port.out.FeedSeenMarkerRepository feedSeenMarkers;
 	private final com.socialcoisa.rede.feed.application.port.in.VotePollUseCase votePoll;
 	private final com.socialcoisa.rede.feed.application.DeleteCommentService deleteComment;
+	private final com.socialcoisa.rede.feed.application.ProfilePinService profilePins;
+	private final com.socialcoisa.rede.profile.application.port.out.UserProfileRepository userProfileRepository;
 	/** Resposta do voto da enquete (PollView): o endpoint devolve o estado da enquete em JSON. */
 	private final tools.jackson.databind.ObjectMapper pollJson = new tools.jackson.databind.ObjectMapper();
 
@@ -120,7 +122,11 @@ class FeedController {
 			com.socialcoisa.rede.coin.application.CoinService coins,
 			com.socialcoisa.rede.feed.application.port.out.FeedSeenMarkerRepository feedSeenMarkers,
 			com.socialcoisa.rede.feed.application.port.in.VotePollUseCase votePoll,
-			com.socialcoisa.rede.feed.application.DeleteCommentService deleteComment) {
+			com.socialcoisa.rede.feed.application.DeleteCommentService deleteComment,
+			com.socialcoisa.rede.feed.application.ProfilePinService profilePins,
+			com.socialcoisa.rede.profile.application.port.out.UserProfileRepository userProfileRepository) {
+		this.profilePins = profilePins;
+		this.userProfileRepository = userProfileRepository;
 		this.coins = coins;
 		this.publishPostUseCase = publishPostUseCase;
 		this.getFeedUseCase = getFeedUseCase;
@@ -153,12 +159,16 @@ class FeedController {
 		this.deleteComment = deleteComment;
 	}
 
+	/**
+	 * O campo-armadilha é do {@code HoneypotGuard}: quem preencheu já foi banido pelo interceptor
+	 * de escrita, e a rota só responde o id inexistente no formato do app (a escrita não acontece).
+	 */
 	@PostMapping("/feed/posts")
 	ResponseEntity<String> publish(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
 			@RequestBody PublishPostRequest request) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		if (honeypots.triggered(user.id().value(), request.website(), "post")) {
+		if (StringUtils.hasText(request.website())) {
 			return ResponseEntity.status(201)
 				.body("{\"id\":\"post_" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"}");
 		}
@@ -231,7 +241,68 @@ class FeedController {
 		// Leitura publica: sem sessao valida o visitante e NINGUEM (nunca o username do perfil, que
 		// virava um "leitor" inventado e desligava o filtro de bloqueio).
 		return getProfilePostsUseCase.getProfilePosts(new GetProfilePostsQuery(
-			viewerIdOrNull(sessionToken), username, cursorCodec.decode(cursor), limit, tab));
+			viewerIdOrNull(sessionToken), username, cursorCodec.decode(cursor), limit, tab, cursor == null || cursor.isBlank()));
+	}
+
+	/** O post fixado no topo do perfil (um so, da propria pessoa). Visitante pode ler. */
+	@GetMapping("/users/{username}/pin")
+	Object profilePin(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String username) {
+		UserId authorId = resolveProfileAuthor(username);
+		String postId = profilePins.findPostId(authorId)
+			.orElseThrow(() -> new ApiException(404, "NO_PINNED_POST", "Nao ha publicacao fixada neste perfil."));
+		return getPostUseCase.getPost(postId, viewerIdOrNull(sessionToken));
+	}
+
+	/** Fixa no proprio perfil: so o dono, e so atas publicacao que o perfil lista. Substitui a anterior. */
+	@PostMapping("/users/{username}/pin")
+	ResponseEntity<String> pinProfilePost(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@PathVariable String username, @RequestBody ProfilePinRequest request) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		requireOwnProfile(username, user.id());
+		if (request == null || request.postId() == null || request.postId().isBlank()) {
+			throw new ApiException(400, "BAD_REQUEST", "Informe o post.");
+		}
+		String hash = idempotency.hash(Map.of("authorId", user.id().value(), "postId", request.postId(), "pin", "v1"));
+		return idempotency.execute(user.id(), "POST", "/api/users/{username}/pin", idempotencyKey, hash, () -> {
+			profilePins.pin(user.id(), request.postId());
+			// O fixado que acabou de entrar no topo: a leitura de um post so nao sabe disso, so o perfil.
+			return new CommandResponse(200, getPostUseCase.getPost(request.postId().trim(), user.id()).withPinned(true));
+		});
+	}
+
+	@DeleteMapping("/users/{username}/pin")
+	ResponseEntity<String> unpinProfilePost(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@PathVariable String username) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		requireOwnProfile(username, user.id());
+		String hash = idempotency.hash(Map.of("authorId", user.id().value(), "action", "unpin", "pin", "v1"));
+		return idempotency.execute(user.id(), "DELETE", "/api/users/{username}/pin", idempotencyKey, hash, () -> {
+			profilePins.unpin(user.id());
+			return new CommandResponse(200, Map.of("status", "UNPINNED"));
+		});
+	}
+
+	private UserId resolveProfileAuthor(String username) {
+		return new UserId(userProfileRepository.findByUsername(username)
+			.map(com.socialcoisa.rede.profile.domain.UserProfile::id)
+			.orElse(username));
+	}
+
+	/**
+	 * O caminho traz o @ de quem fixa; a sessao e quem manda. O @ da propria conta passa; outro e 403.
+	 */
+	private void requireOwnProfile(String username, UserId userId) {
+		boolean own = userProfileRepository.findById(userId.value())
+			.map(profile -> profile.username().equalsIgnoreCase(username))
+			.orElse(userId.value().equals(username));
+		if (!own) {
+			throw new ApiException(403, "FORBIDDEN", "So da para fixar publicacao no proprio perfil.");
+		}
 	}
 
 	@GetMapping("/users/{username}/replies")
@@ -346,7 +417,9 @@ class FeedController {
 			@PathVariable String postId, @RequestBody CommentOnPostRequest request) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		requireVisible(postId, user.id());
-		if (honeypots.triggered(user.id().value(), request.website(), "comment")) {
+		// Campo-armadilha: o interceptor de escrita já banou e devolveu a resposta falsa; a lista
+		// não ensina o bot a diferença.
+		if (StringUtils.hasText(request.website())) {
 			return ResponseEntity.status(201)
 				.body("{\"id\":\"comment_" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"}");
 		}
@@ -680,6 +753,9 @@ class FeedController {
 	}
 
 	record RepostRequest(String opinion, String communityId) {
+	}
+
+	record ProfilePinRequest(String postId) {
 	}
 
 	/** Ate 4 midias na edicao, do proprio autor (mesma regra do comentario novo). */

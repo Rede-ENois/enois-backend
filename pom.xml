@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.2</version>
+		<version>4.2.0</version>
 		<relativePath/>
 	</parent>
 	<groupId>com.socialcoisa</groupId>
@@ -34,7 +34,7 @@
 		<jsoup.version>1.24.1</jsoup.version>
 		<!-- O parent do Spring Boot 4 nao gerencia o SDK do AWS, entao a versao e fixada aqui.
 		     Precisa bater com o apache-client que ja esta no cache do Maven (evita baixar duas linhas). -->
-		<awssdk.version>2.57.10</awssdk.version>
+		<awssdk.version>2.59.10</awssdk.version>
 		<!-- Cache em memoria dos agregados da landing (ver CacheConfig). 2.9.x porque e a versao
 		     que ja esta no repositorio local; a API usada e a mesma das 3.x. -->
 		<caffeine.version>3.3.1</caffeine.version>
@@ -65,7 +65,7 @@
 			<dependency>
 				<groupId>com.fasterxml.jackson.core</groupId>
 				<artifactId>jackson-core</artifactId>
-				<version>2.22.4</version>
+				<version>2.23.0</version>
 			</dependency>
 			<!-- As anotacoes sao compartilhadas pelas duas linhagens; o databind 3.2 usa
 			     JsonApplyView, que so existe a partir da 2.22. -->
@@ -91,7 +91,7 @@
 		<dependency>
 			<groupId>com.microsoft.onnxruntime</groupId>
 			<artifactId>onnxruntime</artifactId>
-			<version>1.31.1</version>
+			<version>1.32.0</version>
 	</dependency>
 		<!-- ImageIO do JDK não lê WebP/AVIF por padrão; o scanner precisa cobrir todos os formatos aceitos. -->
 		<dependency>
@@ -148,7 +148,7 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-aspectj</artifactId>
-			<version>4.1.2</version>
+			<version>4.2.0</version>
 		</dependency>
 		<dependency>
 			<groupId>io.github.resilience4j</groupId>
@@ -159,7 +159,7 @@
 		<dependency>
 			<groupId>com.nimbusds</groupId>
 			<artifactId>nimbus-jose-jwt</artifactId>
-			<version>10.10</version>
+			<version>10.11</version>
 		</dependency>
 
 		<!-- Web Push (VAPID + payload criptografado) para as notificacoes no celular -->
@@ -191,7 +191,7 @@
 		<dependency>
 			<groupId>org.bouncycastle</groupId>
 			<artifactId>bcprov-jdk18on</artifactId>
-			<version>1.86</version>
+			<version>1.87</version>
 		</dependency>
 
 		<dependency>
@@ -250,12 +250,12 @@
 		<dependency>
 			<groupId>org.commonmark</groupId>
 			<artifactId>commonmark</artifactId>
-			<version>0.32.0</version>
+			<version>0.33.0</version>
 		</dependency>
 		<dependency>
 			<groupId>org.commonmark</groupId>
 			<artifactId>commonmark-ext-gfm-tables</artifactId>
-			<version>0.32.0</version>
+			<version>0.33.0</version>
 		</dependency>
 		<dependency>
 			<groupId>org.commonmark</groupId>
