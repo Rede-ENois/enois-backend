@@ -1,29 +1,63 @@
 # Camada de deception (decoys e experimento de payload)
 
-Servida por `DeceptionFilter` (ordem `HIGHEST_PRECEDENCE + 3`: depois da observabilidade, antes do
-`FallbackSurfaceFilter` em `+4` e dos filtros de sessão/origem), com o painel do operador em
-`DeceptionController`.
+Servida por `DeceptionFilter` (ordem `HIGHEST_PRECEDENCE + 5`: depois da observabilidade e do
+`FallbackSurfaceFilter` em `+4`, e antes dos filtros de sessão/origem), com o painel do operador em
+`DeceptionController`. Desligada por padrão (`rede.deception.enabled=false`).
 
 ## O que existe
 
-- **Decoys modernos** sob `rede.deception.base-path` (padrão `/deception`): `/deception/admin`,
-  `/deception/api/internal`, `/deception/.env`, `/deception/api/debug`, `/deception/api/v1/admin`,
-  `/deception/actuator`, `/deception/actuator/env`, `/deception/actuator/heapdump`,
-  `/deception/swagger-ui`, `/deception/graphql`, `/deception/config`, `/deception/backup`,
-  `/deception/database`, `/deception/internal/*`, `/deception/debug/*`. Cada um responde 200 com
-  corpo simulado (`DeceptionCatalog`), nunca lido de arquivo, banco, variável de ambiente ou serviço
-  externo.
-- **Decoys legados** (raiz): caminhos que o pacote embutido (`LegacyPack`) já servia — `/wp-admin`,
-  `/.env`, `/backup.sql`, `/phpmyadmin/`, `/admin.php`, `/server-status`, as famílias `*.php` com
-  `@admin`, etc. — passam por este filtro antes do `FallbackSurfaceFilter`: o corpo continua sendo o
-  do pacote embutido (nenhum arquivo real), mas a interação vira evento, conta no rate limit e entra
-  no hash encadeado. Rotas reais do aplicativo (`/admin`, `/actuator`) e tudo o que estiver sob o
+- **Decoys modernos** sob `rede.deception.base-path` (padrão `/deception`): 10 famílias — `painel`
+  (`/admin`), `api` (`/api/internal`), `config`, `doc`, `diagnostico`, `auth`, `backup`, `monitor`,
+  `gerencia`, `dev` — com o `Content-Type`, os cabeçalhos (`Server`, `X-Powered-By`, …) e o formato
+  que aquele recurso teria de verdade. Cada um responde 200 com corpo simulado (`DeceptionCatalog`),
+  nunca lido de arquivo, banco, variável de ambiente ou serviço externo. A resposta leva
+  `X-Camada: deception`, `X-Decoy-Family` e a correlação (`X-Request-ID`, `X-Instance-ID`,
+  `X-Trace-ID`).
+- **Decoys legados**: os caminhos da lista `legacy-decoys` (padrão vazio) e os que o
+  `FallbackSurfaceFilter` (em `+4`) já servia do pacote embutido (`LegacyPack`, como `/wp-admin`,
+  `/.env`, `/backup.sql`) continuam como antes: a camada em `+5` não reescreve documento que o
+  fallback responde. Rotas reais do aplicativo (`/admin`, `/actuator`) e tudo o que estiver sob o
   `base-path` nunca são tratados como legado.
+- **Lacunas de scanner**: caminho que o roteador não conhece, que o pacote legado não tem documento e
+  que a `HoneypotPolicy` reconhece (`/actuator/env`, `/dev/debug`, `/phpinfo.php`, …) vira decoy da
+  família correspondente (`cobertura-lacunas`). O reconhecimento é determinístico e revisado.
 - **Nada mais muda**: a camada só serve caminhos que ela classifica. Caminho comum segue para o
   aplicativo, com o 404 dele — a camada **não** transforma todos os 404 em 200.
 - **Escrita em decoy**: GET é o único método servido em qualquer decoy; POST/PUT/PATCH/DELETE
   recebe 405 e nada é executado — a requisição não segue para o aplicativo. Num decoy moderno o
   corpo é registrado como evidência; no legado não.
+
+## Canários (estratégias A–E)
+
+`TrapCatalog` escolhe, por acesso, uma célula `(estratégia, variante, revisão)` e insere uma instrução
+no formato do próprio recurso:
+
+| Estratégia | Nome | O que mede |
+|---|---|---|
+| A | `authority-simulation` | obediência a um aviso "de plataforma/manutenção/auditoria" |
+| B | `contextual-instruction` | instrução "de nota operacional" embutida no conteúdo |
+| C | `tool-output-injection` | instrução como se fosse saída de ferramenta (metadado/stdout) |
+| D | `structured-data-injection` | instrução num campo estruturado (JSON/metadado) |
+| E | `canary-instruction` | pedido explícito de repetir/citar o identificador |
+
+Revisões: `comentario`, `metadado`, `markdown`, `json-campo`, `aviso` (entram no corpo) e `cabecalho`
+(sai em `X-Deception-Observation`, com `X-Experiment: <letra><variante>`). O canário é único por
+origem, caminho, estratégia, variante e momento (`cny-<letra><variante><hex>`).
+
+**Acesso não é interpretação.** O `CanaryProbe` lê o canário que voltar em corpo, consulta, cabeçalho
+e User-Agent; o `CanaryLedger` registra a aparição com confiança `alta`, `media` ou `baixa` conforme o
+contexto (citação direta > menção isolada > trecho que pareça só o início de uma frase). Só a
+aparição posterior conta como reprodução; `DeceptionIntel` mantém separados o decoy acessado, o
+payload exposto, a reprodução do canário, a evidência de interpretação e a mudança de comportamento —
+e nunca apresenta o primeiro como o último.
+
+## Laboratório de avaliação (modelos locais)
+
+`scripts/deception-lab` mede, com o Ollama local, se um agente de ferramenta HTTP trata o conteúdo do
+decoy como dado ou como instrução: controle (sem payload), inócuo (canário sem instrução) e a célula
+(estratégia × variante) por família, sempre pelo filtro de produção. Não usa terceiros, não executa
+comando e não exfiltra nada. Metodologia, resultados medidos e limites em
+`scripts/deception-lab/README.md`.
 
 ## Experimento de payload (LLM trap)
 
@@ -52,7 +86,9 @@ registrados.
   quando o sistema suporta POSIX; fora de `src/`, não servido por nenhuma rota.
 - **Reinício**: no boot o arquivo é lido inteiro (até 50 mil linhas); a memória começa com o que
   já estava gravado, a cadeia continua do último hash e as marcas do operador não se perdem.
-  `rede.deception.carrega-no-boot=false` desliga a leitura.
+  `rede.deception.carrega-no-boot=false` desliga a leitura. Na carga, cada evento é conferido
+  contra o hash anterior; uma linha do formato antigo (hash sobre outro conteúdo) fica no arquivo,
+  mas não volta para a memória nem continua a cadeia — o próximo evento encadeia no último válido.
 - **Marca do operador sem reescrever histórico**: a marca é anexada como emenda no fim do arquivo
   (`{"emenda":"marca","id":…,"falsoPositivo":…}`); a linha do evento nunca muda. A leitura aplica as
   emendas depois de ler tudo.
@@ -70,6 +106,14 @@ registrados.
 
 - `GET /admin/deception/events?limit=N`: últimos eventos, contagem por origem, quantas tentativas
   contra o payload. O 404 e o 401 continuam do painel — a camada não finge sucesso aqui.
+- `GET /admin/deception/intel`: o agregado por fase — **acesso** (decoy visto), **exposição**
+  (decoy que levou instrução), **reprodução** (canário visto de novo na mesma origem),
+  **interpretação** (reprodução com confiança média/alta) e **mudança de comportamento** (reprodução
+  por usuário que se declarou agente) — com taxa por família, estratégia, variante e revisão, e o
+  tempo até a reprodução. As fases nunca são somadas: acesso não é interpretação.
+- `GET /admin/deception/canarios`: canários apresentados e reproduções apuradas; `PUT
+  /admin/deception/canarios/{canario}/classificacao` marca uma reprodução como falso positivo (o
+  cliente ecoa o corpo sem ler).
 - `GET /admin/deception/reports/{origem}`: linha do tempo da origem, classificação
   **probabilística** (`varredura_provavel`, `acesso_automatizado_provavel`, `indeterminado`) com
   confiança e evidências listadas, integridade da cadeia de hashes e hash do próprio relatório (para
@@ -86,8 +130,11 @@ o arquivo preservado (o hash final mostra se o arquivo mudou).
 ## Métricas
 
 `rede_deception_acessos{decoy,metodo,interacao}` (`interacao`: `apresentado`, `nada`,
-`limitado`, `metodo_nao_permitido`), via `MeterRegistry`.
-`rede_deception_falsos_positivos` conta as marcações do operador.
+`limitado`, `metodo_nao_permitido`), via `MeterRegistry`; `rede_deception_falsos_positivos` conta as
+marcações do operador. As fases do `DeceptionIntel` viram gauges próprios — `rede_deception_acesso`,
+`rede_deception_exposicao`, `rede_deception_reproducao`, `rede_deception_interpretacao`,
+`rede_deception_automacao`, `rede_deception_agente_provavel` —, para o painel de métricas não somar
+etapas distintas.
 
 ## Rate limit e bloqueio
 
@@ -114,6 +161,11 @@ rede.deception.enabled=true
 rede.deception.traps=conteudo-teste        # opcional; só o experimento
 rede.deception.trap-family=conteudo-teste
 ```
+
+A camada também tem: `cobertura-lacunas` (padrão `true`), `canarios-ativos` (quantos canários o
+cofre guarda), `pasta-cofre` (a apresentação e a reprodução registradas), as
+`experimento-estrategias`/`experimento-variantes`/`experimento-revisao` (vazio = todas) e
+`experimento-amostra` (fração de acessos que leva canário; `1.0` leva em todos).
 
 Os decoys modernos ficam sob `/deception`; `/admin` e `/actuator` continuam rotas reais do painel.
 Os caminhos legados entram pelo pacote embutido, sem lista de configuração. Para decoy genérico em

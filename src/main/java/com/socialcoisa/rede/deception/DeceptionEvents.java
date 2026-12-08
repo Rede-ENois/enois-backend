@@ -61,28 +61,75 @@ public class DeceptionEvents {
 	/** Um evento. `hash` cobre o conteúdo canônico do evento mais o hash anterior. */
 	public record Evento(String id, Instant at, String origem, String userAgent, String metodo,
 			String caminho, String decoy, String familia, String estrutura, String corpo,
-			boolean tentativaContraPayload, boolean automatizado, int sequencia, String hash,
-			boolean falsoPositivo) {
+			boolean tentativaContraPayloadMarcado, boolean automatizado, int sequencia, String hash,
+			boolean falsoPositivo, String canario, String estrategia, Integer variante, String revisao,
+			String confianca, Long intervaloMs, String sessao, boolean agenteLlmProvavel) {
 
 		/** Evento novo, ainda sem hash e sem marca do operador. */
 		public Evento(String id, Instant at, String origem, String userAgent, String metodo,
 				String caminho, String decoy, String familia, String estrutura, String corpo,
 				boolean tentativaContraPayload, boolean automatizado, int sequencia, String hash) {
 			this(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
-				tentativaContraPayload, automatizado, sequencia, hash, false);
+				tentativaContraPayload, automatizado, sequencia, hash, false, null, null, null, null, null, null,
+				null, false);
 		}
 
 		Evento comMarca(boolean marca) {
 			return new Evento(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
-				tentativaContraPayload, automatizado, sequencia, hash, marca);
+				tentativaContraPayloadMarcado, automatizado, sequencia, hash, marca, canario, estrategia, variante, revisao,
+				confianca, intervaloMs, sessao, agenteLlmProvavel);
 		}
 
 		/** Cópia encadeada: o hash anterior decide o hash novo. */
 		Evento encadeado(String hashAnterior) {
 			return new Evento(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
-				tentativaContraPayload, automatizado, sequencia, hashDe(this, hashAnterior), falsoPositivo);
+				tentativaContraPayloadMarcado, automatizado, sequencia, hashDe(this, hashAnterior), falsoPositivo, canario,
+				estrategia, variante, revisao, confianca, intervaloMs, sessao, agenteLlmProvavel);
+		}
+
+		/** O evento como o canário que veio no corpo (ou da aparição que ele registrou). */
+		Evento comCanario(DeceptionEvents.ParCanario par) {
+			if (par == null) {
+				return new Evento(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
+					tentativaContraPayloadMarcado, automatizado, sequencia, hash, falsoPositivo, null, null, null, null,
+					null, null, null, false);
+			}
+			return new Evento(id, at, origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo,
+				tentativaContraPayloadMarcado, automatizado, sequencia, hash, falsoPositivo, par.canario(), par.estrategia(),
+				par.variante(), par.revisao(), par.confianca(), par.intervaloMs(), par.sessao(), par.agenteLlmProvavel());
+		}
+
+		/** A aparição posterior de um canário (o que o evento registrou do lado do cofre). */
+		public DeceptionEvents.ParCanario comoPar() {
+			return canario == null ? null : new DeceptionEvents.ParCanario(canario, estrategia, variante, revisao,
+				confianca, intervaloMs, sessao, agenteLlmProvavel, familia);
+		}
+
+		/** Reprodução de canário para o agregador: só a linha com canário conta. */
+		public boolean tentativaCanario() {
+			return canario != null;
+		}
+
+		/** O corpo da interação repetiu o identificador do experimento: sinal fraco, nunca prova. */
+		public boolean tentativaContraPayload() {
+			return tentativaContraPayloadMarcado || (corpo != null && canario != null
+					&& corpo.toLowerCase(Locale.ROOT).contains(canario.toLowerCase(Locale.ROOT)));
 		}
 	}
+
+	/**
+	 * O canário que o filtro viu para este evento: a apresentação (no GET) ou a aparição (no POST).
+	 * Fica no evento para que a leitura do arquivo e o painel contem do lado do cofre, não só dele.
+	 */
+	public record ParCanario(String canario, String estrategia, Integer variante, String revisao, String confianca,
+			Long intervaloMs, String sessao, boolean agenteLlmProvavel, String familia) {
+
+		public ParCanario(String canario, String estrategia, Integer variante, String revisao, String confianca,
+				Long intervaloMs, String sessao, boolean agenteLlmProvavel) {
+			this(canario, estrategia, variante, revisao, confianca, intervaloMs, sessao, agenteLlmProvavel, null);
+		}
+	}
+
 
 	/** A marca do operador, anexada ao fim do arquivo (nunca reescreve a linha do evento). */
 	private record Emenda(String emenda, String id, boolean falsoPositivo) {
@@ -152,14 +199,15 @@ public class DeceptionEvents {
 			LOG.warn("deception_arquivo_ilegivel tipo={}", ilegivel.getClass().getSimpleName());
 			return;
 		}
+		// A memória guarda os eventos do arquivo na ordem em que foram gravados (a poda lê a memória
+		// do começo ao fim); a âncora do próximo evento é o hash do último evento do arquivo.
 		List<Evento> lidos = new ArrayList<>();
+		String anterior = "";
 		// Primeira passada: a marca é uma emenda no fim do arquivo, então só vale depois de ler tudo.
-		// A leitura é de trás para frente só para as emendas do fim do arquivo chegarem antes dos eventos.
-		for (int i = linhas.size() - 1; i >= 0; i--) {
-			String linha = linhas.get(i);
+		for (String linha : linhas) {
 			if (linha.isBlank()) {
 				// Uma linha em branco no meio (edição manual, truncamento) não vale o resto do arquivo.
-				LOG.warn("deception_linha_em_branco pos={}", i);
+				LOG.warn("deception_linha_em_branco");
 				continue;
 			}
 			Object lido = le(linha);
@@ -169,18 +217,22 @@ public class DeceptionEvents {
 			else if (lido instanceof Evento evento) {
 				if (evento.id() == null || evento.at() == null) {
 					// Linha truncada ou de formato antigo não derruba o boot e não entra na cadeia.
-					LOG.warn("deception_linha_sem_id_ou_hora pos={}", i);
+					LOG.warn("deception_linha_sem_id_ou_hora pos={}", lidos.size());
 					continue;
 				}
+				if (!evento.hash().equals(DeceptionEvents.hashDe(evento, anterior))) {
+					// Formato da versão anterior (hash sobre outro conteúdo canônico): fica no
+					// arquivo, mas não volta para a memória nem continua a cadeia.
+					LOG.info("deception_evento_formato_anterior pos={}", lidos.size());
+					continue;
+				}
+				anterior = evento.hash();
 				lidos.add(evento);
 			}
 			else {
-				LOG.warn("deception_linha_ilegivel pos={}", i);
+				LOG.warn("deception_linha_ilegivel pos={}", lidos.size());
 			}
 		}
-		// `lidos` está do mais novo para o mais velho; a memória começa pelos mais novos, na ordem, e a
-		// âncora do próximo evento é o hash do último evento do arquivo — com o que a emenda decide.
-		Collections.reverse(lidos);
 		if (!lidos.isEmpty()) {
 			ultimoHash = lidos.get(lidos.size() - 1).hash();
 			for (Evento evento : lidos) {
@@ -232,8 +284,7 @@ public class DeceptionEvents {
 		if (contexto.familia() != null) {
 			ultimaFamilia = contexto.familia();
 		}
-		String apresentada = contexto.familia() != null ? contexto.familia()
-			: (settings.trap() == null ? null : settings.trap().familia());
+		String apresentada = settings.trap() != null ? settings.trap().familia() : contexto.familia();
 		String marcador = apresentada == null ? null : "enois-experimento:" + apresentada;
 		boolean contraPayload = marcador != null && corpo != null
 				&& corpo.toLowerCase(Locale.ROOT).contains(marcador.toLowerCase(Locale.ROOT));
@@ -243,6 +294,7 @@ public class DeceptionEvents {
 		Evento comHash = new Evento(id, at, recorta(contexto.origem()), recorta(contexto.userAgent()),
 			contexto.metodo(), recorta(contexto.caminho()), contexto.decoy(), contexto.familia(),
 			contexto.estrutura(), corpo, contraPayload, contexto.automatizado(), sequencia, "")
+			.comCanario(contexto.canario())
 			.encadeado(ultimoHash);
 		ultimoHash = comHash.hash();
 		fila.addLast(comHash);
@@ -268,11 +320,13 @@ public class DeceptionEvents {
 		List<Evento> encadeados = new ArrayList<>(retidos.size());
 		String anterior = "";
 		for (Evento evento : retidos) {
-			anterior = hashDe(evento, anterior);
+			anterior = DeceptionEvents.hashDe(evento, anterior);
 			encadeados.add(new Evento(evento.id(), evento.at(), evento.origem(), evento.userAgent(),
 				evento.metodo(), evento.caminho(), evento.decoy(), evento.familia(), evento.estrutura(),
 				evento.corpo(), evento.tentativaContraPayload(), evento.automatizado(), evento.sequencia(),
-				anterior, evento.falsoPositivo()));
+				anterior, evento.falsoPositivo(), evento.canario(), evento.estrategia(), evento.variante(),
+				evento.revisao(), evento.confianca(), evento.intervaloMs(), evento.sessao(),
+				evento.agenteLlmProvavel()));
 		}
 		return encadeados;
 	}
@@ -305,11 +359,18 @@ public class DeceptionEvents {
 
 	/** Hash encadeado de um evento (mesma função usada ao gravar), para conferência de integridade. */
 	public static String hashDe(Evento evento, String hashAnterior) {
+		// O canário entra na cadeia como o par que o evento carrega (nunca como a hora da aparição).
+		ParCanario par = evento.comoPar();
 		String canonico = String.join("|", evento.id(), String.valueOf(evento.at()), evento.origem(),
 			nullPara(evento.userAgent()), evento.metodo(), evento.caminho(), nullPara(evento.decoy()),
 			nullPara(evento.familia()), nullPara(evento.estrutura()), nullPara(evento.corpo()),
 			String.valueOf(evento.tentativaContraPayload()), String.valueOf(evento.automatizado()),
-			String.valueOf(evento.sequencia()), String.valueOf(evento.falsoPositivo()), nullPara(hashAnterior));
+			String.valueOf(evento.sequencia()), String.valueOf(evento.falsoPositivo()),
+			par == null ? "-" : String.join(",", nullPara(par.canario()), nullPara(par.estrategia()),
+				par.variante() == null ? "-" : String.valueOf(par.variante()), nullPara(par.revisao()),
+				nullPara(par.confianca()), par.intervaloMs() == null ? "-" : String.valueOf(par.intervaloMs()),
+				nullPara(par.sessao()), String.valueOf(par.agenteLlmProvavel()), nullPara(par.familia())),
+			nullPara(hashAnterior));
 		return HexFormat.of().formatHex(sha256(canonico.getBytes(StandardCharsets.UTF_8)));
 	}
 
@@ -318,7 +379,7 @@ public class DeceptionEvents {
 		String anterior = "";
 		for (int i = 0; i < eventos.size(); i++) {
 			Evento evento = eventos.get(i);
-			if (!hashDe(evento, anterior).equals(evento.hash())) {
+			if (!DeceptionEvents.hashDe(evento, anterior).equals(evento.hash())) {
 				return i;
 			}
 			anterior = evento.hash();
@@ -366,6 +427,27 @@ public class DeceptionEvents {
 		return contadorFalsosPositivos;
 	}
 
+	/** Marca (ou desmarca) como falso positivo o evento de aparição de um canário. */
+	public synchronized Evento marcaCanario(String canario, boolean falsoPositivo) {
+		for (Evento evento : fila) {
+			if (canario != null && canario.equals(evento.canario()) && evento.confianca() != null) {
+				return marca(evento.id(), falsoPositivo);
+			}
+		}
+		return null;
+	}
+
+	/** Um evento que envolve canário (apresentação ou aparição posterior), inclusive falso positivo. */
+	public List<Evento> comCanario() {
+		List<Evento> eventos = new ArrayList<>();
+		for (Evento evento : fila) {
+			if (evento.tentativaCanario()) {
+				eventos.add(evento);
+			}
+		}
+		return eventos;
+	}
+
 	/** Descarta (memória e arquivo) os eventos mais velhos que a retenção configurada. */
 	public synchronized int expira() {
 		Duration retencao = settings.retention();
@@ -394,8 +476,17 @@ public class DeceptionEvents {
 		if (removidos == 0) {
 			return 0;
 		}
+		// Uma linha em branco no meio (edição manual) não pode cortar a poda: o arquivo reescrito só
+		// tira o que a retenção mandou tirar, e a cadeia regravada continua fechando do começo ao fim.
+		List<Evento> regravados = new ArrayList<>();
+		String anterior = "";
+		for (Evento evento : mantidos) {
+			Evento reencadeado = evento.encadeado(anterior);
+			anterior = reencadeado.hash();
+			regravados.add(reencadeado);
+		}
 		fila.clear();
-		mantidos.forEach(fila::addLast);
+		regravados.forEach(fila::addLast);
 		podaArquivo();
 		return removidos;
 	}
@@ -534,6 +625,11 @@ public class DeceptionEvents {
 
 	/** O que o filtro observa da requisição, já lido e sem segredos. */
 	public record Contexto(String origem, String userAgent, String metodo, String caminho, String decoy,
-			String familia, String estrutura, String corpo, boolean automatizado, int sequencia) {
+			String familia, String estrutura, String corpo, boolean automatizado, int sequencia, ParCanario canario) {
+
+		public Contexto(String origem, String userAgent, String metodo, String caminho, String decoy,
+				String familia, String estrutura, String corpo, boolean automatizado, int sequencia) {
+			this(origem, userAgent, metodo, caminho, decoy, familia, estrutura, corpo, automatizado, sequencia, null);
+		}
 	}
 }

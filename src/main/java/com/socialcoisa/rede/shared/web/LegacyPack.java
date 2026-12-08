@@ -111,6 +111,11 @@ public final class LegacyPack {
 		return TODOS.clone();
 	}
 
+	/** O documento de um caminho, sem aplicar família — a camada de deception não redireciona ali. */
+	static Entrega exato(String caminho) {
+		return EXATOS.get(caminho);
+	}
+
 
 	private LegacyPack() {
 	}

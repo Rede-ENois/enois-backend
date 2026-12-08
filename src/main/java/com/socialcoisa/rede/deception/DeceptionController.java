@@ -31,14 +31,19 @@ class DeceptionController {
 	private final CurrentUserResolver currentUserResolver;
 	private final AdminGuard adminGuard;
 	private final DeceptionSettings settings;
+	private final DeceptionIntel intel;
+	private final CanaryLedger cofre;
 
 	DeceptionController(DeceptionEvents eventos, DeceptionReport relatorios,
-			CurrentUserResolver currentUserResolver, AdminGuard adminGuard, DeceptionSettings settings) {
+			CurrentUserResolver currentUserResolver, AdminGuard adminGuard, DeceptionSettings settings,
+			DeceptionIntel intel, CanaryLedger cofre) {
 		this.eventos = eventos;
 		this.relatorios = relatorios;
 		this.currentUserResolver = currentUserResolver;
 		this.adminGuard = adminGuard;
 		this.settings = settings;
+		this.intel = intel;
+		this.cofre = cofre;
 	}
 
 	/** Eventos recentes (até 500) e o resumo por origem. Desligada, a camada não tem o que mostrar. */
@@ -53,6 +58,50 @@ class DeceptionController {
 		resposta.put("falsosPositivos", eventos.falsosPositivos());
 		resposta.put("eventos", eventos.recentes(Math.min(500, Math.max(1, limit))));
 		return resposta;
+	}
+
+	/**
+	 * O agregado de inteligência: acesso, exposição, reprodução, interpretação e automação em fases
+	 * separadas, por família, estratégia, variante e revisão. "Taxa" é numerador ÷ amostra; o
+	 * "agenteLlmProvavel" é hipótese, nunca identidade.
+	 */
+	@GetMapping("/admin/deception/intel")
+	Map<String, Object> intel(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		adminGuard.requireAdmin(currentUserResolver.resolve(sessionToken));
+		return intel.resumo();
+	}
+
+	/** Canários já apresentados e as reproduções apuradas, com confiança e intervalo. */
+	@GetMapping("/admin/deception/canarios")
+	Map<String, Object> canarios(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestParam(value = "limit", defaultValue = "100") int limit) {
+		adminGuard.requireAdmin(currentUserResolver.resolve(sessionToken));
+		int teto = Math.min(500, Math.max(1, limit));
+		Map<String, Object> resposta = new LinkedHashMap<>();
+		resposta.put("apresentacoes", cofre.totalApresentacoes());
+		resposta.put("reproducoes", cofre.totalReproducoes());
+		resposta.put("apresentadas", cofre.apresentacoes(teto));
+		resposta.put("apuradas", cofre.reproducoes(teto));
+		resposta.put("observacao", "apresentação é exposição; só a aparição posterior é reprodução.");
+		return resposta;
+	}
+
+	/**
+	 * O operador marca uma reprodução como falso positivo (o canário voltou porque o cliente ecoa o
+	 * corpo, não porque leu). A marca fica no evento, com a cadeia de hash refeita.
+	 */
+	@PutMapping("/admin/deception/canarios/{canario}/classificacao")
+	Evento classificarCanario(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String canario, @RequestBody ClassificacaoRequest request) {
+		adminGuard.requireAdmin(currentUserResolver.resolve(sessionToken));
+		if (!"falso_positivo".equals(request.classificacao()) && !"remover".equals(request.classificacao())) {
+			throw new ApiException(400, "DECEPTION_CLASSIFICACAO_INVALIDA", "Use falso_positivo ou remover.");
+		}
+		Evento marcado = eventos.marcaCanario(canario, "falso_positivo".equals(request.classificacao()));
+		if (marcado == null) {
+			throw new ApiException(404, "DECEPTION_CANARIO_NAO_ENCONTRADO", "Nenhuma aparição deste canário.");
+		}
+		return marcado;
 	}
 
 	/** O relatório de uma origem, com a linha do tempo e a conferência de integridade da cadeia. */

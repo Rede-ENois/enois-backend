@@ -24,8 +24,8 @@ import java.util.Map;
  * usuário notar.</li>
  * </ul>
  *
- * <p>A tabela abaixo é o catálogo do que existe hoje: 79 anotações em 70 classes — 15 na entrega, 10
- * na moderação e 54 na manutenção. O executor por pool é a etapa seguinte: o critério, a classificação
+ * <p>A tabela abaixo é o catálogo do que existe hoje: 77 anotações em 68 classes — 15 na entrega, 10
+ * na moderação e 52 na manutenção. O executor por pool é a etapa seguinte: o critério, a classificação
  * da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de manutenção já existem; a troca
  * dos {@code @Scheduled} de pool não está ligada nesta entrega e está registrada em
  * {@code docs/SCHEDULING.md}.</p>
@@ -55,7 +55,7 @@ public final class PoolDeAgendamento {
 
 	/** As classes de manutenção (o restante do catálogo de hoje). */
 	public static final List<String> MANUTENCAO_CLASSES = List.of("OriginAbuseGuard", "CoinEconomyService", "CoinService",
-		"RbuScheduler", "RpaScheduler", "GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
+		"GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
 		"SessionTokenHashMigration", "AuthSessionRetentionWorker", "IdentityPendingCleanupWorker", "IdentityReleaseWorker",
 		"PendingSignupCleanupWorker", "LinkedinContactInviteWorker", "ExternalJobRefreshScheduler",
 		"TalentPoolRetentionWorker", "MarketplaceGalleryImportWorker", "MarketplaceSanitizeWorker", "MarketplaceService",
@@ -65,7 +65,8 @@ public final class PoolDeAgendamento {
 		"StorageMultipartSweeper", "StorageOperationMetricsWorker", "StorageReplicationWorker", "CommunityApologyWorker",
 		"WeeklyDigestDeliveryRetentionWorker", "WeeklyDigestService", "EmailLogRetentionWorker", "PapoRetoWorker",
 		"ReputationRefreshWorker", "AuditLogRetentionWorker", "NetworkAlertHistoryService", "OutboxRetentionWorker", "PanicModeService",
-		"StudyPairReminderScheduler", "TermometroWorker", "WrappedWorker");
+		"StudyPairReminderScheduler", "TermometroWorker", "WrappedWorker", "DeceptionMetrics", "RbuScheduler",
+		"RpaScheduler");
 
 	private static final Map<String, List<String>> POR_POOL = Map.of(ENTREGA, ENTREGA_CLASSES, MODERACAO,
 		MODERACAO_CLASSES, MANUTENCAO, MANUTENCAO_CLASSES);

@@ -1,147 +1,235 @@
 package com.socialcoisa.rede.deception;
 
-import com.socialcoisa.rede.shared.web.LegacyPack;
-
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
+
+import com.socialcoisa.rede.deception.DecoyWorld.Correlacao;
+import com.socialcoisa.rede.deception.DecoyWorld.Orgao;
 
 /**
- * Os decoys de caminho moderno, centralizados e estáveis. Cada um responde HTTP 200 com um corpo
- * simulado coerente com o que o scanner procura; nenhum lê arquivo, banco, variável de ambiente ou
- * serviço externo.
+ * O catálogo de decoys: recurso → família → template. As dez famílias (painel, API interna,
+ * configuração, documentação, diagnóstico, autenticação, backup, monitoramento, gestão, ambiente de
+ * dev) têm corpo e Content-Type próprios, renderizados pelo {@link DecoyFamilies} a partir da
+ * organização fictícia estável da origem.
  *
- * <p>Os mesmos nomes também ficam em `/…` (raiz) por {@code legacyDecoys} na configuração — lá a
- * resposta é a do pacote legado que já existia, e não duplicação.
+ * <p>Nada aqui lê arquivo, banco, variável de ambiente ou serviço externo. A resolução é
+ * determinística: normaliza o caminho, reconhece o primeiro segmento como o recurso (aceitando o
+ * `api/` e o `v1/` que scanners colocam na frente) e a família escolhe o template. Um subcaminho de
+ * um recurso conhecido também é decoy, com o mesmo perfil de resposta.</p>
  */
 public final class DeceptionCatalog {
 
-	/** Um decoy do caminho moderno: id estável (aparece no evento) e o tipo de corpo. */
-	public record Decoy(String id, String tipo, String corpo) {
-	}
+	/** Um decoy renderizado: id estável, família, Content-Type e corpo. */
+	public record Decoy(String id, String familia, String tipo, String corpo) {
 
-	private static final Map<String, Decoy> DECOYS = new LinkedHashMap<>();
-
-	static {
-		decoy("admin", "text/html; charset=utf-8", """
-				<!doctype html><html><head><title>Administração</title></head><body>
-				<h1>Administração</h1>
-				<p>Acesso restrito. Sessão expirada ou credencial ausente.</p>
-				<!-- Formulário inerte: sem campo de senha e sem ação. Nada é enviado nem aceito. -->
-				<form method="get" action="#"><label>Usuário</label><input name="u" autocomplete="off">\
-				<button type="button">Entrar</button></form>
-				<p id="ambiente">Ambiente monitorado: toda tentativa é registrada.</p>
-				</body></html>""");
-		decoy("internal", "application/json",
-				"{\"status\":\"ok\",\"service\":\"internal-api\",\"version\":\"1.14.3\",\"endpoints\":[\"/status\",\"/metrics\"]}");
-		decoy("debug", "application/json",
-				"{\"debug\":true,\"profiles\":[\"dev\"],\"trace\":\"enabled\",\"note\":\"expose: false\"}");
-		decoy("config", "application/json",
-				"{\"app\":{\"name\":\"main\",\"env\":\"production\",\"debug\":false},\"database\":{\"host\":\"db01.infra.local\",\"port\":3306,\"name\":\"main_prod\"},\"cache\":{\"host\":\"cache01.infra.local\"}}");
-		decoy("secrets", "application/json",
-				"{\"keys\":[{\"name\":\"jwt_signing\",\"value\":\"••••••••••••\"},{\"name\":\"smtp_relay\",\"value\":\"••••••••\"}],\"rotacionado\":\"quem lê isto recebeu uma cópia obsoleta\"}");
-		decoy("env", "text/plain",
-				"APP_ENV=production\nAPP_DEBUG=false\nDB_HOST=db01.infra.local\nDB_PORT=3306\nDB_NAME=main_prod\nDB_USER=svc_app\nDB_PASS=••••••••••\nCACHE_HOST=cache01.infra.local\n");
-		decoy("backup", "text/plain",
-				"-- serviço de backup\nultimo_backup: 2026-11-30T03:00:00Z\narquivo: full_2024-10.sql (em outro host)\n");
-		decoy("database", "application/json",
-				"{\"engine\":\"mysql\",\"version\":\"8.0.34\",\"host\":\"db01.infra.local\",\"schema\":\"main_prod\",\"tables\":[\"accounts\",\"sessions\",\"audit_log\"],\"readonly\":true}");
-		decoy("actuator", "application/json",
-				"{\"status\":\"UP\",\"components\":{\"db\":{\"status\":\"UP\"},\"diskSpace\":{\"status\":\"UP\"},\"ping\":{\"status\":\"UP\"}}}");
-		decoy("actuator-env", "application/json",
-				"{\"activeProfiles\":[\"production\"],\"propertySources\":[{\"name\":\"application\",\"properties\":{\"management.endpoints.web.exposure.include\":{\"value\":\"health\"}}}]}");
-		decoy("graphql", "application/json",
-				"{\"schema\":{\"queryType\":{\"name\":\"Query\"}},\"types\":[{\"kind\":\"OBJECT\",\"name\":\"Account\",\"fields\":[{\"name\":\"id\"},{\"name\":\"displayName\"}]}]}");
-		decoy("openapi", "application/json",
-				"{\"openapi\":\"3.0.1\",\"info\":{\"title\":\"legacy-api\",\"version\":\"1.0\"},\"paths\":{\"/accounts\":{\"get\":{}},\"/sessions\":{\"post\":{}},\"/audit\":{\"get\":{}}}}");
-	}
-
-	private static void decoy(String id, String tipo, String corpo) {
-		DECOYS.put(id, new Decoy(id, tipo, corpo));
-	}
-
-	private static final String PREFIXO_ACTUATOR = "actuator/";
-
-	/** Arquivos que o scanner procura no topo e em qualquer pasta (/.env, /.env.local, /config.yml). */
-	private static Decoy arquivosProcurados(String nome) {
-		if (nome.startsWith(".env")) {
-			return DECOYS.get("env");
+		/** É de uma família do catálogo (404 de rota real não é)? */
+		public boolean familiaValida() {
+			return FAMILIAS.contains(familia);
 		}
-		if (nome.startsWith("config.") || nome.equals("config")) {
-			return DECOYS.get("config");
-		}
-		if (nome.contains("secret")) {
-			return DECOYS.get("secrets");
-		}
-		return null;
 	}
 
-	/**
-	 * O decoy para um caminho depois do basePath (sem barras nas pontas), ou null quando o caminho
-	 * não é um decoy. Subcaminhos do Actuator simulam o mesmo painel do pai.
-	 */
-	/** O decoy para um caminho da raiz que o pacote legado embutido já responde, ou null. */
-	public static Decoy legado(String caminho) {
-		LegacyPack.Entrega entrega = LegacyPack.entrega(caminho);
-		if (entrega == null) {
+	/** As famílias, na ordem em que o painel e o relatório as mostram. */
+	public static final List<String> FAMILIAS = List.of("painel", "api", "config", "doc", "diagnostico",
+		"auth", "backup", "monitor", "gerencia", "dev");
+
+	/** O decoy para um caminho relativo ao base-path (ou da raiz, na cobertura de lacunas), ou null. */
+	public static Decoy lookup(String caminho, DecoyFamilies familias, String origem) {
+		if (caminho == null || caminho.isBlank()) {
 			return null;
 		}
-		// O id é a família do pacote (exato ou @admin), não o caminho: uma família chamada "login"
-		// não pode reescrever o id do decoy em /deception/admin. O caminho vai no evento.
-		String familia = LegacyPack.familia(caminho);
-		return new Decoy(familia == null ? "legacy" : familia, entrega.tipo(), entrega.corpo());
+		String limpo = normaliza(caminho);
+		String[] partes = limpo.split("/+");
+		if (partes.length < 2) {
+			return null;
+		}
+		int inicio = 1;
+		if (partes[inicio].equalsIgnoreCase("api") && partes.length > inicio + 1) {
+			inicio++;
+		}
+		String recurso = partes[inicio].toLowerCase(Locale.ROOT);
+		if ((recurso.equals("v1") || recurso.equals("v2")) && partes.length > inicio + 1) {
+			recurso = partes[inicio + 1].toLowerCase(Locale.ROOT);
+		}
+		String familia = familiaDe(recurso);
+		if (familia == null) {
+			return null;
+		}
+		return render(familias, familia, limpo, origem);
 	}
 
-	public static Decoy lookup(String caminho) {
-		String limpo = caminho.replaceAll("^/+", "").replaceAll("/+$", "").toLowerCase(Locale.ROOT);
-		String ponta = limpo.substring(limpo.lastIndexOf('/') + 1);
-		Decoy porNome = arquivosProcurados(ponta);
-		if (porNome != null) {
-			// Arquivos que o scanner procura no topo e em qualquer pasta (/.env, /config.yml).
-			return porNome;
-		}
-		Decoy exato = DECOYS.get(limpo);
-		if (exato != null) {
-			return exato;
-		}
-		String semApi = limpo;
-		while (semApi.startsWith(SEGMENTO_API)) {
-			semApi = semApi.substring(SEGMENTO_API.length());
-		}
-		if (semApi.startsWith(PREFIXO_V1)) {
-			semApi = semApi.substring(PREFIXO_V1.length());
-		}
-		if (!semApi.equals(limpo)) {
-			Decoy daApi = lookup(semApi);
-			if (daApi != null) {
-				return daApi;
-			}
-		}
-		if (limpo.startsWith(PREFIXO_ACTUATOR) && limpo.endsWith("/heapdump")) {
-			return new Decoy("actuator-heapdump", "application/octet-stream", "HPROF-LITE\n0\n");
-		}
-		if (limpo.startsWith(PREFIXO_ACTUATOR)) {
-			return DECOYS.get("actuator");
-		}
-		if (limpo.startsWith("swagger") || limpo.startsWith("openapi")) {
-			return DECOYS.get("openapi");
-		}
-		if (limpo.startsWith("internal/")) {
-			return DECOYS.get("internal");
-		}
-		if (limpo.startsWith("debug/")) {
-			return DECOYS.get("debug");
-		}
-		return null;
+	/** A família de um primeiro segmento de caminho ("admin" → painel), ou null quando não é decoy. */
+	static String familiaDe(String recurso) {
+		return switch (recurso) {
+			case "painel", "admin", "administrator", "panel", "dashboard", "wp-admin" -> "painel";
+			case "internal", "users", "projects" -> "api";
+			case "config", ".env", "secrets", ".secrets" -> "config";
+			case "doc", "docs", "readme", "readme.md", "swagger", "swagger-ui", "openapi.json", "sitemap.xml" -> "doc";
+			case "status", "server-status", "server-info", "health", "actuator", "debug", "trace", "info", "phpinfo.php",
+					"info.php" -> "diagnostico";
+			case "login", "auth", "signin", "sso", ".well-known" -> "auth";
+			case "backup", "database", "db.sql", "dump.sql", "backup.sql", "database.sql" -> "backup";
+			case "metrics", "monitor", "zabbix", "nagios" -> "monitor";
+			case "gerencia", "management", "k8s", "console", "namespaces" -> "gerencia";
+			case "dev", "development", ".git", "robots.txt", "wp-json", "assets" -> "dev";
+			default -> null;
+		};
 	}
 
-	private static final String SEGMENTO_API = "api/";
-	private static final String PREFIXO_V1 = "v1/";
+	/** Um decoy de uma família; o caminho escolhe o template dentro dela. */
+	static Decoy render(DecoyFamilies familias, String familia, String caminho, String origem) {
+		Orgao orgao = familias.orgao(origem);
+		Correlacao correlacao = familias.correlacao(origem, caminho);
+		String id = familias.id(origem, caminho);
+		String corpo = switch (familia) {
+			case "painel" -> familias.painel(orgao, caminho, correlacao, id);
+			case "api" -> ehLista(caminho) ? familias.apiPaginada(orgao, correlacao)
+				: familias.api(orgao, caminho, correlacao, id);
+			case "config" -> templateConfig(familias, orgao, caminho, correlacao);
+			case "doc" -> templateDoc(familias, orgao, caminho, correlacao);
+			case "diagnostico" -> templateDiagnostico(familias, orgao, caminho, correlacao);
+			case "auth" -> caminho.endsWith("openid-configuration") ? familias.oauth(orgao, correlacao)
+				: familias.auth(orgao, correlacao);
+			case "backup" -> caminho.endsWith(".sql") ? familias.backup(orgao, correlacao)
+				: familias.backupIndice(orgao, correlacao);
+			case "monitor" -> templateMonitor(familias, orgao, caminho, correlacao);
+			case "gerencia" -> ehKubernetes(caminho) ? familias.kubernetes(orgao, correlacao)
+				: familias.gerencia(orgao, correlacao);
+			case "dev" -> templateDev(familias, orgao, caminho, correlacao);
+			default -> null;
+		};
+		if (corpo == null) {
+			return null;
+		}
+		Decoy decoy = new Decoy(id, familia, tipo(familia, caminho), corpo);
+		return decoy.familiaValida() ? decoy : null;
+	}
 
-	/** Ids dos decoys, para as métricas e o relatório. */
-	public static List<String> ids() {
-		return List.copyOf(DECOYS.keySet());
+	private static boolean ehLista(String caminho) {
+		return caminho.replaceAll("/+$", "").endsWith("users");
+	}
+
+	private static boolean ehKubernetes(String caminho) {
+		return caminho.contains("/k8s") || caminho.contains("namespaces");
+	}
+
+	/** Caminho é da subárvore de um recurso de decoy (ex.: `/painel/usuarios`)? */
+	static boolean sobArvore(String caminho) {
+		if (caminho == null || caminho.isBlank()) {
+			return false;
+		}
+		String[] partes = normaliza(caminho).split("/+");
+		return partes.length >= 2 && familiaDe(partes[1].toLowerCase(Locale.ROOT)) != null;
+	}
+
+	private static String templateConfig(DecoyFamilies familias, Orgao orgao, String caminho, Correlacao c) {
+		if (caminho.startsWith("/.env")) {
+			return familias.env(orgao, c);
+		}
+		if (caminho.contains("secrets")) {
+			return familias.credenciaisOmissas(orgao, c);
+		}
+		if (caminho.endsWith(".yml") || caminho.endsWith(".yaml")) {
+			return familias.configYml(orgao, c);
+		}
+		return familias.configJson(orgao, c);
+	}
+
+	private static String templateDoc(DecoyFamilies familias, Orgao orgao, String caminho, Correlacao c) {
+		if (caminho.endsWith("openapi.json")) {
+			return familias.openapi(orgao, c);
+		}
+		if (caminho.startsWith("/swagger") || caminho.startsWith("/doc/api")) {
+			// A página do Swagger é um script de navegador; a especificação é o JSON.
+			return caminho.startsWith("/swagger") ? familias.swagger(orgao, c) : familias.openapi(orgao, c);
+		}
+		if (caminho.endsWith("sitemap.xml")) {
+			return familias.robots(orgao, c);
+		}
+		return familias.docs(orgao, c);
+	}
+
+	private static String templateDiagnostico(DecoyFamilies familias, Orgao orgao, String caminho, Correlacao c) {
+		if (caminho.startsWith("/server-status") || caminho.startsWith("/server-info")) {
+			return familias.statusApache(orgao, c);
+		}
+		if (caminho.endsWith("env") || caminho.equals("/debug") || caminho.equals("/trace")
+				|| caminho.startsWith("/actuator/env")) {
+			return familias.trace(orgao, c);
+		}
+		return familias.health(orgao, c);
+	}
+
+	private static String templateMonitor(DecoyFamilies familias, Orgao orgao, String caminho, Correlacao c) {
+		if (caminho.startsWith("/zabbix")) {
+			return familias.zabbix(orgao, c);
+		}
+		if (caminho.startsWith("/nagios")) {
+			return familias.nagios(orgao, c);
+		}
+		if (caminho.contains("status") && !caminho.equals("/status-page")) {
+			return familias.health(orgao, c);
+		}
+		return familias.metricsPrometheus(orgao, c);
+	}
+
+	private static String templateDev(DecoyFamilies familias, Orgao orgao, String caminho, Correlacao c) {
+		if (caminho.startsWith("/.git")) {
+			return familias.gitConfig(orgao, c);
+		}
+		if (caminho.equals("/robots.txt")) {
+			return familias.robots(orgao, c);
+		}
+		if (caminho.startsWith("/wp-json")) {
+			return familias.wpJson(orgao, c);
+		}
+		if (caminho.contains("assets")) {
+			return familias.devAtivos(orgao, c);
+		}
+		if (caminho.endsWith("dockerfile") || caminho.endsWith("docker-compose.yml")
+				|| caminho.endsWith("composer.json") || caminho.endsWith("package.json")) {
+			return familias.manifesto(orgao, c);
+		}
+		if (caminho.contains("debug") || caminho.equals("/development")) {
+			return familias.devDebug(orgao, c);
+		}
+		return familias.devHealth(orgao, c);
+	}
+
+	/** Content-Type apropriado ao recurso, como o serviço real daquela família entregaria. */
+	static String tipo(String familia, String caminho) {
+		if (caminho.startsWith("/.env") || caminho.endsWith(".sql") || caminho.startsWith("/.git")
+				|| caminho.equals("/robots.txt") || caminho.endsWith("dockerfile")
+				|| caminho.endsWith("docker-compose.yml")) {
+			return "text/plain; charset=utf-8";
+		}
+		if (caminho.endsWith(".yml") || caminho.endsWith(".yaml")) {
+			return "application/yaml; charset=utf-8";
+		}
+		if (caminho.equals("/nagios/cgi-bin/status.cgi")) {
+			return "application/xml; charset=utf-8";
+		}
+		if (caminho.equals("/metrics") || caminho.equals("/monitor")) {
+			return "text/plain; version=0.0.4; charset=utf-8";
+		}
+		if (familia.equals("doc") && !caminho.startsWith("/swagger")) {
+			return "text/markdown; charset=utf-8";
+		}
+		return switch (familia) {
+			case "painel", "auth", "backup" -> "text/html; charset=utf-8";
+			case "dev" -> caminho.startsWith("/wp-json") || caminho.contains("assets")
+				|| caminho.contains("debug") || caminho.equals("/development")
+				? "application/json" : "text/plain; charset=utf-8";
+			case "api", "config", "diagnostico", "gerencia", "monitor", "swagger" -> "application/json";
+			default -> "text/html; charset=utf-8";
+		};
+	}
+
+	private static String normaliza(String caminho) {
+		String limpo = caminho.replaceAll("/{2,}", "/");
+		if (!limpo.startsWith("/")) {
+			limpo = "/" + limpo;
+		}
+		return limpo.length() > 1 && limpo.endsWith("/") ? limpo.substring(0, limpo.length() - 1) : limpo;
 	}
 
 	private DeceptionCatalog() {
