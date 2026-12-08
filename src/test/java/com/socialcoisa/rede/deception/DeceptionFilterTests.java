@@ -424,6 +424,44 @@ class DeceptionFilterTests {
 	}
 
 	@Test
+	void podaQueNaoCabeNoTetoNaoReabreAGravacao() throws Exception {
+		// O arquivo chegou ao teto, o worker podou, e o podado continua acima dele (retenção longa):
+		// a gravação precisa continuar barrada em vez de voltar a crescer a partir do teto.
+		Path proprio = PASTA.resolve("teto-apos-poda.jsonl");
+		java.time.Instant velho = java.time.Instant.parse("2026-11-01T10:00:00Z");
+		java.time.Instant recente = java.time.Instant.parse("2026-12-06T10:00:00Z");
+		String anterior = "";
+		StringBuilder texto = new StringBuilder();
+		int i = 0;
+		for (java.time.Instant at : List.of(velho, velho.plusSeconds(30), velho.plusSeconds(60), recente)) {
+			Evento base = new Evento("ev_teto" + i++, at, "10.5.2.1", "curl/8", "GET", "/deception/backup",
+				"backup", "conteudo-teste", null, "x".repeat(40), false, false, i, "");
+			anterior = DeceptionEvents.hashDe(base, anterior);
+			texto.append(json.writeValueAsString(new Evento(base.id(), base.at(), base.origem(), base.userAgent(),
+				base.metodo(), base.caminho(), base.decoy(), base.familia(), base.estrutura(), base.corpo(),
+				base.tentativaContraPayload(), base.automatizado(), base.sequencia(), anterior))).append('\n');
+		}
+		Files.createDirectories(proprio.getParent());
+		Files.writeString(proprio, texto);
+		// Um teto abaixo do arquivo já no boot: a gravação começa barrada.
+		DeceptionEvents relidos = new DeceptionEvents(comCargaNoBoot(), java.time.Clock.systemUTC(), json,
+			proprio, 1);
+		relidos.carrega();
+		int podados = relidos.expiraAntesDe(velho.plusSeconds(1));
+
+		List<String> linhas = Files.readAllLines(proprio);
+		assertThat(podados).isEqualTo(1);
+		assertThat(linhas).hasSize(3).noneMatch(linha -> linha.contains("ev_teto0\""));
+		// O tamanho de referência é o de depois da poda: o podado ainda acima do teto.
+		long antes = Files.size(proprio);
+		assertThat(antes).isGreaterThan(1L);
+		relidos.registra(new DeceptionEvents.Contexto("10.5.2.1", "curl/8", "GET", "/deception/config",
+			null, null, null, null, false, 0));
+		assertThat(Files.size(proprio)).isEqualTo(antes);
+		assertThat(Files.readAllLines(proprio)).noneMatch(linha -> linha.contains("/deception/config"));
+	}
+
+	@Test
 	void bloqueioPorOrigemDevolve429AteANovaJanela() throws Exception {
 		String origem = "10.4.0.1";
 		filtro.limpaJanela(origem);

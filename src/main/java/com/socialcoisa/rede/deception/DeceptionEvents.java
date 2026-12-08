@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -55,7 +56,7 @@ public class DeceptionEvents {
 	/** Intervalo do worker que aplica a retenção; 1 minuto além do intervalo da série é folga no teste. */
 	private static final Duration CADENCIA_RETENCAO = Duration.ofMinutes(15);
 	/** Teto absoluto do arquivo: acima disto a gravação pára (o operador age), nunca o disco. */
-	private static final long TETO_ARQUIVO = 64L * 1024 * 1024;
+	private final long tetoArquivo;
 
 	/** Um evento. `hash` cobre o conteúdo canônico do evento mais o hash anterior. */
 	public record Evento(String id, Instant at, String origem, String userAgent, String metodo,
@@ -114,10 +115,16 @@ public class DeceptionEvents {
 	}
 
 	DeceptionEvents(DeceptionSettings settings, Clock clock, ObjectMapper json, Path arquivo) {
+		this(settings, clock, json, arquivo, 64L * 1024 * 1024);
+	}
+
+	/** O teto entra por parâmetro só para o teste conseguir chegar nele com um arquivo pequeno. */
+	DeceptionEvents(DeceptionSettings settings, Clock clock, ObjectMapper json, Path arquivo, long tetoArquivo) {
 		this.settings = settings;
 		this.clock = clock;
 		this.json = json;
 		this.arquivo = arquivo == null ? Path.of("data", "deception", "eventos.jsonl") : arquivo;
+		this.tetoArquivo = tetoArquivo;
 	}
 
 	/**
@@ -133,7 +140,7 @@ public class DeceptionEvents {
 			return;
 		}
 		// O arquivo pode já ter passado do teto com o processo parado: a gravação começa barrada.
-		arquivoCheio = tamanhoDoArquivo() > TETO_ARQUIVO;
+		arquivoCheio = tamanhoDoArquivo() > tetoArquivo;
 		if (arquivoCheio) {
 			LOG.warn("deception_arquivo_cheio eventos_seguem_apenas_em_memoria");
 		}
@@ -147,7 +154,7 @@ public class DeceptionEvents {
 		}
 		List<Evento> lidos = new ArrayList<>();
 		// Primeira passada: a marca é uma emenda no fim do arquivo, então só vale depois de ler tudo.
-		// As linhas entram na fila lidas de trás para frente, para o teto de `max-events` já nascer legível.
+		// A leitura é de trás para frente só para as emendas do fim do arquivo chegarem antes dos eventos.
 		for (int i = linhas.size() - 1; i >= 0; i--) {
 			String linha = linhas.get(i);
 			if (linha.isBlank()) {
@@ -165,22 +172,24 @@ public class DeceptionEvents {
 					LOG.warn("deception_linha_sem_id_ou_hora pos={}", i);
 					continue;
 				}
-				lidos.add(0, evento);
+				lidos.add(evento);
 			}
 			else {
 				LOG.warn("deception_linha_ilegivel pos={}", i);
 			}
 		}
-		// A memória começa pelos mais novos, do mais novo para o mais velho, e a âncora do próximo
-		// evento é o hash do último evento do arquivo — marcado com o que a emenda decide.
-		int manter = Math.max(1, settings.maxEvents());
-		for (int i = lidos.size() - 1; i >= 0 && fila.size() < manter; i--) {
-			Evento evento = lidos.get(i);
-			fila.addFirst(evento.comMarca(marcas.getOrDefault(evento.id(), evento.falsoPositivo())));
-			if (fila.size() == 1) {
-				ultimoHash = fila.peekFirst().hash();
+		// `lidos` está do mais novo para o mais velho; a memória começa pelos mais novos, na ordem, e a
+		// âncora do próximo evento é o hash do último evento do arquivo — com o que a emenda decide.
+		Collections.reverse(lidos);
+		if (!lidos.isEmpty()) {
+			ultimoHash = lidos.get(lidos.size() - 1).hash();
+			for (Evento evento : lidos) {
+				contador = Math.max(contador, evento.sequencia());
 			}
-			contador = Math.max(contador, evento.sequencia());
+		}
+		int manter = Math.max(1, settings.maxEvents());
+		for (Evento evento : lidos.subList(Math.max(0, lidos.size() - manter), lidos.size())) {
+			fila.addLast(evento.comMarca(marcas.getOrDefault(evento.id(), evento.falsoPositivo())));
 		}
 		for (Evento evento : fila) {
 			if (evento.falsoPositivo()) {
@@ -416,7 +425,8 @@ public class DeceptionEvents {
 			}
 			Files.writeString(arquivo, texto, StandardCharsets.UTF_8);
 			restrita();
-			arquivoCheio = false;
+			// A poda tira eventos, mas o teto é do arquivo, não da poda: acima dele a gravação segue barrada.
+			arquivoCheio = tamanhoDoArquivo() > tetoArquivo;
 		}
 		catch (IOException falhou) {
 			LOG.warn("deception_arquivo_nao_podado tipo={}", falhou.getClass().getSimpleName());
@@ -481,7 +491,7 @@ public class DeceptionEvents {
 			Files.writeString(arquivo, serializado(evento) + "\n", StandardCharsets.UTF_8,
 				StandardOpenOption.CREATE, StandardOpenOption.APPEND);
 			restrita();
-			if (Files.size(arquivo) > TETO_ARQUIVO) {
+			if (Files.size(arquivo) > tetoArquivo) {
 				arquivoCheio = true;
 				LOG.warn("deception_arquivo_cheio eventos_seguem_apenas_em_memoria");
 			}
