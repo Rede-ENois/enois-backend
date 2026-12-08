@@ -402,8 +402,26 @@
 
       function paraNodes(html) {
         const modelo = document.createElement("template");
-        modelo.innerHTML = html;
+        // O documento do quadro não roda script (CSP),
+        // não tem origem (`sandbox` sem `allow-same-origin`) e não faz rede (`connect-src`), e um
+        // `<template>` não carrega nem dispara nada — por isso nenhuma tag chega a ser EXECUTADA.
+        modelo.innerHTML = sanitizar(html);
         return Array.from(modelo.content.childNodes);
+      }
+
+      /** Retira do markup as tags que executam código, para o HTML do autor não virar documento executável. */
+      function sanitizar(html) {
+        const seguro = document.createElement("template");
+        seguro.innerHTML = html;
+        for (const tag of seguro.content.querySelectorAll("script, noscript, iframe, embed, object"))
+          tag.remove();
+        for (const tag of seguro.content.querySelectorAll("*")) {
+          for (const atributo of Array.from(tag.attributes)) {
+            const nome = atributo.name.toLowerCase();
+            if (nome.startsWith("on")) tag.removeAttribute(atributo.name);
+          }
+        }
+        return seguro.innerHTML;
       }
 
       window.addEventListener("message", async (event) => {
