@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.List;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +30,9 @@ class KofAssetsControllerTests {
 		String html = new String(resposta.getBody(), StandardCharsets.UTF_8);
 
 		assertThat(csp).isNotBlank();
-		assertThat(csp).contains("script-src blob: 'sha256-");
+		// Duas fontes inline, cada uma com o proprio hash: a ponte (fixa o token do pai) e o modulo
+		// (roda a pagina do autor); `blob:` e so o interpretador, que so o pai entrega.
+		assertThat(csp).contains("script-src 'sha256-").contains(" blob: 'sha256-");
 		assertThat(csp).contains("connect-src 'none'");
 		assertThat(csp).contains("frame-ancestors https://enois.ia.br https://*.enois.ia.br "
 			+ "https://isweee.com https://*.isweee.com");
@@ -46,7 +50,29 @@ class KofAssetsControllerTests {
 		String csp = local.quadro().getHeaders().getFirst("Content-Security-Policy");
 		assertThat(csp).contains("frame-ancestors http://localhost:5173");
 		assertThat(csp).doesNotContain("enois.ia.br");
-		assertThat(csp).contains("script-src blob: 'sha256-").contains("connect-src 'none'");
+		assertThat(csp).contains("script-src 'sha256-").contains(" blob: 'sha256-")
+			.contains("connect-src 'none'");
+	}
+
+	@Test
+	void cadaScriptInlineDoQuadroTemOProprioHashNoCsp() throws Exception {
+		// O CSP so deixa rodar o texto que casa com um hash: os dois scripts inline do documento (a
+		// ponte e o modulo) precisam ter, cada um, o seu. Se so um casar, o navegador descarta o outro
+		// e o quadro fica mudo — falha silenciosa, por isso o teste e pelo conteudo servido.
+		var resposta = controller().quadro();
+		String csp = resposta.getHeaders().getFirst("Content-Security-Policy");
+		String html = new String(resposta.getBody(), StandardCharsets.UTF_8);
+		// So as tags de abertura: o texto de cada bloco vai ate o primeiro `</script>` depois dela,
+		// que e o que o navegador hasheia (o corpo da ponte tem `</script>` escrito em comentario).
+		for (String abertura : List.of("\n    <script>", "<script type=\"module\">")) {
+			int inicio = html.indexOf(abertura);
+			int fim = html.indexOf("</script>", inicio + abertura.length());
+			assertThat(inicio).as("bloco %s presente", abertura).isGreaterThanOrEqualTo(0);
+			String texto = html.substring(inicio + abertura.length(), fim);
+			String hash = java.util.Base64.getEncoder()
+				.encodeToString(MessageDigest.getInstance("SHA-256").digest(texto.getBytes(StandardCharsets.UTF_8)));
+			assertThat(csp).as("hash do bloco %s", abertura).contains("'sha256-" + hash + "'");
+		}
 	}
 
 	@Test

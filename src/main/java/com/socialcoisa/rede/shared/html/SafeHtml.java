@@ -230,7 +230,7 @@ public final class SafeHtml {
 
 	/** HTML da página do portfólio: mesma limpeza da família, teto de página inteira. */
 	public static String sanitizePortfolioHtml(String raw) {
-		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio");
+		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio", false);
 	}
 
 	public static String requireProfileHtml(String raw) {
