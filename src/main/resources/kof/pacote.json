@@ -1,0 +1,14 @@
+{
+  "versao": "0.8.1",
+  "fonte": {
+    "url": "https://koflang.github.io/playground",
+    "arquivo": "assets/playground-ew3SVigS.js",
+    "sha256": "488fd392f9bc55f99996ecb14c9883606c408eaa115626a6f58b0ef9b21874a7"
+  },
+  "licenca": "GPL-3.0",
+  "sha256Runtime": "19b790e1b15c19436e60b44ab3298ba442b68d988b122dee715e20e359271bb9",
+  "arquivo": {
+    "nome": "kof-runtime.mjs",
+    "sha256": "19b790e1b15c19436e60b44ab3298ba442b68d988b122dee715e20e359271bb9"
+  }
+}

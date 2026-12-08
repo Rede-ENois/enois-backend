@@ -392,4 +392,112 @@ class SafeHtmlTests {
 		assertThat(clean).as("o jsoup reserializa o valor, nao o interpreta")
 			.doesNotContain("<script").doesNotContain("onclick=\"alert");
 	}
+
+	// ===== KofScript: a pagina e a unica superficie que preserva <script type="text/kof"> =====
+
+	@Test
+	void kofScriptSurvivesThePageSanitizer() {
+		String clean = SafeHtml.sanitizePageHtml("""
+			<p>ola</p>
+			<script type="text/kof">main() { println("2 + 2 = " + (2 + 2)) }</script>
+			<p>fim</p>
+			""");
+
+		assertThat(clean).contains("<script type=\"text/kof\">")
+			.contains("main() { println(\"2 + 2 = \" + (2 + 2)) }</script>");
+		// ordem e posicao preservadas: o quadro conta as LINHAS a partir deste documento.
+		assertThat(clean.indexOf("<p>ola</p>")).isLessThan(clean.indexOf("type=\"text/kof\""));
+		assertThat(clean.indexOf("type=\"text/kof\"")).isLessThan(clean.indexOf("<p>fim</p>"));
+	}
+
+	@Test
+	void otherScriptTypesStillDieOnPages() {
+		String clean = SafeHtml.sanitizePageHtml("""
+			<script>alert(1)</script>
+			<script type="text/javascript">alert(2)</script>
+			<script type="module">alert(3)</script>
+			<img src="https://x.test/a.png" onerror="alert(4)">
+			<p>a</p>
+			""");
+
+		assertThat(clean).doesNotContain("alert");
+	}
+
+	@Test
+	void kofTagIsRewrittenCleanOtherAttributesDie() {
+		String clean = SafeHtml.sanitizePageHtml(
+			"<script data-x=\"1\" onload=\"alert(9)\" type = \"TEXT/KOF\" >main() { println(\"ok\") }</script>");
+
+		assertThat(clean).contains("<script type=\"text/kof\">main() { println(\"ok\") }</script>");
+		assertThat(clean).doesNotContain("onload").doesNotContain("alert").doesNotContain("data-x");
+	}
+
+	@Test
+	void kofContentIsNotReadAsMarkup() {
+		// O programa contem o que parece markup: `<style>` e `</div>` escritos como texto.
+		String clean = SafeHtml.sanitizePageHtml("""
+			<script type="text/kof">main() { println("</div><style>.a{color:red}</style>") }</script>
+			""");
+
+		assertThat(clean).contains("println(\"</div><style>.a{color:red}</style>\")");
+		// O `<style>` de dentro do programa NAO virou folha de estilo da pagina.
+		assertThat(clean.indexOf("<style>")).isGreaterThan(clean.indexOf("text/kof"));
+	}
+
+	@Test
+	void kofScriptsDieOutsidePages() {
+		String corpo = "<script type=\"text/kof\">main() { println(\"a\") }</script><p>x</p>";
+
+		assertThat(SafeHtml.sanitizeProfileHtml(corpo)).doesNotContain("text/kof");
+		assertThat(SafeHtml.sanitizeProjectHtml(corpo)).doesNotContain("text/kof");
+		assertThat(SafeHtml.sanitizeBlogHtml(corpo)).doesNotContain("text/kof");
+	}
+
+	@Test
+	void forgedMarkerCannotStealTheScriptPlace() {
+		// O autor escreve um span com cara de marcador ANTES do script de verdade: o reinjeto usa o
+		// marcador desta passada (sufixo aleatorio), nao o imitado pelo autor.
+		String clean = SafeHtml.sanitizePageHtml("""
+			<span class="enois-kof-000000-0"></span>
+			<p>depois</p>
+			<script type="text/kof">main() { println("no lugar") }</script>
+			<p>fim</p>
+			""");
+
+		assertThat(clean).contains("println(\"no lugar\")");
+		assertThat(clean.indexOf("<p>depois</p>")).isLessThan(clean.indexOf("println(\"no lugar\")"));
+		assertThat(clean.indexOf("println(\"no lugar\")")).isLessThan(clean.indexOf("<p>fim</p>"));
+	}
+
+	@Test
+	void unclosedKofScriptDoesNotSurvive() {
+		String clean = SafeHtml.sanitizePageHtml("<p>a</p><script type=\"text/kof\">main() { println(\"x\")");
+
+		assertThat(clean).doesNotContain("<script").doesNotContain("println");
+	}
+
+	@Test
+	void hugeKofScriptIsRefusedExplicitly() {
+		String codigo = " ".repeat(SafeHtml.MAX_KOF_SCRIPT + 1);
+
+		assertThatThrownBy(() -> SafeHtml.sanitizePageHtml(
+			"<p>a</p><script type=\"text/kof\">" + codigo + "</script>"))
+			.isInstanceOf(ApiException.class)
+			.hasMessageContaining("KofScript");
+	}
+
+	@Test
+	void kofPageSurvivesIdAndClassesRoundTrip() {
+		// Regressao do fluxo real: pagina com CSS, id, SVG inline, embed de provedor E script Kof —
+		// tudo o que ja passava continua passando, com o script no fim.
+		String clean = SafeHtml.sanitizePageHtml("""
+			<style>#hero { padding: 8px }</style>
+			<div id="hero"><svg viewBox="0 0 1 1"><rect width="1" height="1"/></svg></div>
+			<iframe src="https://www.youtube-nocookie.com/embed/abc" allowfullscreen></iframe>
+			<script type="text/kof">main() { println("oi") }</script>
+			""");
+
+		assertThat(clean).contains("#hero").contains("<svg viewBox").contains("youtube-nocookie.com")
+			.contains("main() { println(\"oi\") }");
+	}
 }
