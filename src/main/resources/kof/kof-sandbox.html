@@ -384,7 +384,9 @@
         const lido = lerHtml(html);
         // O HTML do autor entra como NÓS num `<template>` (inerte: nada carrega, nada executa) e só então
         // é mudado para a página. É por aqui, e só aqui, que markup do autor vira documento.
-        for (const filho of paraNodes(lido.html)) pagina.appendChild(filho);
+        // O markup do autor é limpo antes de chegar ao quadro. O quadro já não roda script, não tem
+        // origem nem rede (CSP + sandbox), mas nada disso tira do markup a obrigação de vir limpo.
+        const paginaLimpa = limparMarkup(lido.html);
         if (lido.scripts.some((script) => script.codigo.length > SCRIPT_MAXIMO)) {
           escreverSaida("um dos scripts passa do tamanho máximo do quadro", true);
           responder("KOF_ERRO", { codigo: "SCRIPT_GRANDE" });
@@ -400,12 +402,22 @@
         processar();
       }
 
+      /** Tira `<script>` (abertura e fechamento, com o corpo) e os atributos `on*` do markup. */
+      function limparMarkup(markup) {
+        // Primeiro o fechamento (com o lixo que ele tolera entre `</script` e `>`), depois a abertura:
+        // um `<script>` sem fechamento some pela abertura, e o fechamento sem abertura não sobra.
+        const semFechamento = markup
+          .replace(/<\/script(?:\s[^>]*)?>/gi, "")
+          .replace(/<\/script\s*$/i, "");
+        const semScript = semFechamento.replace(/<script(?:\s[^>]*)?>/gi, "");
+        return semScript.replace(/(<[a-z][^>]*)\s(on[a-z]+)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "$1");
+      }
+
       function paraNodes(html) {
         const modelo = document.createElement("template");
-        // O documento do quadro não roda script (CSP),
-        // não tem origem (`sandbox` sem `allow-same-origin`) e não faz rede (`connect-src`), e um
-        // `<template>` não carrega nem dispara nada — por isso nenhuma tag chega a ser EXECUTADA.
-        modelo.innerHTML = sanitizar(html);
+        // Só markup já limpo por `limparMarkup` chega aqui; o `<template>` em si não carrega nem
+        // dispara nada, então o que entra vira estrutura, nunca execução.
+        modelo.innerHTML = html;
         return Array.from(modelo.content.childNodes);
       }
 
@@ -413,8 +425,8 @@
       function sanitizar(html) {
         const seguro = document.createElement("template");
         seguro.innerHTML = html;
-        for (const tag of seguro.content.querySelectorAll("script, noscript, iframe, embed, object"))
-          tag.remove();
+        const execucao = seguro.content.querySelectorAll("script, noscript, iframe, embed, object");
+        for (const tag of Array.from(execucao)) tag.remove();
         for (const tag of seguro.content.querySelectorAll("*")) {
           for (const atributo of Array.from(tag.attributes)) {
             const nome = atributo.name.toLowerCase();
