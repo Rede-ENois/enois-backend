@@ -53,10 +53,10 @@ class LookEquipFlowTests {
 
 	private TestAuthHelper.AuthSession wallet(String name) throws Exception {
 		var user = auth.authenticate(name);
-		// Opens the wallet: 100 faíscas of genesis + 5 of presence = 105.000 mf.
+		// Opens the wallet: 100 faíscas of genesis + 3 of presence = 103.000 mf.
 		mockMvc.perform(get("/carteira").header("X-Session-Token", user.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(105_000));
+			.andExpect(jsonPath("$.balance").value(103_000));
 		return user;
 	}
 
@@ -222,7 +222,7 @@ class LookEquipFlowTests {
 		MvcResult balance = mockMvc.perform(get("/carteira").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk()).andReturn();
 		assertThat(objectMapper.readTree(balance.getResponse().getContentAsString()).get("balance").asLong())
-			.isEqualTo(105_000 - 8_000);
+			.isEqualTo(103_000 - 8_000);
 	}
 
 	@Test

@@ -15,14 +15,14 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 /**
  * O catálogo dos {@code @Scheduled} continua completo depois da configuração de pool.
  *
- * <p>O número de decisão é outro teste ({@code CatalogoDeAgendamentoTests}: 77 anotações, da fonte).
- * Aqui se prova o comportamento: o contexto registra 72 tarefas — as 4 de classe que a suíte desliga
+ * <p>O número de decisão é outro teste ({@code CatalogoDeAgendamentoTests}: 79 anotações, da fonte).
+ * Aqui se prova o comportamento: o contexto registra 75 tarefas — as 4 de classe que a suíte desliga
  * (2 com {@code rede.media.migration.enabled=false}, 1 com {@code rede.media.dimensions.backfill.enabled=false},
  * 1 com {@code study-pairs.reminder-cron=-}) — e toda tarefa registrada tem pool no catálogo, sem cair
  * em manutenção por nome não reconhecido.</p>
  *
  * <p><b>Por que o piso, e não o exato:</b> o que é registrado depende de {@code @ConditionalOnProperty}
- * por worker e da ordem em que as classes carregam o contexto — o mesmo comando já deu 72 e 74. O
+ * por worker e da ordem em que as classes carregam o contexto — o mesmo comando já deu 74 e 76. O
  * exato é o do código; o piso do contexto é o medido, e o teste acima prova que cada tarefa
  * registrada é classificada. Job tirado do ar pela configuração de executor cai abaixo do piso.</p>
  */
@@ -40,7 +40,7 @@ class ScheduledPoolsTests {
 	private ThreadPoolTaskScheduler agendadorManutencao;
 
 	@Test
-	void as_72_tarefas_do_contexto_continuam_registradas() {
+	void as_75_tarefas_do_contexto_continuam_registradas() {
 		int cron = 0;
 		int delay = 0;
 		int rate = 0;
@@ -59,7 +59,7 @@ class ScheduledPoolsTests {
 		}
 		assertThat(cron + delay + rate)
 			.as("tarefas registradas (cron=%s, delay=%s, rate=%s)", cron, delay, rate)
-			.isGreaterThanOrEqualTo(76 - LogDaClassificacao.CLASSE_DESLIGADA);
+			.isGreaterThanOrEqualTo(78 - LogDaClassificacao.CLASSE_DESLIGADA);
 	}
 
 	@Test

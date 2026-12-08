@@ -28,6 +28,8 @@ import com.socialcoisa.rede.coin.application.port.out.CoinLedgerRepository;
 import com.socialcoisa.rede.coin.application.port.out.UserStreakRepository;
 import com.socialcoisa.rede.coin.domain.CoinAccount;
 import com.socialcoisa.rede.coin.domain.CoinEntry;
+import com.socialcoisa.rede.coin.economy.fee.FeePolicy;
+import com.socialcoisa.rede.coin.economy.fee.FeeStore;
 import com.socialcoisa.rede.coin.domain.CoinRate;
 import com.socialcoisa.rede.coin.domain.CoinEntryPage;
 import com.socialcoisa.rede.coin.domain.UserStreak;
@@ -69,9 +71,13 @@ public class CoinService {
 	/** Volume interno fixo do genesis. Não é público; nunca muda. */
 	private static final long TREASURY_GENESIS = FAIS(2_000_000L);
 	public static final long AIRDROP_PER_USER = FAIS(100L);
-	/** Presença diária (plano C2): 5/dia, bônus de 25 a cada 7 dias seguidos (dia 7, 14, 21...). */
-	public static final long DAILY_PRESENCE = FAIS(5L);
-	public static final long STREAK_BONUS = FAIS(25L);
+	/**
+	 * Presença diária: 3/dia e bônus de 3 a cada 7 dias seguidos (dia 7, 14, 21...). Valores FIXOS
+	 * em faíscas: recompensa passiva não é convertida pela cotação (só entrega paga por valor em
+	 * reais se converte). Recompensas já pagas nunca são recalculadas.
+	 */
+	public static final long DAILY_PRESENCE = FAIS(3L);
+	public static final long STREAK_BONUS = FAIS(3L);
 	private static final int STREAK_BONUS_EVERY_DAYS = 7;
 	/** Teto de envio para contas com menos de 7 dias. */
 	private static final long NEW_ACCOUNT_DAILY_CAP = FAIS(500L);
@@ -88,6 +94,7 @@ public class CoinService {
 	private final UserStreakRepository streaks;
 	private final TransactionTemplate presenceTransaction;
 	private final java.util.concurrent.Executor presenceExecutor;
+	private final FeeStore fees;
 
 	public CoinService(CoinLedgerRepository ledger, CoinRateService rateService,
 			com.socialcoisa.rede.shared.security.SecretCipher cipher, ActionThrottle throttle,
@@ -95,6 +102,7 @@ public class CoinService {
 			PlatformTransactionManager transactionManager,
 			@org.springframework.beans.factory.annotation.Qualifier("presenceExecutor")
 			java.util.concurrent.Executor presenceExecutor,
+			FeeStore fees,
 			@Value("${rede.coin.transfer-per-minute:10}") int transfersPerMinute,
 			@Value("${rede.coin.transfer-per-hour:60}") int transfersPerHour) {
 		this.ledger = ledger;
@@ -107,6 +115,7 @@ public class CoinService {
 		this.presenceTransaction = new TransactionTemplate(transactionManager);
 		this.presenceTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		this.presenceExecutor = presenceExecutor;
+		this.fees = fees;
 		this.transfersPerMinute = Math.max(1, Math.min(transfersPerMinute, 1_000));
 		this.transfersPerHour = Math.max(this.transfersPerMinute, Math.min(transfersPerHour, 10_000));
 	}
@@ -147,9 +156,11 @@ public class CoinService {
 
 	/**
 	 * Converte um valor-base (definido na cotação inicial: 100 faíscas = R$ 1,00) para a cotação
-	 * vigente, preservando o VALOR em reais. Se a faísca subiu, a pessoa recebe menos faíscas pelo
-	 * mesmo valor; se caiu, recebe mais. A emissão automática nunca cresce de forma descontrolada
-	 * (piso de 0,1 centavo por faísca na conversão) e sempre fica ≥ 1 milésimo.
+	 * vigente, preservando o VALOR em reais.
+	 *
+	 * <p>NÃO é usada por recompensas passivas nem pela emissão automática (presença, sequência,
+	 * jogos, respostas, bônus de microprojeto): essas têm valor fixo em faíscas. Só serviço pago
+	 * cujo preço é definido em reais pode se converter. Nunca < 1 milésimo.</p>
 	 */
 	public long scaledReward(long baseMf) {
 		return scaleReward(baseMf, rateService.currentBrlMicros());
@@ -224,10 +235,11 @@ public class CoinService {
 	}
 
 	/**
-	 * Presença diária (plano C2): +5 por dia; +25 de bônus a cada 7 dias seguidos de sequência
+	 * Presença diária: +3 por dia; +3 de bônus a cada 7 dias seguidos de sequência
 	 * (dia 7, 14, 21...), contados sobre a sequência guardada: o dia congelado não soma, então
 	 * não antecipa nem pula o bônus. Idempotente por conta+dia (fuso de São Paulo). A sequência fica em `user_streaks`
-	 * (com o congelamento semanal); os valores são convertidos pela cotação vigente.
+	 * (com o congelamento semanal); os valores são fixos (sem cotação). A presença é uma emissão
+	 * separada do RBU: o RBU credita sozinho, a presença só com atividade.
 	 */
 	private void ensureDailyPresence(String accountId) {
 		LocalDate today = UserStreak.today(clock);
@@ -242,16 +254,17 @@ public class CoinService {
 			return;
 		}
 		Instant now = Instant.now(clock);
-		long amount = scaledReward(DAILY_PRESENCE);
+		long amount = DAILY_PRESENCE;
 		String message = "Presença diária";
 		if (after.currentDays() % STREAK_BONUS_EVERY_DAYS == 0) {
-			amount += scaledReward(STREAK_BONUS);
+			amount += STREAK_BONUS;
 			message = "Presença diária (bônus de " + after.currentDays() + " dias seguidos)";
 		}
 		ensureTreasury();
 		grant(TREASURY_ACCOUNT, -amount, CoinEntry.Kind.GENESIS_TREASURY, "presenca-tesouraria:" + ref,
 			message, now);
-		grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now);
+		grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now,
+			com.socialcoisa.rede.coin.domain.EmissionSource.PRESENCE);
 	}
 
 	/** Streak of someone without a `user_streaks` row yet: rebuilt from recent presence rewards. */
@@ -286,7 +299,7 @@ public class CoinService {
 		grant(TREASURY_ACCOUNT, -amount, CoinEntry.Kind.GENESIS_TREASURY, "airdrop-tesouraria:" + accountId,
 			"Distribuição inicial", Instant.now(clock));
 		grant(accountId, amount, CoinEntry.Kind.AIRDROP, "airdrop:" + accountId, "Distribuição inicial",
-			Instant.now(clock));
+			Instant.now(clock), com.socialcoisa.rede.coin.domain.EmissionSource.AIRDROP);
 	}
 
 	/** Conta da tesouraria: nasce com o volume fixo do genesis na primeira vez que é tocada. */
@@ -306,9 +319,37 @@ public class CoinService {
 			.orElseGet(() -> ledger.insertAccount(CoinAccount.create(accountId, 0, Instant.now(clock))));
 	}
 
-	/** Lança uma entrada na conta (débito se amount < 0) atualizando o snapshot com hash encadeado. */
+	/**
+	 * Lança uma entrada na conta (débito se amount &lt; 0) atualizando o snapshot com hash encadeado.
+	 *
+	 * <p>Idempotente por (conta, kind:ref) para quem já checou a existência antes (presença, airdrop,
+	 * recompensas) — a checagem é só uma otimização, a garantia é a chave única do banco.</p>
+	 *
+	 * <p>Para quem NÃO tem como checar antes (transferência sem ref pré-existente, reversão), o
+	 * duplicado é um {@link CoinLedgerRepository.DuplicateEntry} que sobe: devolver a linha antiga
+	 * como se fosse nova deixava o saldo sem o débito correspondente (o bug da reversão dobrada).</p>
+	 */
 	private CoinEntry grant(String accountId, long amount, CoinEntry.Kind kind, String refId, String message,
 			Instant now) {
+		return grant(accountId, amount, kind, refId, message, now, null);
+	}
+
+	private CoinEntry grant(String accountId, long amount, CoinEntry.Kind kind, String refId, String message,
+			Instant now, com.socialcoisa.rede.coin.domain.EmissionSource source) {
+		return grant(accountId, amount, kind, refId, message, now, source, null);
+	}
+
+	/**
+	 * O lançamento com chave de idempotência PRÓPRIA ({@code idempotencyKey}): é o que um retry
+	 * do mesmo pedido encontra pelo lado do pagador. Sem ela, a chave é a natural (kind:ref).
+	 */
+	private CoinEntry grantWithKey(String accountId, long amount, CoinEntry.Kind kind, String refId, String message,
+			Instant now, String idempotencyKey) {
+		return grant(accountId, amount, kind, refId, message, now, null, idempotencyKey);
+	}
+
+	private CoinEntry grant(String accountId, long amount, CoinEntry.Kind kind, String refId, String message,
+			Instant now, com.socialcoisa.rede.coin.domain.EmissionSource source, String idempotencyKey) {
 		ensureAccount(accountId);
 		CoinAccount account = ledger.lockAccount(accountId)
 			.orElseThrow(() -> new ApiException(500, "COIN_ACCOUNT_MISSING", "Conta da moeda nao encontrada."));
@@ -317,11 +358,11 @@ public class CoinService {
 		}
 		CoinEntry last = ledger.lastEntry(accountId).orElse(null);
 		String prevHash = last != null ? last.hash() : "0".repeat(64);
-		String idem = kind.name().toLowerCase(Locale.ROOT) + ":" + refId;
+		String idem = idempotencyKey != null ? idempotencyKey : kind.name().toLowerCase(Locale.ROOT) + ":" + refId;
 		String hash = hashOf(prevHash, accountId, amount, kind, refId, idem);
 		CoinEntry entry = CoinEntry.create("cent_" + UUID.randomUUID().toString().replace("-", ""), accountId,
-			amount, kind, refId, cifrar(message), idem, prevHash, hash, now);
-		CoinEntry saved = ledger.insertEntry(entry);
+			amount, kind, refId, cifrar(message), idem, prevHash, hash, now).withSource(source);
+		CoinEntry saved = ledger.append(entry);
 		long nextBalance = account.balance() + amount;
 		CoinAccount updated = ledger.updateBalance(accountId, nextBalance, account.version(), account.version() + 1);
 		if (updated == null) {
@@ -329,6 +370,7 @@ public class CoinService {
 		}
 		return saved;
 	}
+
 
 	private static final String ENC_PREFIX = "enc:v1:";
 
@@ -366,10 +408,62 @@ public class CoinService {
 		}
 	}
 
-	/** Transferência P2P estilo Pix: por username, instantânea, irreversível. */
+	/** O que a transferência fez com as faíscas, para a tela mostrar o valor de verdade. */
+	public record TransferResult(CoinEntry out, CoinEntry feeEntry, long amountMf, long feeMf, long amountDebitedMf,
+			long amountReceivedMf, String reason) {
+	}
+
+	/**
+	 * Cotação da taxa ANTES de confirmar: mesmo cálculo da transferência (mesma franquia do
+	 * mês, já consumida ou não), sem tocar em nada. É o número que a tela mostra no aviso.
+	 */
+	public TransferQuote quoteTransfer(String fromAccountId, long amountMf, boolean tip) {
+		if (amountMf <= 0) {
+			throw new ApiException(400, "INVALID_AMOUNT", "O valor precisa ser maior que zero.");
+		}
+		Instant now = clock.instant();
+		FeePolicy policy = fees.currentPolicy(now);
+		String period = fees.period(now);
+		long used = fees.franchise(fromAccountId, period).usedMf();
+		FeePolicy.FeeDecision decision = policy.decide(amountMf, used, tip);
+		return new TransferQuote(amountMf, decision.feeMf(), amountMf + decision.feeMf(), amountMf, decision.exempt(),
+			decision.exemption().name(), decision.franchiseUsedMf(), policy.revision(),
+			Math.max(0, policy.franchiseMf() - used - decision.taxableMf()), policy.feeBps(),
+			policy.tipExemptMaxMf());
+	}
+
+	/**
+	 * @param amountMf            valor que CHEGA ao destinatário
+	 * @param feeMf               2% sobre o que o remetente envia além da franquia mensal (0 quando isento)
+	 * @param amountDebitedMf     valor + taxa, o que sai da conta de quem envia
+	 * @param franchiseUsedMf     parcela desta transferência coberta pela franquia do mês
+	 * @param franchiseLeftMf     quanto da franquia mensal sobra depois desta transferência
+	 * @param gorjetaMaxMf        acima deste valor o envio não é gorjeta (a tela decide o pedido com ele)
+	 */
+	public record TransferQuote(long amountMf, long feeMf, long amountDebitedMf, long amountReceivedMf, boolean exempt,
+			String reason, long franchiseUsedMf, int policyRevision, long franchiseLeftMf, int feeBps,
+			long gorjetaMaxMf) {
+	}
+
+	/**
+	 * Transferência P2P estilo Pix: por username, instantânea, irreversível.
+	 *
+	 * <p>A TAXA entra na MESMA transação do valor: quem envia paga valor + taxa (2% sobre o que
+	 * passa da franquia mensal; gorjeta até 10 faíscas e o que cabe na franquia são isentos),
+	 * quem recebe recebe cheio e a taxa vai para a tesouraria (FEE_IN). A franquia é consumida
+	 * com a linha do pagador travada ({@code FeeStore.usedMf}), então dois envios simultâneos da
+	 * mesma pessoa não usam o mesmo trecho dela duas vezes. Se qualquer lançamento falhar, a
+	 * transação inteira volta — não fica metade do envio nem taxa sem valor.</p>
+	 */
+	public TransferResult transfer(String fromAccountId, String toUsername, long amount, String message,
+			String toUserId, String toUsernameResolved) {
+		return transfer(fromAccountId, toUsername, amount, message, toUserId, toUsernameResolved, false, null);
+	}
+
+	/** Transferência com a chave de idempotência do pedido: retry com a mesma chave devolve a original. */
 	@Transactional
-	public CoinEntry transfer(String fromAccountId, String toUsername, long amount, String message, String toUserId,
-			String toUsernameResolved) {
+	public TransferResult transfer(String fromAccountId, String toUsername, long amount, String message,
+			String toUserId, String toUsernameResolved, boolean tip, String idempotencyKey) {
 		if (amount <= 0) {
 			throw new ApiException(400, "INVALID_AMOUNT", "O valor precisa ser maior que zero.");
 		}
@@ -378,42 +472,105 @@ public class CoinService {
 		}
 		ensureGenesis(fromAccountId, fromAccountId);
 		CoinAccount from = ensureAccount(fromAccountId);
-		CoinAccount to = ensureAccount(toUserId);
-		// Teto de conta nova: os primeiros 7 dias enviam até 500/dia.
+		ensureAccount(toUserId);
+		Instant now = clock.instant();
+		FeePolicy policy = fees.currentPolicy(now);
+		String period = fees.period(now);
+		// Trava a linha da franquia do mês: envios simultâneos da mesma pessoa enfileiram aqui.
+		// Retry do mesmo Pix (mesma chave de idempotência) não recalcula nem consome de novo: a
+		// cotação da primeira vez é a que vale e o evento já gravado devolve taxa e ref.
+		String requestHash = idempotencyKey == null ? null : "p2p-req:" + idempotencyKey;
+		if (requestHash != null) {
+			java.util.Optional<CoinEntry> previousOut = ledger.findByIdempotencyKey(fromAccountId, requestHash);
+			if (previousOut.isPresent()) {
+				CoinEntry out = previousOut.get();
+				FeeStore.FeeEventView previous = fees.event(out.refId()).orElse(null);
+				long previousFee = previous == null ? 0L : previous.feeMf();
+				return new TransferResult(out, null, amount, previousFee, amount + previousFee, amount,
+					previous == null ? null : (previous.exempt() ? "ISENTA" : "TAXADA"));
+			}
+		}
+		long used = fees.usedMf(fromAccountId, period, now);
+		FeePolicy.FeeDecision decision = policy.decide(amount, used, tip);
+		long fee = decision.feeMf();
+		long debited = amount + fee;
+		// Teto de conta nova: os primeiros 7 dias enviam até 500/dia — a taxa entra no que sai.
 		if (isNewAccount(from)) {
 			Instant start = LocalDate.now(clock).atStartOfDay().toInstant(ZoneOffset.UTC);
 			long sentToday = ledger.transferredOn(fromAccountId, start, start.plus(Duration.ofDays(1)));
-			if (sentToday + amount > NEW_ACCOUNT_DAILY_CAP) {
+			if (sentToday + debited > NEW_ACCOUNT_DAILY_CAP) {
 				throw new ApiException(403, "NEW_ACCOUNT_LIMIT",
 					"Contas novas enviam até " + (NEW_ACCOUNT_DAILY_CAP / SCALE)
 						+ " faíscas por dia nos primeiros 7 dias.");
 			}
 		}
-		if (from.balance() < amount) {
-			throw new ApiException(400, "INSUFFICIENT_SPARKS", "Faíscas insuficientes.");
+		if (from.balance() < debited) {
+			throw new ApiException(400, "INSUFFICIENT_SPARKS", "Faíscas insuficientes" + (fee > 0
+				? " para o valor com a taxa de " + (fee / SCALE) + " faíscas." : "."));
 		}
-		// O MESMO Pix repetido em segundos (duplo clique/retry) devolve a entrada da primeira vez.
+		// O MESMO Pix repetido em segundos (duplo clique/retry) encontra o original já commitado
+		// logo no início (pela chave de idempotência). Se ele ainda está EM ANDAMENTO, o claim
+		// abaixo recusa com 409 — sem enviar de novo nem cobrar a taxa de novo.
 		CoinEntry repetida = dedupe.recent(fromAccountId, toUserId, amount, message);
 		if (repetida != null) {
 			LOG.info("faisca: transferencia repetida ignorada de {} para {} de {} mf (ref {})",
 				fromAccountId, toUserId, amount, repetida.refId());
-			return repetida;
+			FeeStore.FeeEventView previous = fees.event(repetida.refId()).orElse(null);
+			long previousFee = previous == null ? 0L : previous.feeMf();
+			return new TransferResult(repetida, null, amount, previousFee, amount + previousFee, amount,
+				previous == null ? null : (previous.exempt() ? "ISENTA" : "TAXADA"));
 		}
 		// Teto por conta: 141 POSTs em rajada (incidente 22/10) param aqui, antes do ledger.
 		throttle.exigePermitido("transferencia-minuto", fromAccountId, transfersPerMinute, Duration.ofMinutes(1));
 		throttle.exigePermitido("transferencia-hora", fromAccountId, transfersPerHour, Duration.ofHours(1));
 
-		String transferRef = "p2p_" + UUID.randomUUID().toString().replace("-", "");
-		Instant now = clock.instant();
-		CoinEntry out = grant(fromAccountId, -amount, CoinEntry.Kind.TRANSFER_OUT, transferRef,
-			message == null ? "" : message, now);
-		grant(toUserId, amount, CoinEntry.Kind.TRANSFER_IN, transferRef, message == null ? "" : message, now);
-		dedupe.remember(fromAccountId, toUserId, amount, message, out);
-		// Auditoria do dinheiro: sem a mensagem (dado pessoal), com o suficiente para reconstruir
-		// o que aconteceu quando os logs estiverem sendo guardados de verdade.
-		LOG.info("faisca: transferencia de {} para {} de {} mf (ref {})", fromAccountId, toUserId, amount,
-			transferRef);
-		return out;
+		// Reserva a chave ANTES do ledger: dois pedidos idênticos simultâneos não passam os dois.
+		if (!dedupe.claim(fromAccountId, toUserId, amount, message)) {
+			throw new ApiException(409, "TRANSFER_DUPLICATE",
+				"Esse mesmo envio está sendo processado agora. Aguarde alguns segundos.");
+		}
+		boolean claimed = true;
+		try {
+			String transferRef = "p2p_" + UUID.randomUUID().toString().replace("-", "");
+			CoinEntry out = grant(fromAccountId, -amount, CoinEntry.Kind.TRANSFER_OUT, transferRef,
+				message == null ? "" : message, now);
+			CoinEntry feeEntry = null;
+			if (fee > 0) {
+				feeEntry = grantWithKey(fromAccountId, -fee, CoinEntry.Kind.FEE_OUT, transferRef,
+					"Taxa de transferência", now, requestHash);
+				ensureTreasury();
+				grant(TREASURY_ACCOUNT, fee, CoinEntry.Kind.FEE_IN, transferRef, "Taxa de transferência", now);
+			}
+			grant(toUserId, amount, CoinEntry.Kind.TRANSFER_IN, transferRef, message == null ? "" : message, now);
+			fees.record(transferRef, fromAccountId, toUserId, amount, decision, period, policy.id(), now);
+			// O lembrete roda DEPOIS do commit: a entrada que o retry recebe já existe no ledger.
+			rememberAfterCommit(fromAccountId, toUserId, amount, message, out);
+			claimed = false;
+			// Auditoria do dinheiro: sem a mensagem (dado pessoal), com o suficiente para reconstruir
+			// o que aconteceu quando os logs estiverem sendo guardados de verdade.
+			LOG.info("faisca: transferencia de {} para {} de {} mf (taxa {} mf, ref {})", fromAccountId, toUserId,
+				amount, fee, transferRef);
+			return new TransferResult(out, feeEntry, amount, fee, debited, amount, decision.exemption().name());
+		}
+		finally {
+			if (claimed) {
+				dedupe.release(fromAccountId, toUserId, amount, message);
+			}
+		}
+	}
+
+	private void rememberAfterCommit(String fromAccountId, String toUserId, long amount, String message,
+			CoinEntry out) {
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			dedupe.remember(fromAccountId, toUserId, amount, message, out);
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCommit() {
+				dedupe.remember(fromAccountId, toUserId, amount, message, out);
+			}
+		});
 	}
 
 	/**
@@ -444,12 +601,27 @@ public class CoinService {
 		Instant now = clock.instant();
 		long fee = amount * MARKETPLACE_FEE_PERCENT / 100;
 		long net = amount - fee;
+		if (settledInEscrow(purchaseRef)) {
+			return;
+		}
 		grant(ESCROW_ACCOUNT, -amount, CoinEntry.Kind.ESCROW_RELEASE, purchaseRef, message == null ? "" : message, now);
 		grant(sellerAccountId, net, CoinEntry.Kind.ESCROW_IN, purchaseRef, message == null ? "" : message, now);
 		if (fee > 0) {
 			ensureTreasury();
 			grant(TREASURY_ACCOUNT, fee, CoinEntry.Kind.FEE_IN, purchaseRef, "Taxa de marketplace", now);
 		}
+	}
+
+	/**
+	 * O escrow desta compra já foi decidido (liberado ou reembolsado)? A chave (escrow,
+	 * ESCROW_RELEASE/ref) é a única do ledger: quem já decidiu não decide de novo. Antes, a
+	 * segunda decisão vencia a checagem de saldo e lançava o crédito de novo — o duplicado do
+	 * ledger era engolido e o vendedor/comprador recebia duas vezes.
+	 */
+	private boolean settledInEscrow(String purchaseRef) {
+		return ledger.findByAccountIdAndRefId(ESCROW_ACCOUNT, purchaseRef)
+			.filter(e -> e.kind() == CoinEntry.Kind.ESCROW_RELEASE)
+			.isPresent();
 	}
 
 	/** Reembolso do escrow: volta INTEGRAL para o comprador. */
@@ -464,6 +636,9 @@ public class CoinService {
 		// Com refs diferentes, liberar e reembolsar a mesma compra ao mesmo tempo (o comprador
 		// pedindo reembolso enquanto o job libera, ou aceitar e recusar em duas abas) pagava o
 		// vendedor E devolvia ao comprador, tirando do escrow o dinheiro de outras compras.
+		if (settledInEscrow(purchaseRef)) {
+			return;
+		}
 		grant(ESCROW_ACCOUNT, -amount, CoinEntry.Kind.ESCROW_RELEASE, purchaseRef,
 			message == null ? "" : message, now);
 		grant(buyerAccountId, amount, CoinEntry.Kind.REFUND_IN, purchaseRef + ":refund",
@@ -513,6 +688,80 @@ public class CoinService {
 		grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now);
 	}
 
+	/**
+	 * Reserva de emissão: o valor sai do cofre para a conta de reserva do RBU. Idempotente por
+	 * {@code ref} (uma reserva nunca é lançada duas vezes para o mesmo dia).
+	 */
+	@Transactional
+	public void reserve(String reserveAccount, long amount, String ref, String message) {
+		if (amount <= 0) {
+			return;
+		}
+		if (ledger.existsByKindAndRefId(CoinEntry.Kind.RESERVE_IN, ref)) {
+			return;
+		}
+		ensureTreasury();
+		Instant now = Instant.now(clock);
+		grant(TREASURY_ACCOUNT, -amount, CoinEntry.Kind.GENESIS_TREASURY, "reserva-tesouraria:" + ref,
+			"Reserva de emissão", now);
+		grant(reserveAccount, amount, CoinEntry.Kind.RESERVE_IN, ref, message, now);
+	}
+
+	/** Devolve à tesouraria o que foi reservado e não virou crédito. Idempotente por {@code ref}. */
+	@Transactional
+	public void release(String reserveAccount, long amount, String ref) {
+		if (amount <= 0) {
+			return;
+		}
+		if (ledger.existsByKindAndRefId(CoinEntry.Kind.RESERVE_OUT, ref)) {
+			return;
+		}
+		Instant now = Instant.now(clock);
+		grant(reserveAccount, -amount, CoinEntry.Kind.RESERVE_OUT, ref, "Liberação de reserva", now);
+		grant(TREASURY_ACCOUNT, amount, CoinEntry.Kind.GENESIS_TREASURY, "liberacao-tesouraria:" + ref,
+			"Liberação de reserva", now);
+	}
+
+	/**
+	 * Emissão RESERVADA: o crédito sai da reserva (não do cofre) e o dispara numa transação só
+	 * com o {@code bookkeeping} do chamador (o recibo do RBU, por exemplo). Ou o dinheiro chegou e
+	 * o recibo existe, ou nada aconteceu.
+	 *
+	 * <p>Recompensa já lançada com o mesmo {@code ref} (execução anterior incompleta): o
+	 * bookkeeping roda de novo, o crédito NÃO se repete — a chave única do ledger é a garantia.</p>
+	 */
+	@Transactional
+	public void rewardFromReserve(String reserveAccount, String accountId, long amount, String ref, String message,
+			com.socialcoisa.rede.coin.domain.EmissionSource source, Runnable bookkeeping) {
+		if (amount <= 0) {
+			throw new ApiException(400, "INVALID_AMOUNT", "O valor precisa ser positivo.");
+		}
+		if (!ledger.existsByKindAndRefId(CoinEntry.Kind.REWARD, ref)) {
+			Instant now = Instant.now(clock);
+			grant(reserveAccount, -amount, CoinEntry.Kind.RESERVE_OUT, ref, "Emissão distribuída", now);
+			grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now, source);
+		}
+		bookkeeping.run();
+	}
+
+	/**
+	 * O crédito de uma operação numa transação só, aberta pelo chamador (o RPA: reserva → conta
+	 * do autor). Dois lançamentos na reserva não podem aparecer sem o crédito.
+	 */
+	@Transactional
+	public void grantFromReserve(String reserveAccount, String accountId, long amount, String ref, String message,
+			com.socialcoisa.rede.coin.domain.EmissionSource source) {
+		Instant now = Instant.now(clock);
+		grant(reserveAccount, -amount, CoinEntry.Kind.RESERVE_OUT, ref, "Emissão distribuída", now);
+		grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now, source);
+	}
+
+	/** Quanto já entrou na reserva de emissão desde {@code from}. */
+	@Transactional(readOnly = true)
+	public long reservedSince(Instant from) {
+		return ledger.sumAmountByKindBetween(CoinEntry.Kind.RESERVE_IN, from, Instant.now(clock));
+	}
+
 	/** A conta já ganhou essa recompensa? (idempotência legível para os hooks do earned) */
 	public boolean hasReward(String ref) {
 		return ledger.existsByKindAndRefId(CoinEntry.Kind.REWARD, ref);
@@ -524,6 +773,16 @@ public class CoinService {
 	 */
 	@Transactional
 	public void reward(String accountId, long amount, String ref, String message) {
+		reward(accountId, amount, ref, message, com.socialcoisa.rede.coin.domain.EmissionSource.ofRewardRef(ref));
+	}
+
+	/**
+	 * Igual ao {@link #reward(String, long, String, String)}, declarando a ORIGEM da emissão
+	 * (RBU, RPA...). A origem vai no ledger junto com o crédito: o histórico antigo não muda.
+	 */
+	@Transactional
+	public void reward(String accountId, long amount, String ref, String message,
+			com.socialcoisa.rede.coin.domain.EmissionSource source) {
 		if (amount <= 0) {
 			throw new ApiException(400, "INVALID_AMOUNT", "O valor precisa ser positivo.");
 		}
@@ -533,7 +792,7 @@ public class CoinService {
 		ensureTreasury();
 		Instant now = Instant.now(clock);
 		grant(TREASURY_ACCOUNT, -amount, CoinEntry.Kind.GENESIS_TREASURY, "reward-tesouraria:" + ref, message, now);
-		grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now);
+		grant(accountId, amount, CoinEntry.Kind.REWARD, ref, message, now, source);
 	}
 
 	/**
@@ -547,8 +806,35 @@ public class CoinService {
 			throw new ApiException(400, "INVALID_AMOUNT", "O valor da reversão precisa ser positivo.");
 		}
 		Instant now = Instant.now(clock);
-		grant(receiverId, -amount, CoinEntry.Kind.REVERSAL_OUT, originalRef + ":reversao", reason, now);
-		grant(senderId, amount, CoinEntry.Kind.REVERSAL_IN, originalRef + ":reversao", reason, now);
+		String key = CoinEntry.Kind.REVERSAL_IN.name().toLowerCase(Locale.ROOT) + ":" + originalRef;
+		boolean alreadyReversed = ledger.findByAccountIdAndRefId(senderId, originalRef)
+			.filter(e -> e.kind() == CoinEntry.Kind.REVERSAL_IN && e.idempotencyKey().equals(key))
+			.isPresent();
+		if (alreadyReversed) {
+			return;
+		}
+		// A taxa paga pelo remetente (quando houve) volta junto: o cofre devolve ao remetente.
+		// Lido do registro da taxa pela ref da transferência original — retrocompatível com as
+		// transferências anteriores à taxa (não existe registro, nada a devolver).
+		long fee = fees.event(originalRef).map(FeeStore.FeeEventView::feeMf).orElse(0L);
+		// Ordem receptor → remetente: o REVERSAL_IN do remetente é o marcador de "já revertida".
+		// Receptor sem saldo para o estorno é recusado ANTES de lançar: a reversão fica pendente
+		// para o suporte e o ledger não fica com metade do espelho.
+		CoinAccount receiver = ensureAccount(receiverId);
+		if (receiver.balance() < amount) {
+			throw new ApiException(409, "REVERSAL_NOT_POSSIBLE",
+				"Quem recebeu não tem mais saldo para devolver esta transferência; a reversão fica com o suporte.");
+		}
+		grant(receiverId, -amount, CoinEntry.Kind.REVERSAL_OUT, originalRef, reason, now);
+		grant(senderId, amount, CoinEntry.Kind.REVERSAL_IN, originalRef, reason, now);
+		if (fee > 0) {
+			ensureTreasury();
+			// Ref própria para a devolução da taxa: o marcador de "já revertida" é o
+			// REVERSAL_IN do VALOR na conta do remetente, e não pode dividir a chave com ela.
+			String feeRef = originalRef + ":taxa";
+			grant(TREASURY_ACCOUNT, -fee, CoinEntry.Kind.REVERSAL_OUT, feeRef, "Devolução da taxa", now);
+			grant(senderId, fee, CoinEntry.Kind.REVERSAL_IN, feeRef, "Devolução da taxa de transferência", now);
+		}
 	}
 
 	/** Visão de supply: total fixo do gênese, o que ficou no cofre e o que circula. */

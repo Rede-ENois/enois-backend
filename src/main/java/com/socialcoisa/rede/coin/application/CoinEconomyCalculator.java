@@ -95,17 +95,25 @@ public final class CoinEconomyCalculator {
 	}
 
 	/** O miolo da conta, compartilhado pelo passo e pelo cálculo completo. */
-	private record Core(long usage, long circulation, long effective, double scarcity, double index) {
+	record Core(long usage, long circulation, long effective, double scarcity, double index) {
 	}
 
-	private static Core core(Metrics metrics, Params params) {
+	/** O miolo exposto para os testes da regra (ex.: taxa não conta duas vezes). */
+	static Core coreOf(Metrics metrics, Params params) {
+		return core(metrics, params);
+	}
+
+	static Core core(Metrics metrics, Params params) {
 		long circulation = Math.max(0, metrics.circulation());
 		long treasury = Math.max(0, metrics.treasuryBalance());
 		long escrow = Math.max(0, metrics.escrowUsage());
 		long p2p = Math.max(0, metrics.p2pUsage());
 		long inflow = Math.max(0, metrics.treasuryInflow());
 		long issuance = Math.max(0, metrics.issuance());
-		long usage = saturatingAdd(saturatingAdd(escrow, p2p), inflow);
+		// Giro = uso (escrow + P2P bruto). O retorno ao cofre NÃO entra aqui: compra da loja e taxa
+		// já são o resultado desse mesmo uso, e a taxa P2P (FEE_IN) chegava a ser contada duas
+		// vezes — como giro e como retorno — quando veio a taxa de transferência.
+		long usage = saturatingAdd(escrow, p2p);
 		if (circulation == 0) {
 			return new Core(usage, 0, 0, 1.0, 1.0);
 		}
@@ -117,7 +125,7 @@ public final class CoinEconomyCalculator {
 
 		// P2P é circulação, não consumo — entra com peso menor. O giro total é limitado a uma volta
 		// do estoque por janela: ping-pong entre contas não pode inflar a cotação sozinho.
-		double weighted = escrow + p2p * params.p2pWeight() + inflow;
+		double weighted = escrow + p2p * params.p2pWeight();
 		double effective = Math.min(weighted, circulation * params.maxUsageRatio());
 		double target = circulation * params.targetTurnover();
 		double ratio = target <= 0 ? scarcity : (effective / target) * scarcity;

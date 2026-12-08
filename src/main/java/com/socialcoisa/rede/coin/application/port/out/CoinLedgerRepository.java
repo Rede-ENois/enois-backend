@@ -26,7 +26,29 @@ public interface CoinLedgerRepository {
 
 	Optional<CoinEntry> lastEntry(String accountId);
 
-	CoinEntry insertEntry(CoinEntry entry);
+	/** Lança uma linha NOVA; chave (conta, idempotencyKey) repetida lança {@link DuplicateEntry}. */
+	CoinEntry append(CoinEntry entry);
+
+	/** A mesma operação já foi lançada (a chave (conta, kind:ref) existia antes deste pedido). */
+	final class DuplicateEntry extends RuntimeException {
+
+		private final String accountId;
+		private final String idempotencyKey;
+
+		public DuplicateEntry(String accountId, String idempotencyKey, Throwable cause) {
+			super("chave de idempotência repetida " + accountId + "/" + idempotencyKey, cause);
+			this.accountId = accountId;
+			this.idempotencyKey = idempotencyKey;
+		}
+
+		public String accountId() {
+			return accountId;
+		}
+
+		public String idempotencyKey() {
+			return idempotencyKey;
+		}
+	}
 
 	boolean existsByKindAndRefId(com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind, String refId);
 
@@ -45,7 +67,14 @@ public interface CoinLedgerRepository {
 	/** O lançamento de uma conta por refId (a contestação fala pelo ref da transferência). */
 	Optional<CoinEntry> findByAccountIdAndRefId(String accountId, String refId);
 
+	/** O lançamento da conta com este ref e ESTE tipo (a transferência tem OUT e FEE_OUT no mesmo ref). */
+	Optional<CoinEntry> findByAccountIdAndRefIdAndKind(String accountId, String refId,
+		com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind);
+
 	/** O outro lado da transferência: o lançamento de um ref em qualquer conta. */
+	/** O lançamento gravado com esta chave de idempotência (retry de um pedido já commitado). */
+	Optional<CoinEntry> findByIdempotencyKey(String accountId, String idempotencyKey);
+
 	Optional<CoinEntry> findByRefIdAndKind(String refId, com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind);
 
 	java.util.List<CoinAccount> allAccounts();

@@ -50,7 +50,7 @@ class CoinDisputeFlowTests {
 		var scammer = auth("disp_scammer");
 		var contestador = auth("disp_contestador");
 
-		// Carteiras (105.000 mf cada) e uma transferência de 20.000 (20 faíscas).
+		// Carteiras (103.000 mf cada: 100 do airdrop + 3 da presença) e uma transferência de 20.000 (20 faíscas).
 		openWallet(victim.token());
 		openWallet(scammer.token());
 		openWallet(contestador.token());
@@ -59,7 +59,7 @@ class CoinDisputeFlowTests {
 				.header("Idempotency-Key", "disp-p2p-1")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of(
-					"toUsername", "disp-scammer", "amount", 20_000, "message", "compro o jogo"))))
+					"toUsername", "disp-scammer", "amount", 10_000, "message", "compro o jogo"))))
 			.andExpect(status().isOk())
 			.andReturn();
 		String ref = objectMapper.readTree(transfer.getResponse().getContentAsString())
@@ -104,15 +104,35 @@ class CoinDisputeFlowTests {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[?(@.id == '" + disputeId + "')].state").value("OPEN"));
 
-		// VERDADEIRA: reverte (vítima 85.000 -> 105.000; golpista 125.000 -> 105.000) e restringe o golpista.
+		// VERDADEIRA: reverte (vítima 95.000 -> 105.000; golpista 115.000 -> 105.000) e restringe o golpista.
+		// Valor dentro da franquia mensal: sem taxa, a conta fecha só com o valor.
 		mockMvc.perform(post("/admin/carteira/disputas/" + disputeId + "/deferir")
 				.header("X-Session-Token", adminToken)
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("note", "golpe confirmado"))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.state").value("UPHELD"));
-		balance(victim.token(), 105_000);
-		balance(scammer.token(), 105_000);
+		balance(victim.token(), 103_000);
+		balance(scammer.token(), 103_000);
+
+		// DECIDIR DE NOVO não reverte de novo (nem aplica a sanção de novo): a decisão exige OPEN.
+		mockMvc.perform(post("/admin/carteira/disputas/" + disputeId + "/deferir")
+				.header("X-Session-Token", adminToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "duplo clique"))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("DISPUTE_ALREADY_DECIDED"));
+		mockMvc.perform(post("/admin/carteira/disputas/" + disputeId + "/rejeitar")
+				.header("X-Session-Token", adminToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "decisão invertida"))))
+			.andExpect(status().isConflict());
+		balance(victim.token(), 103_000);
+		balance(scammer.token(), 103_000);
+		// A fila da moderação não mostra mais a disputa decidida.
+		mockMvc.perform(get("/admin/carteira/disputas?limit=30").header("X-Session-Token", adminToken))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == '" + disputeId + "')]").isEmpty());
 		// A sanção da denúncia vinculada caiu no golpista (a conta dele fica restrita).
 		mockMvc.perform(get("/me/sanctions").header("X-Session-Token", scammer.token()))
 			.andExpect(status().isOk());
@@ -144,6 +164,16 @@ class CoinDisputeFlowTests {
 			.andExpect(jsonPath("$.state").value("REJECTED"));
 		mockMvc.perform(get("/me/sanctions").header("X-Session-Token", contestador.token()))
 			.andExpect(status().isOk());
+	}
+
+	@Test
+	void decisaoDeContestacaoInexistenteDa404() throws Exception {
+		String adminToken = adminToken();
+		mockMvc.perform(post("/admin/carteira/disputas/cdisp_nao_existe/deferir")
+				.header("X-Session-Token", adminToken)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+			.andExpect(status().isNotFound());
 	}
 
 	private void openWallet(String token) throws Exception {

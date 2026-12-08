@@ -72,35 +72,41 @@ novaCotação   = clamp(cotaçãoAtual × (1 + variação), min, max)
 - **Teto de giro por janela** limita ping-pong entre contas (lavagem) a uma volta do estoque.
 - **Escassez**: cofre cheio ⇒ fator 1×; cofre vazio ⇒ 1× + `scarcity-weight` (padrão 1,5×).
 
-## Emissão automática escalada
+## Emissão automática: valor fixo em faíscas
 
-Os valores-base continuam definidos na cotação inicial (100 faíscas = R$ 1,00). Na hora de pagar,
-`CoinService.scaledReward(base)` converte para a cotação vigente **preservando o valor em reais**:
+A emissão automática (presença, sequência, jogos, ajuda, bônus de microprojeto) tem valor **fixo
+em faíscas**. A cotação da faísca **não** entra nessa conta: subir ou cair a cotação não infla nem
+encolhe recompensa que a plataforma decide pagar pelo comportamento. Valores vigentes:
 
-```
-faíscas = base × 10.000 / cotaçãoAtualEmMicros     (mínimo 1 milésimo, piso de 0,1 centavo)
-```
+| Emissão | Valor |
+| --- | --- |
+| Presença diária | 3 faíscas |
+| Bônus de sequência (dia 7, 14, 21…) | 3 faíscas (somadas à presença) |
+| Jogo diário (qualquer posição) | 1 faísca |
+| Resposta aceita numa dúvida | 20 faíscas |
+| Bônus de microprojeto concluído (até 3/mês) | 200 faíscas |
 
-- Faísca subiu → a pessoa recebe **menos faíscas** pelo mesmo valor.
-- Faísca caiu → recebe **mais faíscas** pelo mesmo valor.
-- Escala: presença diária (5), bônus de sequência (25), prêmios dos jogos diários (10/5/3/1),
-  bônus de microprojeto (200) e ajuda (20).
+Recompensas já pagas nunca são recalculadas: mudar um valor vale só para as próximas. A conversão
+`CoinService.scaledReward(base)` continua existindo só para preço **definido em reais** (serviço
+pago), não para emissão automática.
+
 - Reação recebida não paga mais faísca (#330): pagar por popularidade incentiva caça a curtidas,
   e a Énóis não é um mercado de atenção. O que se recompensa é ajudar. As entradas antigas
   (`reacoes:*`) continuam no ledger como histórico.
 
 ### Jogos diários
 
-Prizes of the daily games (10/5/3/1 by rank) go only to accounts with a verified identity that are
-past the new-account window (7 days) when the challenge day starts, the same window as the accepted
-answer reward below and the sending cap. Runs flagged as faster than a person can play are left out
-of the ranking. Details in [`MODULES.md`](MODULES.md#25-dailygames-jogos-diários).
+Cada posição do jogo diário paga **1 faísca**: jogar é diversão, não fonte de renda. Os prêmios só
+vão para contas com identidade verificada e fora da janela de conta nova (7 dias) no início do dia
+do desafio, o mesmo critério da resposta aceita e do teto de envio. Partidas marcadas como mais
+rápidas do que uma pessoa consegue jogar ficam fora do ranking. Detalhes em
+[`MODULES.md`](MODULES.md#25-dailygames-jogos-diários).
 
 ### Ajuda: resposta aceita numa dúvida
 
 A recompensa vai para quem **ajudou**, não para o que ficou popular. Quando quem perguntou aceita
 uma resposta (`POST /api/feed/posts/{postId}/accepted-answer`), quem respondeu recebe
-`scaledReward(20)` (`QuestionAnswerService.HELP_REWARD`) com ref `resposta:{postId}`:
+20 faíscas fixas (`QuestionAnswerService.HELP_REWARD`) com ref `resposta:{postId}`:
 
 - **Uma vez por dúvida, para sempre.** Trocar a resposta aceita (ou desfazer e aceitar de novo) não
   paga outra vez, nem para outra pessoa: não há como girar a torneira alternando a escolha.
@@ -117,7 +123,7 @@ não emissão recorrente.
 
 ## Presença diária e sequência
 
-A presença do dia (5 faíscas, escaladas) é paga na **primeira ação real do dia**, não só ao abrir a
+A presença do dia (3 faíscas fixas, separada do RBU) é paga na **primeira ação real do dia**, não só ao abrir a
 carteira. Contam: publicar um post (direto, no blog ou agendar), comentar, reagir a post ou
 comentário, terminar um jogo diário (vitória, derrota ou fim de partida), enviar mensagem (inclusive
 resposta citando outra), reagir a mensagem, entrar numa comunidade ou grupo (inclusive pedir entrada)
@@ -145,7 +151,7 @@ pessoa agiu, e a quarentena é revisão posterior, não punição; quem tem san�
   próxima ação: a sequência continua e o dia congelado não soma. Faltar uma segunda vez na mesma
   semana, ou dois dias seguidos, zera a sequência. Tudo é aplicado de forma preguiçosa, sem job.
 - **Bônus de sequência:** a cada 7 dias seguidos (dia 7, 14, 21...) a presença paga também o bônus
-  (25, escalado); nos outros dias, só a presença. O múltiplo de 7 é contado sobre a sequência
+  (3 faíscas fixas, dia 7 fecha com 6); nos outros dias, só a presença. O múltiplo de 7 é contado sobre a sequência
   guardada (`current_days`): o dia congelado não soma, então o descanso adia o bônus em um dia e
   nunca o paga duas vezes. Sequência zerada recomeça a contagem.
 - **Quem já tinha presença:** sem backfill. Na primeira ação (ou leitura) depois do deploy, a
@@ -188,3 +194,173 @@ emissão, circulação, saldo do cofre, escassez, índice, a cotação sugerida,
 a próxima avaliação e `publicavelAgora` — sem publicar nada. `POST /admin/carteira/economia/recalcular`
 (admin) roda o cálculo na hora e publica só se o período fechou e o valor mudou. O worker loga
 `coin_economy quote_micros=...` quando publica.
+---
+
+# A economia de 2026-12: renda básica, taxa de envio e recompensa por contribuição
+
+Esta iteração separou três coisas que antes ficavam misturadas: **renda** (RBU), **circulação**
+(taxa de envio) e **recompensa por contribuição** (RPA). Os três usam o MESMO ledger
+(`coin_entries`); não existe segundo ledger, saldo paralelo nem conta escondida.
+
+## Princípios (valem para todo o módulo)
+
+- **1 faísca = 1.000 fagulhas.** Todo valor financeiro é inteiro em milésimos (mf). Nada de float.
+- **O ledger é a fonte da verdade.** Saldo de conta é um snapshot reconciliável
+  (`CoinService.reconcile()` / `supply().coerente()`); testes conferem em todos os fluxos.
+- **Toda operação financeira é atômica, idempotente e auditável.** A chave de idempotência é
+  `kind:ref` no ledger; pagamentos repetidos não existem, nem em retentativa nem em concorrência.
+- **Emissão automática é FIXA em faíscas.** A cotação NÃO multiplica recompensa; ela só define
+  quanto vale a faísca na tela. O que já foi pago nunca é recalculado.
+- **Rede social gratuita.** Nenhum recurso social (ver, postar, conversar, comunidade) depende de
+  saldo ou de ter recebido RBU.
+- **Sem dependência de dinheiro real.** Nada aqui compra ou vende faísca.
+- **Saldo nunca é comprometido:** uma operação que falha não deixa crédito nem débito parcial.
+
+## Rendimento básico universal (RBU)
+
+| Item | Valor |
+|---|---|
+| Valor diário | **3 faíscas** (`RbuPolicy.DEFAULT_DAILY_MF = 3_000` mf) |
+| Direito | toda conta verificada, **todo dia**, use ou não a plataforma |
+| Elegibilidade | conta verificada e com pelo menos 2 dias (`rede.coin.rbu.min-account-age-days`); sem sanção ativa; não excluída. Suspensão pausa o crédito e não confisco saldo; reativada, volta a receber do dia seguinte |
+| Fuso | `America/Sao_Paulo` (o dia vira às 00:00 de São Paulo) |
+| Orçamento | 10.000.000 faíscas/mês (`RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF`), ajustável pelo admin |
+| Reserva | `coin_rbu_reserva` (o valor sai do cofre para a reserva e é pago de lá) |
+
+- **Um pagamento por (usuário, dia)** — garantido por chave única em `coin_rbu_credits`
+  `(user_id, rbu_day)` e pelo ref `rbu:<usuário>:<dia>` no ledger. Rodar o fechamento de novo não
+  paga de novo.
+- **Independência de login e atividade:** o fechamento do dia paga todos os elegíveis, não só quem
+  apareceu. Dias pendentes (queda, orçamento insuficiente) são recuperados nos 90 dias seguintes
+  assim que houver orçamento.
+- **Orçamento insuficiente não paga pela metade:** o dia inteiro é recusado, a falta fica registrada
+  em `coin_rbu_cycles.missing_mf` e o ciclo fica pendente; o admin vê no painel
+  (`GET /admin/carteira/rbu`).
+- **API da pessoa:** `GET /carteira/rbu` (valor do dia, direito, próximo pagamento, recibos dos
+  últimos 90 dias). **Admin:** `GET /admin/carteira/rbu`, `GET /admin/carteira/rbu/preview`,
+  `POST /admin/carteira/rbu/fechar?dia=`, `POST /admin/carteira/rbu/executar` (recuperação) e
+  `POST /admin/carteira/rbu/politica` (nova revisão do valor/orçamento, com histórico).
+- **Independência do RPA:** RBU e RPA têm reservas e orçamentos SEPARADOS. O RPA nunca consome o
+  orçamento do RBU, nem o contrário.
+- **Independência da presença e da sequência:** o RBU NÃO soma o bônus de sequência. Presença
+  (3 faíscas na primeira ação real do dia) e sequência (+3 nos dias 7, 14, 21…) são passivos
+  separados, com refs próprios (`presenca:<dia>`, `sequencia:<dia>`), pagos só a quem agiu no dia;
+  não há lançamento em comum nem pagamento duplo (o ref do RBU é `rbu:<usuário>:<dia>`).
+
+## Recompensa por atividade (RPA)
+
+Programa semanal de títulos para contribuições avaliadas por qualidade — **nunca** por curtida,
+visualização ou volume.
+
+| Item | Valor |
+|---|---|
+| Ciclo | semanal: os 7 dias anteriores à meia-noite de hoje (São Paulo); calculado domingo 00:10 |
+| Orçamento do ciclo | **200 faíscas** (`RpaParams.DEFAULT_CYCLE_BUDGET_MF`), ajustável |
+| Título base | 10 faíscas (score neutro 50, peso 1, sem concorrência) |
+| Piso de score | 40 (0–100) |
+| Teto por pessoa | POR domínio (publicações 3, comentários 2, perguntas 2, comunidades 1, microprojetos 2, mentorias 2, moderação 3) — não existe teto universal de três |
+| Reserva | `coin_rpa_reserva` |
+| API da pessoa | `GET /carteira/rpa` (títulos pagos E recusados, com o motivo), `GET /carteira/rpa/criterios` |
+| API do admin | `GET /admin/carteira/rpa`, `POST /admin/carteira/rpa/parametros`, `POST /admin/carteira/rpa/ciclos/{ciclo}/calcular`, `POST /admin/carteira/rpa/ciclos/{ciclo}/fechar`, `GET /admin/carteira/rpa/usuarios/{userId}`, `POST /admin/carteira/rpa/revisao` |
+
+**Domínios e como cada um pontua** (cada domínio é um avaliador `RpaDomainEvaluator`; adicionar
+categoria = adicionar um componente, o núcleo não muda):
+
+| Domínio | Pontuação (0–100) |
+|---|---|
+| Publicações | pessoas reais que comentaram DEPOIS do post (até 60) + profundidade do texto/tipo (até 40); comentários do próprio autor valem pouco; curtidas, quase nada |
+| Comentários | conteúdo + resposta a outra pessoa + reciprocidade + conversa que gerou (outras pessoas no post) |
+| Perguntas | pergunta com resposta aceita e resolvida no período |
+| Comunidades | criação que reuniu outras pessoas, com descrição e assunto |
+| Microprojetos | entrega concluída (quem entregou recebe) |
+| Mentorias | sessão COMPLETED (o mentor recebe) |
+| Moderação | denúncias revisadas no período; quem está sob sanção no período não recebe |
+
+**Seleção** (`RpaSelection`, funções puras e testadas sem banco): orçamento dividido por pesos;
+cada domínio paga a própria fila em ordem de score; preço = base × qualidade × concorrência (teto
+3×), nunca acima da base por título; o que não coube disputa, em ordem GLOBAL de score, o que
+sobrou de qualquer domínio; **nunca se gasta além do orçamento do ciclo**; o que não é pago volta
+à tesouraria no fechamento (`rpa-sobra:<ciclo>`).
+
+**Segurança e anti-abuso** (`RpaRisk`): auto-interação (a contribuição conversa com a própria
+conta), ping-pong (duas contas que só conversam entre si, 3+ interações), domínio fabricado (a
+maioria do que compõe o título vem de uma conta), volume em bloco (6+ contribuições da mesma conta
+em 10 minutos — registrado), conta em 5+ domínios no mesmo ciclo. Nada disso bloqueia conta: cada
+decisão fica REGISTRADA (paga ou recusada, com score, justificativa e sinais) e o admin revisa
+(`KEEP` mantém; `COMPENSATE` registra a decisão de compensar — o ledger não é reescrito).
+
+**Idempotência:** o ref do título é `rpa:<ciclo>:<domínio>:<origem>`. A mesma contribuição nunca é
+paga duas vezes, nem recalculando o ciclo.
+
+## Taxa de envio (transferência P2P)
+
+| Item | Valor |
+|---|---|
+| Quem paga | o **remetente**; o destinatário recebe o valor cheio |
+| Alíquota | **2%** (`FeePolicy.DEFAULT_FEE_BPS = 200`) |
+| Incide sobre | o valor **que excede** a franquia mensal |
+| Franquia | **300 faíscas por mês-calendário** (São Paulo), acumulada entre envios |
+| Isenções | gorjeta até 10 faíscas (não consome franquia); RBU, RPA e escrow de mentoria não pagam |
+| Arredondamento | inteiro para baixo; abaixo de 1 fagulha não cobra (nem inventa taxa mínima) |
+| Estorno | reversão lança `REVERSAL_IN`/`REVERSAL_OUT`; o histórico original NUNCA é apagado |
+
+Prévia antes de confirmar: `GET /carteira/transferencias/taxa?valor=<mf>&gorjeta=<bool>` devolve
+valor, taxa, `totalDebitado`, `valorRecebido`, isenção, motivo e franquia restante. A resposta do
+envio (`POST /carteira/transferencias`) traz os mesmos campos. Cada decisão é registrada em
+`coin_fee_events` (e a soma das taxas registradas casa com `FEE_IN` da conta de taxas).
+
+## Marketplace
+
+Marketplace da comunidade e cosméticos não mudaram de regra: compra com faísca existente, comissão
+da plataforma vai para o cofre; nada emite faísca por compra.
+
+## Migrações
+
+`V396__economy_integrity.sql` e `V397__economy_rbu_fee_rpa.sql` criam só estruturas novas
+(`coin_rbu_*`, `coin_fee_*`, `coin_rpa_*`, origens de emissão). **Nenhum saldo, lançamento ou
+histórico é reescrito.** Backfills são idempotentes (os parâmetros iniciais são gravados só se não
+existirem).
+
+## Simulação e custo projetado
+
+`faiscas-economia/simulador_rpa.py` (no workspace de planejamento, fora do repositório) reflete os
+parâmetros acima e uma conta por pessoa. Ele confere a identidade contábil todo dia (Σ saldos +
+cofre + reservas = gênese) e reproduz a regra do distribuidor: **dia inteiro ou nada**, pendente
+quando o orçamento do mês ou o lastro do cofre não cobrem todo o dia.
+
+O custo do RBU é fixo por pessoa e independe da base:
+
+    emissão do dia = elegíveis do dia × 3 faíscas
+    emissão por pessoa/ano = 365 × 3 = 1.095 faíscas (primeiro crédito após 2 dias de conta)
+
+| Base | RBU devido no ano (faíscas) | RBU por pessoa/ano |
+|---|---|---|
+| 1.000 | até ~1.046.000 | ~1.046 |
+| 5.000 | até ~5.228.000 | ~1.046 |
+| 10.000 | até ~10.455.000 | ~1.046 |
+| 50.000 | até ~52.275.000 | ~1.046 |
+| crescimento 1.000 → 2.000 | ~1.546.000 | entrada ao longo do ano |
+
+O valor devido só cai quando a base entra ao longo do ano (crescimento): cada pessoa conta a
+partir do dia em que cumpre a idade mínima.
+
+**Sustentabilidade.** O limite não é o orçamento mensal (10.000.000 faíscas cobrem ~111 mil pessoas
+a 3 faíscas/dia), é o LASTRO da gênese: **~440 faíscas por pessoa** no primeiro ano (100 do airdrop
+de abertura + ~340 de RBU). Com a gênese atual de 2.000.000 faíscas, o cofre atende ~4,5 mil
+pessoas por um ano; o restante do direito fica **pendente e registrado** (`INSUFFICIENT`, no painel
+do admin), nunca pago pela metade nem reduzido por pessoa. Cenários no simulador
+(`--saldo-inicial <faíscas>`):
+
+| Gênese | 1.000 pessoas | 5.000 pessoas | 10.000 pessoas |
+|---|---|---|---|
+| 2.000.000 | RBU pago 322.530; pendente 723.000 | pago 105.021; pendente 5.122.509 | pago 66.012; pendente 10.389.018 |
+| 4.000.000 | pago 727.530; pendente 318.000 | pendente 4.830.000 | pendente 10.245.009 |
+| 10.000.000 | RBU integral; autonomia ~11,5 meses | pendente 3.630.000 | pendente 9.270.000 |
+| 20.000.000 | RBU integral; autonomia ~37,6 meses | pendente 1.635.000 | pendente 7.290.000 |
+| 40.000.000 | RBU integral; autonomia ~90 meses | RBU integral; autonomia ~6,2 meses | pendente 3.330.000 |
+
+A leitura: **3 faíscas/dia é sustentável só enquanto o cofre tiver ~440 faíscas por pessoa
+elegível no ano.** Expandir a base sem ampliar o lastro (ou sem reduzir o direito) transforma o
+RBU em uma dívida pendente, que o código registra mas não paga. A decisão de ampliar a gênese,
+reduzir o valor ou pôr um teto de contas é de produto; o código não reduz o valor por pessoa em
+nenhum cenário.

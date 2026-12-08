@@ -190,7 +190,7 @@ class CosmeticsFlowTests {
 			.andExpect(jsonPath("$.code").value("ALREADY_OWNED"));
                 mockMvc.perform(get("/carteira").header("X-Session-Token", buyer.token()))
                         .andExpect(status().isOk())
-                        .andExpect(jsonPath("$.balance").value("moldura-aurora".equals(frame) ? 100_000 : 95_000));
+                        .andExpect(jsonPath("$.balance").value("moldura-aurora".equals(frame) ? 98_000 : 93_000));
                 mockMvc.perform(post("/loja/" + frame + "/equipar").header("X-Session-Token", buyer.token())).andExpect(status().isOk());
 		mockMvc.perform(get("/loja").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk())
@@ -216,7 +216,7 @@ class CosmeticsFlowTests {
 		var buyer = auth("frame_prisma_replaced");
 		mockMvc.perform(get("/carteira").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(105_000));
+			.andExpect(jsonPath("$.balance").value(103_000));
 		mockMvc.perform(post("/loja/moldura-prisma/comprar").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"));
@@ -225,7 +225,7 @@ class CosmeticsFlowTests {
 			.andExpect(jsonPath("$.code").value("ITEM_NOT_FOUND"));
 		mockMvc.perform(get("/carteira").header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.balance").value(105_000));
+			.andExpect(jsonPath("$.balance").value(103_000));
 	}
 
 	private TestAuthHelper.AuthSession auth(String name) throws Exception {

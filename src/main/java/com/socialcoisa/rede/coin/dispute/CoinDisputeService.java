@@ -75,7 +75,7 @@ public class CoinDisputeService {
 			throw new ApiException(400, "CONTESTATION_DETAILS_REQUIRED",
 				"Explica o que aconteceu em pelo menos 20 caracteres.");
 		}
-		CoinEntry transfer = ledger.findByAccountIdAndRefId(senderId, entryRef)
+		CoinEntry transfer = ledger.findByAccountIdAndRefIdAndKind(senderId, entryRef, CoinEntry.Kind.TRANSFER_OUT)
 			.filter(e -> e.kind() == CoinEntry.Kind.TRANSFER_OUT)
 			.orElseThrow(() -> new ApiException(404, "TRANSFER_NOT_FOUND",
 				"Transferência não encontrada nessa conta."));
@@ -104,6 +104,9 @@ public class CoinDisputeService {
 	public CoinDispute uphold(String disputeId, String reviewerId, String note) {
 		CoinDispute dispute = pending(disputeId);
 		Instant now = Instant.now(clock);
+		// O ref da reversão é o DA TRANSFERÊNCIA, não o da disputa: é dele que a taxa paga volta
+		// junto. Duas decisões sobre a mesma transferência continuam barradas antes (a violação da
+		// regra "uma contestação por transferência" derruba a segunda transação inteira).
 		coins.reverseTransfer(dispute.receiverId(), dispute.senderId(), dispute.amount(), dispute.entryRef(),
 			"Reversão por contestação aceita (" + dispute.id() + ")");
 		CoinDispute saved = disputes.save(dispute.uphold(reviewerId, note, now));
@@ -152,9 +155,15 @@ public class CoinDisputeService {
 		return view;
 	}
 
+	/**
+	 * A contestação para decidir: travada (FOR UPDATE) e obrigatoriamente OPEN. O lock serializa
+	 * dois deferires simultâneos; o estado OPEN garante que deferir depois de rejeitar (ou
+	 * rejeitar duas vezes) recusa com 409 em vez de reverter duas vezes a transferência.
+	 */
 	private CoinDispute pending(String id) {
-		return disputes.findById(id)
-			.orElseThrow(() -> new ApiException(404, "DISPUTE_NOT_FOUND", "Contestação não encontrada."));
+		return disputes.lockById(id)
+			.orElseThrow(() -> new ApiException(404, "DISPUTE_NOT_FOUND", "Contestação não encontrada."))
+			.requireOpen();
 	}
 
 	/** O receptor da transferência: quem recebeu o TRANSFER_IN com o MESMO ref. */
