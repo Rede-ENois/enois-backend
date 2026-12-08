@@ -3,6 +3,10 @@ package com.socialcoisa.rede.eroleplay.domain;
 import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
+
+import com.socialcoisa.rede.shared.text.SlugText;
+import com.socialcoisa.rede.shared.text.TextNormalizer;
 
 /**
  * O endereço da campanha a partir do nome.
@@ -23,6 +27,8 @@ public final class CampaignSlug {
 	 */
 	private static final Set<String> RESERVED = Set.of("mine");
 
+	private static final Pattern NOT_SLUG = Pattern.compile("[^a-z0-9]+");
+
 	private CampaignSlug() {
 	}
 
@@ -32,16 +38,15 @@ public final class CampaignSlug {
 	}
 
 	public static String from(String name) {
-		String slug = Normalizer.normalize(name == null ? "" : name, Normalizer.Form.NFD)
-			.replaceAll("\\p{M}+", "")
-			.toLowerCase(Locale.ROOT)
-			.replaceAll("[^a-z0-9]+", "-")
-			.replaceAll("(^-|-$)", "");
+		String slug = TextNormalizer.withoutMarks(
+				Normalizer.normalize(name == null ? "" : name, Normalizer.Form.NFD).toLowerCase(Locale.ROOT))
+			.replaceAll(NOT_SLUG.pattern(), "-");
+		slug = SlugText.trimTrailingDashes(slug.startsWith("-") ? slug.substring(1) : slug);
 		if (slug.isEmpty()) {
 			return FALLBACK;
 		}
 		if (slug.length() > MAX_LENGTH) {
-			slug = slug.substring(0, MAX_LENGTH).replaceAll("-+$", "");
+			slug = SlugText.trimTrailingDashes(slug.substring(0, MAX_LENGTH));
 		}
 		return slug;
 	}

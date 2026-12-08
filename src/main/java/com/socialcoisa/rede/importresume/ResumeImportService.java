@@ -15,6 +15,7 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.socialcoisa.rede.importlinkedin.LinkedinImportService;
+import com.socialcoisa.rede.shared.text.TextNormalizer;
 import com.socialcoisa.rede.shared.web.ApiException;
 
 /**
@@ -34,6 +35,8 @@ import com.socialcoisa.rede.shared.web.ApiException;
  */
 @Service
 public class ResumeImportService {
+	/** Primeiro endereco da secao (mesmo formato de antes; compilado uma vez). */
+	private static final java.util.regex.Pattern LINK = java.util.regex.Pattern.compile("https?://\\S+");
 
 	private static final int MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -213,11 +216,9 @@ public class ResumeImportService {
 	}
 
 	private boolean looksLike(String label, String... keys) {
-		String normalized = java.text.Normalizer.normalize(label, java.text.Normalizer.Form.NFD)
-			.replaceAll("\\p{M}", "");
+		String normalized = TextNormalizer.withoutMarks(label);
 		for (String key : keys) {
-			String normalizedKey = java.text.Normalizer.normalize(key, java.text.Normalizer.Form.NFD)
-				.replaceAll("\\p{M}", "");
+			String normalizedKey = TextNormalizer.withoutMarks(key);
 			if (normalized.contains(normalizedKey)) {
 				return true;
 			}
@@ -242,7 +243,7 @@ public class ResumeImportService {
 				break;
 			}
 		}
-		var link = java.util.regex.Pattern.compile("https?://\\S+").matcher(text);
+		var link = LINK.matcher(text);
 		String fallback = null;
 		while (link.find()) {
 			String url = link.group().replaceAll("[.,;\\)]+$", "");
