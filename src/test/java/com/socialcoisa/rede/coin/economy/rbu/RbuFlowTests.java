@@ -176,6 +176,7 @@ class RbuFlowTests {
 		// A falta fica registrada, com o valor que faltou.
 		assertThat(jdbc.queryForObject("select missing_mf from coin_rbu_cycles where rbu_day = ?", Long.class,
 			clock.today().toString())).isPositive();
+		devolvePoliticaDaSuite();
 	}
 
 	@Test
@@ -267,6 +268,18 @@ class RbuFlowTests {
 	}
 
 	// ------------------------------------------------------------------ apoio
+
+	/**
+	 * Tira a revisão que o teste de orçamento publicou. Ela nasce com `effective_at` AGORA (a coluna é
+	 * timestamp sem fração, então entre duas revisões do mesmo segundo o "revision desc" não decide) e,
+	 * depois que a revisão inicial entrou, ficava vigente como "a mais nova". Deixada para trás, o
+	 * próximo teste que fecha o dia falha com INSUFFICIENT — foi o que aconteceu no pedido para a main.
+	 */
+	private void devolvePoliticaDaSuite() {
+		jdbc.update("delete from coin_rbu_policy where revision > 0");
+		assertThat(jdbc.queryForObject("select count(*) from coin_rbu_policy where revision > 0", Integer.class))
+			.isZero();
+	}
 
 	private Map<String, Object> closeHoje(TestAuthHelper.AuthSession admin) throws Exception {
 		MvcResult result = fecharDia(admin, clock.today());
