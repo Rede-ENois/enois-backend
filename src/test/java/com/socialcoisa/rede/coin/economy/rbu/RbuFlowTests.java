@@ -64,6 +64,9 @@ class RbuFlowTests {
 	private RbuDistributor distributor;
 
 	@Autowired
+	private RbuStore rbuStore;
+
+	@Autowired
 	private CoinService coins;
 
 	@Autowired
@@ -200,6 +203,26 @@ class RbuFlowTests {
 		assertThat(lancamentos(a.userId(), "rbu:" + a.userId() + ":" + dia)).isEqualTo(1);
 		assertThat(jdbc.queryForObject("select state from coin_rbu_cycles where rbu_day = ?", String.class,
 			dia.toString())).isEqualTo("DONE");
+		coins.reconcile();
+		assertThat(coins.supply().coerente()).isTrue();
+	}
+
+	@Test
+	void faltaRegistradaNaoDesfazUmDiaQueJaFoiPago() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		LocalDate dia = clock.today();
+		closeHoje(admin);
+		assertThat(creditos(a.userId(), dia)).isEqualTo(1);
+		// Uma execução que leu o ciclo antes do pagamento (INSUFFICIENT, sem orçamento) tenta gravar
+		// a falta depois. O dia já foi pago: o ciclo e os créditos continuam como estavam.
+		long faltou = 17_000;
+		rbuStore.registraFalta(dia, 6, faltou);
+		assertThat(jdbc.queryForObject("select state from coin_rbu_cycles where rbu_day = ?", String.class,
+			dia.toString())).isEqualTo("DONE");
+		assertThat(jdbc.queryForObject("select missing_mf from coin_rbu_cycles where rbu_day = ?", Long.class,
+			dia.toString())).isZero();
+		assertThat(creditos(a.userId(), dia)).isEqualTo(1);
 		coins.reconcile();
 		assertThat(coins.supply().coerente()).isTrue();
 	}

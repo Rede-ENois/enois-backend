@@ -162,9 +162,12 @@ public class RbuDistributor {
 			cursor = page.get(page.size() - 1).id();
 		}
 
-		// Dia inteiro ou nada: o orçamento tem que cobrir TODOS os que faltam pagar neste dia.
+		// Dia inteiro ou nada: o orçamento tem que cobrir TODOS os que faltam pagar neste dia. A falta
+		// só se registra se o ciclo não existe ou já estava INSUFFICIENT: uma execução concorrente que
+		// reivindicou o ciclo (RUNNING) pode já estar pagando, e o orçamento lido antes do primeiro
+		// crédito dela não diz mais nada — `finish` também não desfaz um DONE.
 		long needed = amountPerUser * planned.size();
-		if (needed > remainingBudget && (existing == null || existing.state() != RbuCycle.State.RUNNING)) {
+		if (needed > remainingBudget && (existing == null || existing.state() == RbuCycle.State.INSUFFICIENT)) {
 			registerInsufficient(day, policy, planned.size(), needed - Math.max(0, remainingBudget), now);
 			return new DayOutcome(day.toString(), false, RbuCycle.State.INSUFFICIENT, planned.size(), 0,
 				planned.size(), reasons);
@@ -229,6 +232,17 @@ public class RbuDistributor {
 			}
 		}
 		store.finish(closing.done(totalPaid, waived, amountPerUser * totalPaid, clock.now()));
+		if (store.done(day) && waived > 0) {
+			// O DONE gravado é de outra execução (a nossa chegou depois): a sobra que ela esperava
+			// continua reservada, então devolvemos o que ela não pagou pelo mesmo motivo.
+			long unusedMf = amountPerUser * waived;
+			try {
+				coins.release(RbuPolicy.RESERVE_ACCOUNT, unusedMf, "rbu-liberacao:" + day);
+			}
+			catch (RuntimeException releaseFailed) {
+				LOG.warn("rbu_release_failed day={} unused_mf={} error={}", day, unusedMf, releaseFailed.toString());
+			}
+		}
 		LOG.info("rbu_day_closed day={} eligible={} paid={} waived={} paid_mf={}", day, planned.size(), totalPaid,
 			waived, amountPerUser * totalPaid);
 		return new DayOutcome(day.toString(), true, RbuCycle.State.DONE, planned.size(), totalPaid, waived, reasons);
@@ -286,7 +300,7 @@ public class RbuDistributor {
 			now).insufficient(missing, "Orçamento do mês insuficiente para " + eligible + " pessoas: faltam "
 				+ RbuStore.faiscas(missing) + " faíscas. Nada foi pago; o dia fica pendente.", now);
 		if (store.claimCycle(day, eligible, policy.dailyMf(), missing, policy.id(), now)
-				|| store.cycle(day).map(c -> c.state() == RbuCycle.State.RUNNING).orElse(false)) {
+				|| store.cycle(day).map(c -> c.state() == RbuCycle.State.INSUFFICIENT).orElse(false)) {
 			store.finish(insufficient);
 		}
 		LOG.error("rbu_insufficient day={} eligible={} missing_mf={} budget_mf={}", day, eligible, missing,
