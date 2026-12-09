@@ -38,13 +38,13 @@ class StorageLifecycleTests {
 	private static final Instant NOW = Instant.parse("2026-11-18T12:00:00Z");
 
 	private StorageCatalogRepository catalog;
-	private StorageCatalogService cota;
+	private StorageOwnerQuota cota;
 	private StorageLifecycle lifecycle;
 
 	@BeforeEach
 	void setUp() {
 		catalog = mock(StorageCatalogRepository.class);
-		cota = mock(StorageCatalogService.class);
+		cota = mock(StorageOwnerQuota.class);
 		// A política lida pelo ciclo de vida vem do serviço de versões, sobre o mesmo catálogo.
 		lifecycle = new StorageLifecycle(catalog, mock(AuditTrail.class),
 			Clock.fixed(NOW, ZoneOffset.UTC), cota,
@@ -150,7 +150,7 @@ class StorageLifecycleTests {
 
 		lifecycle.run(false);
 
-		verify(cota).esquecerUsoDoParticipante("user");
+		verify(cota).esquecer("user");
 	}
 
 	/** {@code dryRun} relata sem gravar: é a primeira coisa que um operador faz num incidente. */

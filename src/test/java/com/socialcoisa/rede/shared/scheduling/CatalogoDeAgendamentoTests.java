@@ -38,10 +38,10 @@ class CatalogoDeAgendamentoTests {
 	private static final Pattern METODO = Pattern.compile("(?:void|int|long|boolean|String)\\s+(\\w+)\\s*\\(");
 
 	@Test
-	void o_codigo_tem_76_agendamentos_em_67_classes() throws IOException {
+	void o_codigo_tem_80_agendamentos_em_71_classes() throws IOException {
 		List<Job> jobs = varrer();
-		assertThat(jobs).as("métodos anotados em src/main").hasSize(76);
-		assertThat(jobs.stream().map(Job::classe).distinct().count()).as("classes donas").isEqualTo(67);
+		assertThat(jobs).as("métodos anotados em src/main").hasSize(80);
+		assertThat(jobs.stream().map(Job::classe).distinct().count()).as("classes donas").isEqualTo(71);
 	}
 
 	@Test
@@ -64,16 +64,17 @@ class CatalogoDeAgendamentoTests {
 	}
 
 	@Test
-	void a_contagem_por_pool_e_15_entrega_10_moderacao_e_51_manutencao() throws IOException {
+	void a_contagem_por_pool_e_15_entrega_10_moderacao_e_55_manutencao() throws IOException {
 		List<Job> jobs = varrer();
 		long entrega = contar(jobs, PoolDeAgendamento.ENTREGA);
 		long moderacao = contar(jobs, PoolDeAgendamento.MODERACAO);
 		long manutencao = contar(jobs, PoolDeAgendamento.MANUTENCAO);
-		// MonitoringService entra na entrega com os quatro @Scheduled dele.
+		// MonitoringService entra na entrega com os quatro @Scheduled dele; RbuScheduler,
+		// RpaScheduler e DeceptionMetrics são manutenção.
 		assertThat(entrega).isEqualTo(15);
 		assertThat(moderacao).isEqualTo(10);
-		assertThat(manutencao).as("o restante do catálogo de 76").isEqualTo(51);
-		assertThat(entrega + moderacao + manutencao).isEqualTo(76);
+		assertThat(manutencao).as("o restante do catálogo de 80").isEqualTo(55);
+		assertThat(entrega + moderacao + manutencao).isEqualTo(80);
 	}
 
 	@Test

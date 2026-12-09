@@ -328,6 +328,17 @@ class CoinController {
 		}
 	}
 
+	@GetMapping("/carteira/transferencias/taxa")
+	Map<String, Object> transferQuote(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestParam long valor, @RequestParam(defaultValue = "false") boolean gorjeta) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		CoinService.TransferQuote quote = coins.quoteTransfer(user.id().value(), valor, gorjeta);
+		return Map.of("valor", quote.amountMf(), "taxa", quote.feeMf(), "totalDebitado", quote.amountDebitedMf(),
+				"valorRecebido", quote.amountReceivedMf(), "isenta", quote.exempt(), "motivo", quote.reason(),
+				"franquiaUsada", quote.franchiseUsedMf(), "franquiaRestante", quote.franchiseLeftMf(),
+				"taxaBps", quote.feeBps(), "revisaoPolitica", quote.policyRevision());
+	}
+
 	@PostMapping("/carteira/transferencias")
 	ResponseEntity<String> transfer(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
@@ -341,17 +352,27 @@ class CoinController {
 			.orElseThrow(() -> new ApiException(404, "USER_NOT_FOUND", "Usuário de destino não encontrado."))
 			.id();
 		String hash = idempotency.hash(Map.of("to", toUserId, "amount", request.amount(),
-			"message", request.message() == null ? "" : request.message()));
+			"message", request.message() == null ? "" : request.message(), "tip", Boolean.TRUE.equals(request.tip())));
 		return idempotency.execute(user.id(), "POST", "/api/carteira/transferencias", idempotencyKey, hash,
 			() -> {
-				CoinEntry out = coins.transfer(user.id().value(), request.toUsername(), request.amount(),
-					request.message(), toUserId, request.toUsername());
-				return new CommandResponse(200, Map.of("status", "SENT", "amount", request.amount(),
-					"toUsername", request.toUsername(), "refId", out != null ? out.refId() : null));
+				CoinService.TransferResult result = coins.transfer(user.id().value(), request.toUsername(),
+					request.amount(), request.message(), toUserId, request.toUsername(),
+					Boolean.TRUE.equals(request.tip()), idempotencyKey);
+				java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+				body.put("status", "SENT");
+				body.put("amount", result.amountMf());
+				body.put("toUsername", request.toUsername());
+				body.put("refId", result.out() != null ? result.out().refId() : null);
+				body.put("taxa", result.feeMf());
+				body.put("totalDebitado", result.amountDebitedMf());
+				body.put("valorRecebido", result.amountReceivedMf());
+				body.put("isenta", result.feeMf() == 0);
+				body.put("motivo", result.reason());
+				return new CommandResponse(200, body);
 			});
 	}
 
-	record TransferRequest(String toUsername, Long amount, String message) {
+	record TransferRequest(String toUsername, Long amount, String message, Boolean tip) {
 	}
 
 	record EntryView(long amount, String kind, String message, String refId, String createdAt) {

@@ -65,6 +65,15 @@ class AuditLogRetentionWorkerTests {
 		String maisAntigo = append(30);
 		String meio = append(20);
 		String maisNovo = append(10);
+		// A tabela e compartilhada pela suite e a producao apaga pelos cortes de 180 e 1 dia: outra
+		// classe deixa linhas no meio da faixa e o lote de 2 pode ser delas. As minhas continuam na
+		// ordem do corte — o que este teste mede —, desde que nada ALHEIO esteja elegivel.
+		jdbc.update("delete from audit_logs where created_at < ? and id not like ?",
+			java.sql.Timestamp.from(Instant.now().minusSeconds(86400L)), prefix + "%");
+		assertThat(jdbc.queryForObject("select count(*) from audit_logs where created_at < ? and id not like ?",
+			Long.class, java.sql.Timestamp.from(Instant.now().minusSeconds(86400L)), prefix + "%"))
+			.as("nada de fora da classe fica elegivel")
+			.isZero();
 
 		retention.purge();
 

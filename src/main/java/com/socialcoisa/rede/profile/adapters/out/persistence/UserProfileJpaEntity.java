@@ -21,10 +21,15 @@ import jakarta.persistence.Table;
 
 @Entity
 @Table(name = "users", indexes = @Index(name = "idx_users_name", columnList = "name"))
-class UserProfileJpaEntity {
+public class UserProfileJpaEntity {
 
 	@Id
 	private String id;
+
+	/** O id da conta (chave da linha); usado por quem lê em lote, como o RBU. */
+	public String id() {
+		return id;
+	}
 
 	@Column(nullable = false, unique = true, length = 80)
 	private String username;
@@ -279,7 +284,7 @@ class UserProfileJpaEntity {
 		return entity;
 	}
 
-	UserProfile toDomain() {
+	public UserProfile toDomain() {
 		UserProfile profile = UserProfile.restore(id, username, email, name, headline, company, location, avatar, banner,
 			badge,
 			bio, bioHtml, bannerHtml, skills, goals, availability, portfolio, externalLinks, openToWork, mentor,

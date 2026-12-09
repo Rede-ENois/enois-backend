@@ -48,13 +48,24 @@ class CoinEconomyCalculatorTests {
 	}
 
 	@Test
-	void retornoAoCofreContaComoGiro() {
-		// Só volta ao cofre (compras da loja/taxas), sem escrow nem P2P: já é economia girando.
-		var result = CoinEconomyCalculator.evaluate(20_000,
+	void retornoAoCofreSozinhoNaoMoveACotacao() {
+		// ANTES do fix a taxa de transferência era contada DUAS vezes: o TRANSFER_IN (que estorna
+		// a taxa) entrava no giro e o FEE_IN na conta do cofre entrava como retorno. Agora o
+		// retorno (loja + taxa) é informativo: sem uso, ele não segura a cotação.
+		var retornoSozinho = CoinEconomyCalculator.evaluate(20_000,
 			metrics(0, 0, 50_000, 0, 1_000_000, 1_000_000), params);
 
-		assertThat(result.index()).isGreaterThan(1);
-		assertThat(result.suggestedMicros()).isEqualTo(20_200);
+		assertThat(retornoSozinho.index()).isZero();
+		assertThat(retornoSozinho.suggestedMicros()).isEqualTo(19_800);
+	}
+
+	@Test
+	void taxaDeTransferenciaNaoDuplicaOGiro() {
+		var uso = new Metrics(100_000, 0, 0, 0, 1_000_000, 30_000_000);
+		var usoMaisTaxa = new Metrics(100_000, 0, 10_000, 0, 1_000_000, 30_000_000);
+
+		assertThat(CoinEconomyCalculator.coreOf(uso, params).index())
+			.isEqualTo(CoinEconomyCalculator.coreOf(usoMaisTaxa, params).index());
 	}
 
 	@Test

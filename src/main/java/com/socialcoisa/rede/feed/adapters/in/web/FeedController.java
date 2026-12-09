@@ -159,12 +159,16 @@ class FeedController {
 		this.deleteComment = deleteComment;
 	}
 
+	/**
+	 * O campo-armadilha é do {@code HoneypotGuard}: quem preencheu já foi banido pelo interceptor
+	 * de escrita, e a rota só responde o id inexistente no formato do app (a escrita não acontece).
+	 */
 	@PostMapping("/feed/posts")
 	ResponseEntity<String> publish(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
 			@RequestBody PublishPostRequest request) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		if (honeypots.triggered(user.id().value(), request.website(), "post")) {
+		if (StringUtils.hasText(request.website())) {
 			return ResponseEntity.status(201)
 				.body("{\"id\":\"post_" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"}");
 		}
@@ -413,7 +417,9 @@ class FeedController {
 			@PathVariable String postId, @RequestBody CommentOnPostRequest request) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		requireVisible(postId, user.id());
-		if (honeypots.triggered(user.id().value(), request.website(), "comment")) {
+		// Campo-armadilha: o interceptor de escrita já banou e devolveu a resposta falsa; a lista
+		// não ensina o bot a diferença.
+		if (StringUtils.hasText(request.website())) {
 			return ResponseEntity.status(201)
 				.body("{\"id\":\"comment_" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"}");
 		}

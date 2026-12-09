@@ -74,8 +74,9 @@ class DailyGameRewardsSettlementTests {
 
 		assertThat(rewards.settle(day)).isEqualTo(2);
 
-		assertThat(prizeOf(day, champion)).isEqualTo(CoinService.FAIS(10L));
-		assertThat(prizeOf(day, runnerUp)).isEqualTo(CoinService.FAIS(5L));
+		// Prêmio fixo: 1 faísca para qualquer posição (sem escala pela cotação, sem bônus de topo).
+		assertThat(prizeOf(day, champion)).isEqualTo(CoinService.FAIS(1L));
+		assertThat(prizeOf(day, runnerUp)).isEqualTo(CoinService.FAIS(1L));
 		assertThat(jdbc.queryForObject("select count(*) from coin_entries where ref_id like ?",
 			Integer.class, "jogos:palavras:" + day + ":" + gaveUp + "%")).isZero();
 		assertThat(jdbc.queryForObject("select count(*) from coin_entries where ref_id like ?",

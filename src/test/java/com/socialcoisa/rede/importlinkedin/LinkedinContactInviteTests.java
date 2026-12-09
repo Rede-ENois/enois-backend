@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.importlinkedin;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -19,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.socialcoisa.rede.importlinkedin.application.LinkedinContactInviteService;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
 
@@ -174,5 +176,17 @@ class LinkedinContactInviteTests {
 			.andExpect(jsonPath("$.contacts").value(1))
 			.andExpect(jsonPath("$.invited").value(1))
 			.andExpect(jsonPath("$.queued").value(0));
+	}
+
+	@Test
+	void nomeSemMarcadorCombinanteEhRemovidoMesmoDepoisDeUmPedaCo() {
+		// A remoção de acento processa o nome em pedaços (o regex nunca vê o valor inteiro); uma
+		// marca depois do primeiro pedaço tem de sair igual.
+		String acentuado = "Ana Élisa Conceição ".repeat(40);
+		assertThat(LinkedinContactInviteService.nameKey(acentuado))
+			.isEqualTo(("ana elisa conceicao ".repeat(40)).trim());
+		assertThat(LinkedinContactInviteService.nameKey("  Jo\u00e3o   da Silva\n"))
+			.isEqualTo("joao da silva");
+		assertThat(LinkedinContactInviteService.nameKey(null)).isEmpty();
 	}
 }

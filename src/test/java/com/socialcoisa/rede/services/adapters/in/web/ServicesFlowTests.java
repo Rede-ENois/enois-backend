@@ -69,7 +69,7 @@ class ServicesFlowTests {
 			.andExpect(jsonPath("$.state").value("HELD"))
 			.andReturn();
 		String contractId = objectMapper.readTree(contract.getResponse().getContentAsString()).get("contractId").asText();
-		balance(buyer.token(), 75_000);
+		balance(buyer.token(), 73_000);
 
 		// O vendedor entrega e o comprador aceita: 90% (27) para o vendedor.
 		mockMvc.perform(post("/servicos/contratos/" + contractId + "/entregar")
@@ -81,7 +81,7 @@ class ServicesFlowTests {
 				.header("X-Session-Token", buyer.token()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.state").value("RELEASED"));
-		balance(seller.token(), 132_000);
+		balance(seller.token(), 130_000);
 	}
 
 	@Test
@@ -89,7 +89,7 @@ class ServicesFlowTests {
 		var seller = auth("svc_cash_seller");
 		var buyer = auth("svc_cash_buyer");
 		wallet(buyer.token());
-		balance(buyer.token(), 105_000);
+		balance(buyer.token(), 103_000);
 
 		// Oferta em REAIS: nenhuma faísca entra em escrow e nenhuma taxa é cobrada.
 		MvcResult created = mockMvc.perform(post("/servicos/ofertas")
@@ -117,9 +117,9 @@ class ServicesFlowTests {
 			.andExpect(jsonPath("$.code").value("DIRECT_PAYMENT_REQUIRED"));
 
 		// Saldo intocado: dinheiro não passa pelo ledger de faíscas (logo, sem os 10%).
-		balance(buyer.token(), 105_000);
+		balance(buyer.token(), 103_000);
 		wallet(seller.token());
-		balance(seller.token(), 105_000);
+		balance(seller.token(), 103_000);
 	}
 
 	@Test
@@ -176,7 +176,7 @@ class ServicesFlowTests {
 				.content(objectMapper.writeValueAsString(Map.of("proposalId", proposalId))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.state").value("HELD"));
-		balance(requester.token(), 55_000);
+		balance(requester.token(), 53_000);
 
 		// Reembolso: devolve 100%.
 		MvcResult mine = mockMvc.perform(get("/servicos/minhas").header("X-Session-Token", requester.token()))
@@ -189,7 +189,7 @@ class ServicesFlowTests {
 				.header("X-Session-Token", requester.token()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.state").value("REFUNDED"));
-		balance(requester.token(), 105_000);
+		balance(requester.token(), 103_000);
 	}
 
 	private void wallet(String token) throws Exception {

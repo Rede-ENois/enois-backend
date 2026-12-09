@@ -42,15 +42,47 @@ public class TransferDedupe {
 			return null;
 		}
 		Instant agora = clock.instant();
-		Repetida repetida = recentes.get(key(fromAccountId, toUserId, amount, message));
+		String key = key(fromAccountId, toUserId, amount, message);
+		Repetida repetida = recentes.get(key);
 		if (repetida == null) {
 			return null;
 		}
-		if (repetida.enviadaEm().plus(janela).isBefore(agora)) {
-			recentes.remove(key(fromAccountId, toUserId, amount, message));
+		if (repetida.expiresAt().isBefore(agora)) {
+			recentes.remove(key);
 			return null;
 		}
 		return repetida.entry();
+	}
+
+	/**
+	 * Reserva a chave ANTES do ledger. Dois pedidos idênticos simultâneos (duplo clique, retry
+	 * depois de timeout) passam pelo {@link #recent} juntos e só um chega ao ledger: o segundo
+	 * falha aqui, mesmo que o primeiro ainda não tenha terminado. Devolve false quando outro
+	 * pedido idêntico já está em andamento.
+	 */
+	public boolean claim(String fromAccountId, String toUserId, long amount, String message) {
+		if (janela.isZero()) {
+			return true;
+		}
+		Instant agora = clock.instant();
+		String key = key(fromAccountId, toUserId, amount, message);
+		Repetida claimed = new Repetida(null, agora.plus(janela));
+		Repetida existing = recentes.putIfAbsent(key, claimed);
+		if (existing == null) {
+			return true;
+		}
+		if (existing.isStale(agora)) {
+			return recentes.replace(key, existing, claimed);
+		}
+		return false;
+	}
+
+	/** Libera a reserva de um pedido que não chegou ao ledger (erro antes do commit). */
+	public void release(String fromAccountId, String toUserId, long amount, String message) {
+		if (janela.isZero()) {
+			return;
+		}
+		recentes.remove(key(fromAccountId, toUserId, amount, message), new Repetida(null, null));
 	}
 
 	public void remember(String fromAccountId, String toUserId, long amount, String message, CoinEntry entry) {
@@ -58,9 +90,9 @@ public class TransferDedupe {
 			return;
 		}
 		Instant agora = clock.instant();
-		recentes.put(key(fromAccountId, toUserId, amount, message), new Repetida(entry, agora));
+		recentes.put(key(fromAccountId, toUserId, amount, message), new Repetida(entry, agora.plus(janela)));
 		if (recentes.size() > MAX_KEYS) {
-			recentes.entrySet().removeIf(e -> e.getValue().enviadaEm().plus(janela).isBefore(agora));
+			recentes.entrySet().removeIf(e -> e.getValue().isStale(agora));
 		}
 	}
 
@@ -68,6 +100,11 @@ public class TransferDedupe {
 		return fromAccountId + "|" + toUserId + "|" + amount + "|" + (message == null ? "" : message.trim());
 	}
 
-	private record Repetida(CoinEntry entry, Instant enviadaEm) {
+	/** `entry` nulo = reserva em andamento (o retry não pode devolver uma entrada que ainda não existe). */
+	private record Repetida(CoinEntry entry, Instant expiresAt) {
+
+		boolean isStale(Instant agora) {
+			return expiresAt.isBefore(agora);
+		}
 	}
 }

@@ -76,17 +76,19 @@ class CoinLedgerPersistenceAdapter implements CoinLedgerRepository {
 	}
 
 	@Override
-	public CoinEntry insertEntry(CoinEntry entry) {
+	public CoinEntry append(CoinEntry entry) {
 		try {
-			return entries.save(CoinEntryJpaEntity.fromDomain(entry)).toDomain();
+			return entries.saveAndFlush(CoinEntryJpaEntity.fromDomain(entry)).toDomain();
 		}
 		catch (DataIntegrityViolationException duplicate) {
-			// A mesma operação com a mesma chave já lançou: devolve a existente (idempotência).
-			return entries
-				.findByAccountIdAndIdempotencyKeyOrderByIdDesc(entry.accountId(), entry.idempotencyKey())
-				.map(CoinEntryJpaEntity::toDomain)
-				.orElseThrow(() -> duplicate);
+			throw new DuplicateEntry(entry.accountId(), entry.idempotencyKey(), duplicate);
 		}
+	}
+
+	@Override
+	public java.util.Optional<CoinEntry> findByIdempotencyKey(String accountId, String idempotencyKey) {
+		return entries.findFirstByAccountIdAndIdempotencyKey(accountId, idempotencyKey)
+			.map(CoinEntryJpaEntity::toDomain);
 	}
 
 	@Override
@@ -136,12 +138,20 @@ class CoinLedgerPersistenceAdapter implements CoinLedgerRepository {
 
 	@Override
 	public java.util.Optional<CoinEntry> findByAccountIdAndRefId(String accountId, String refId) {
-		return entries.findByAccountIdAndRefId(accountId, refId).map(CoinEntryJpaEntity::toDomain);
+		return entries.findFirstByAccountIdAndRefIdOrderByCreatedAtAscIdAsc(accountId, refId)
+			.map(CoinEntryJpaEntity::toDomain);
+	}
+
+	@Override
+	public java.util.Optional<CoinEntry> findByAccountIdAndRefIdAndKind(String accountId, String refId,
+			com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind) {
+		return entries.findFirstByAccountIdAndRefIdAndKind(accountId, refId, kind).map(CoinEntryJpaEntity::toDomain);
 	}
 
 	@Override
 	public java.util.Optional<CoinEntry> findByRefIdAndKind(String refId, com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind) {
-		return entries.findFirstByRefIdAndKindOrderByIdAsc(refId, kind).map(CoinEntryJpaEntity::toDomain);
+		return entries.findByRefIdAndKindOrderByCreatedAtAscIdAsc(refId, kind).stream().findFirst()
+			.map(CoinEntryJpaEntity::toDomain);
 	}
 
 	@Override

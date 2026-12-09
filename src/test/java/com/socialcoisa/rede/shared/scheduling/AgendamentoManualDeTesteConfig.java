@@ -3,6 +3,7 @@ package com.socialcoisa.rede.shared.scheduling;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.support.NoOpTaskScheduler;
 
@@ -11,7 +12,13 @@ import org.springframework.scheduling.support.NoOpTaskScheduler;
 @ConditionalOnProperty(name = "spring.task.scheduling.enabled", havingValue = "false")
 class AgendamentoManualDeTesteConfig {
 
+	/**
+	 * O agendador do cenário é o NoOp: os testes disparam os workers na mão. {@code @Primary} porque a
+	 * produção declara outro {@code TaskScheduler} (o pool de manutenção): sem a marca, a injeção por
+	 * tipo fica ambígua e o cenário nem sobe.
+	 */
 	@Bean
+	@Primary
 	TaskScheduler taskScheduler() {
 		return new NoOpTaskScheduler();
 	}

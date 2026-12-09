@@ -83,6 +83,40 @@ class LatenciaPorRotaTests {
 	}
 
 	@Test
+	void rota_sem_regua_de_buckets_diz_nao_medido_em_vez_de_zero() {
+		// O registry sem histograma (sem fronteiras) não tem como calcular percentil. Zero afirmaria
+		// "instantâneo" e encabeçaria a lista por p99 baixo; -1 diz "não medido" e a ordenação manda a
+		// linha para o fim, como o p99Comparavel faz.
+		var semHistograma = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+		registrar(semHistograma, "/feed/posts/{id}", "200", 120, 340, 900);
+
+		var linha = new LatenciaPorRota(semHistograma).rotas(null, 10).get(0);
+
+		assertThat(linha.p50Ms()).isEqualTo(-1);
+		assertThat(linha.p95Ms()).isEqualTo(-1);
+		assertThat(linha.p99Ms()).isEqualTo(-1);
+		// O que existe é a contagem e o máximo medidos pelo próprio timer.
+		assertThat(linha.contagem()).isEqualTo(3);
+		assertThat(linha.maxMs()).isBetween(890.0, 910.0);
+	}
+
+	@Test
+	void a_linha_nao_medida_vale_menos_que_qualquer_linha_medida_na_ordem() {
+		// A regra de ordenação, direta: a linha sem percentil vale -1, e o comparador NÃO pode usar o
+		// `max` dela como chave — com o maior máximo da tabela, a não medido encabeçaria a lista e o
+		// operador olharia para o que ninguém mediu.
+		var naoMedida = new LatenciaPorRota.RotaDaJanela("/lenta", "GET", "200", 1, -1, -1, -1, 9000);
+		var medida = new LatenciaPorRota.RotaDaJanela("/ok", "GET", "200", 3, 10, 20, 30, 40);
+
+		assertThat(LatenciaPorRota.p99Comparavel(naoMedida)).isLessThan(LatenciaPorRota.p99Comparavel(medida));
+		// E o máximo NÃO entra na conta: sem essa garantia a não medido voltaria a encabeçar por ter o
+		// maior máximo. A chave da linha sem percentil é o piso, não o que ela mediu em outro campo.
+		assertThat(LatenciaPorRota.p99Comparavel(naoMedida))
+			.isNotEqualTo(naoMedida.maxMs())
+			.isLessThan(LatenciaPorRota.p99Comparavel(medida));
+	}
+
+	@Test
 	void o_filtro_de_rota_deixa_so_o_tema_pedido() {
 		MeterRegistry registry = registry();
 		registrar(registry, "/feed", "200", 3);

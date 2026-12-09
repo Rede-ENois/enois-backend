@@ -1,6 +1,5 @@
 package com.socialcoisa.rede.importlinkedin.application;
 
-import java.text.Normalizer;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +22,7 @@ import com.socialcoisa.rede.network.application.NetworkService;
 import com.socialcoisa.rede.network.domain.ConnectionStatus;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.domain.UserProfile;
+import com.socialcoisa.rede.shared.text.TextNormalizer;
 import com.socialcoisa.rede.shared.web.ApiException;
 
 /**
@@ -220,12 +220,16 @@ public class LinkedinContactInviteService {
 	}
 
 	/** Chave de comparação de nomes: sem acento, minúscula, espaços colapsados. */
-	static String nameKey(String raw) {
+	public static String nameKey(String raw) {
 		if (raw == null) {
 			return "";
 		}
-		String normalized = Normalizer.normalize(raw, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-		return normalized.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
+		// O último pedaço que vai à regex é cortado em espaços: o resultado (espaço colapsado e
+		// aparado) é o mesmo, e nenhum regex roda sobre o valor inteiro do usuário.
+		return String.join(" ", java.util.Arrays.stream(
+			TextNormalizer.withoutMarks(raw).toLowerCase(Locale.ROOT).split("\\s+", -1))
+			.filter(word -> !word.isEmpty())
+			.toList());
 	}
 
 }

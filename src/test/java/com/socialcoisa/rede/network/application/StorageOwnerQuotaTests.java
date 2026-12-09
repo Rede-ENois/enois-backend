@@ -55,6 +55,7 @@ class StorageOwnerQuotaTests {
 	private CatalogoEmMemoria catalog;
 	private NetworkNodeRepository nodes;
 	private StorageCatalogService service;
+	private StorageReplicationService replication;
 
 	/** O mesmo catálogo em memória dos testes de serviço — a cota não é assunto do SQL. */
 	private static final class CatalogoEmMemoria
@@ -77,9 +78,18 @@ class StorageOwnerQuotaTests {
 	 */
 	/** O serviço com a cota pedida, resto igual: colocação de uma cópia, sem nó local nem métrica. */
 	private StorageCatalogService comCota(long maxBytesPerOwner) {
-		return new StorageCatalogService(catalog, mock(AuditTrail.class), Clock.fixed(NOW, ZoneOffset.UTC),
-			10_000, root.toString(), "", new StoragePlacementService(nodes, catalog, 0, 90), null, null,
-			maxBytesPerOwner, null);
+		service = comServicos(maxBytesPerOwner);
+		return service;
+	}
+
+	/** O catálogo com a cota dada e a gravação pelo nó sobre ele — a entrega é do modelo, não do catálogo. */
+	private StorageCatalogService comServicos(long maxBytesPerOwner) {
+		StorageCatalogService catalogo = new StorageCatalogService(catalog, mock(AuditTrail.class),
+			Clock.fixed(NOW, ZoneOffset.UTC), 10_000, root.toString(), "", new StoragePlacementService(nodes, catalog, 0, 90),
+			null, null, maxBytesPerOwner, null);
+		replication = new StorageReplicationService(catalogo, catalog, catalogo.ownerQuota(),
+			mock(AuditTrail.class), Clock.fixed(NOW, ZoneOffset.UTC));
+		return catalogo;
 	}
 
 	private static ByteArrayInputStream body(String text) {
@@ -95,7 +105,7 @@ class StorageOwnerQuotaTests {
 	@Test
 	void participante_cheio_e_recusado_antes_de_qualquer_corpo() {
 		String primeiro = service.beginUpload("user_1", "fotos", "a.jpg", null).id();
-		service.store(storageNode(), primeiro, body("123456789012"));
+		replication.store(storageNode(), primeiro, body("123456789012"));
 
 		assertThatThrownBy(() -> service.beginUpload("user_1", "fotos", "b.jpg", null))
 			.isInstanceOfSatisfying(ApiException.class, erro -> {
@@ -110,7 +120,7 @@ class StorageOwnerQuotaTests {
 	@Test
 	void o_outro_participante_nao_paga_pela_cota_do_primeiro() {
 		String dele = service.beginUpload("user_1", "fotos", "a.jpg", null).id();
-		service.store(storageNode(), dele, body("123456789012"));
+		replication.store(storageNode(), dele, body("123456789012"));
 
 		// Cota cheia para `user_1`; `user_2` começa do zero.
 		String outro = service.beginUpload("user_2", "docs", "contrato.pdf", null).id();
@@ -121,7 +131,7 @@ class StorageOwnerQuotaTests {
 	void cota_zero_desliga_a_conta() {
 		StorageCatalogService semCota = comCota(0);
 		String id = semCota.beginUpload("user_1", "fotos", "a.jpg", null).id();
-		semCota.store(storageNode(), id, body("123456789012345678901234567890"));
+		replication.store(storageNode(), id, body("123456789012345678901234567890"));
 
 		String segundo = semCota.beginUpload("user_1", "fotos", "b.jpg", null).id();
 		assertThat(segundo).isNotBlank();
@@ -137,20 +147,20 @@ class StorageOwnerQuotaTests {
 	@Test
 	void a_leitura_da_cota_acompanha_o_que_a_recusa_usa() {
 		StorageCatalogService semCota = comCota(0);
-		var leitura = semCota.cotaDe("user_1");
+		var leitura = service.ownerQuota().cotaDe("user_1");
 		assertThat(leitura.limite()).isZero();
 		assertThat(leitura.livre()).as("sem limite nao e zero livre").isNull();
 
 		StorageCatalogService apertado = comCota(40);
 		String id = apertado.beginUpload("user_1", "fotos", "a.jpg", null).id();
-		apertado.store(storageNode(), id, body("123456789012345678901234567890"));
+		replication.store(storageNode(), id, body("123456789012345678901234567890"));
 
-		var depois = apertado.cotaDe("user_1");
+		var depois = service.ownerQuota().cotaDe("user_1");
 		assertThat(depois.limite()).isEqualTo(40);
 		assertThat(depois.usado()).isEqualTo(30);
 		assertThat(depois.livre()).isEqualTo(10);
 		// A mesma conta da recusa: o que cabe é o que o próximo corpo pode ter.
-		assertThat(apertado.cotaDe("user_1").usado() + 11).isGreaterThan(apertado.cotaDe("user_1").limite());
+		assertThat(service.ownerQuota().cotaDe("user_1").usado() + 11).isGreaterThan(service.ownerQuota().cotaDe("user_1").limite());
 	}
 
 	@Test
@@ -160,7 +170,7 @@ class StorageOwnerQuotaTests {
 
 		// 12 bytes num teto de 5: a gravação recusa já na conta do tamanho medido, com os três
 		// números — e o objeto fica PENDING, porque o retry depois de liberar espaço vale.
-		assertThatThrownBy(() -> apertado.store(storageNode(), id, body("123456789012")))
+		assertThatThrownBy(() -> replication.store(storageNode(), id, body("123456789012")))
 			.isInstanceOf(ApiException.class)
 			.hasMessageContaining("ja ocupa 0 bytes")
 			.hasMessageContaining("soma 12")

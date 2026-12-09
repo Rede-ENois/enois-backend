@@ -18,13 +18,11 @@ WORKDIR /app
 COPY --from=builder /app/target/rede-0.0.1-SNAPSHOT.jar app.jar
 COPY --from=builder /app/model/open-nsfw.onnx /app/data/open-nsfw.onnx
 # ffmpeg remove metadados de vídeo/áudio com `-c copy` (sem transcodificar) no proxy de mídia.
-# archive/security.ubuntu.com passam a responder por espelho oficial: o URI do ubuntu.sources
-# aponta para o mirror do kernel.org (mesmo conteúdo, inclusive -updates e -security). O da
-# archive.ubuntu.com saiu do ar para a rede do build e todo apt-get morria em 487s sem baixar
-# nada — e como esta camada também roda no "Validar build" dos PRs, derrubava todos eles.
-RUN sed -i 's|http://[a-z.]*ubuntu\.com/ubuntu|http://mirrors.edge.kernel.org/ubuntu|' \
-        /etc/apt/sources.list.d/ubuntu.sources \
-    && apt-get update \
+# O apt lê o ubuntu.sources que veio no `ubuntu:24.04` oficial (resolvido por digest): o
+# espelho do kernel.org que este Dockerfile fixava caiu para a rede do build e todo PR morria
+# no "Validar build". O `ubuntu.sources` não fica na camada da imagem.
+COPY --from=ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/ubuntu.sources
+RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libheif1 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /app/data \

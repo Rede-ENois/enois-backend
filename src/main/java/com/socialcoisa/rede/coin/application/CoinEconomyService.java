@@ -25,8 +25,8 @@ import com.socialcoisa.rede.coin.domain.CoinEntry;
  * <p>Salvaguardas: passo máximo por execução, piso/teto de preço, peso menor para P2P e teto de
  * uso por janela (ping-pong entre contas não infla o preço). Se não houver circulação, nada muda.
  * Uma vez por mês a rodada COMPLETA recalcula o preço do zero (âncora × índice, sem partir do
- * último valor e sem o limite de passo). O valor-base da emissão automática continua sendo o da
- * cotação inicial; a conversão fica no {@link CoinService#scaledReward(long)}.</p>
+ * último valor e sem o limite de passo). A emissão automática (presença, sequência, jogos,
+ * respostas) NÃO usa a cotação: tem valor fixo em faíscas.</p>
  */
 @Service
 public class CoinEconomyService {
@@ -150,7 +150,7 @@ public class CoinEconomyService {
 	private String monthlyNote(CoinEconomyCalculator.Metrics metrics,
 			CoinEconomyCalculator.Result result) {
 		return "Cotação completa do mês (referência, calculada do zero): giro "
-			+ faiscas(metrics.escrowUsage() + metrics.p2pUsage() + metrics.treasuryInflow())
+			+ faiscas(metrics.escrowUsage() + metrics.p2pUsage())
 			+ ", retorno ao cofre " + faiscas(metrics.treasuryInflow()) + ", emissão "
 			+ faiscas(metrics.issuance()) + ", cofre " + faiscas(metrics.treasuryBalance())
 			+ ", índice " + String.format(java.util.Locale.ROOT, "%.2f", result.index());
@@ -232,10 +232,16 @@ public class CoinEconomyService {
 		Instant to = clock.instant();
 		Instant from = to.minus(Duration.ofDays(params.windowDays()));
 		long escrow = ledger.sumAmountByKindBetween(CoinEntry.Kind.ESCROW_HOLD, from, to);
-		long p2p = ledger.sumAmountByKindBetween(CoinEntry.Kind.TRANSFER_IN, from, to);
+		// P2P medido pelo DÉBITO do remetente (valor bruto): a paridade TRANSFER_OUT/TRANSFER_IN é
+		// só a dos lançamentos antigos. A taxa P2P sai da mesma conta (estorna uma parte do IN na
+		// mesma transação), então somar o IN por conta de "giro" punha a taxa em uso E em retorno.
+		long p2p = Math.max(0, -ledger.sumAmountByKindBetween(CoinEntry.Kind.TRANSFER_OUT, from, to));
+		// Emissão = todo crédito REWARD; o débito espelho da tesouraria (GENESIS_TREASURY não é
+		// incluído), RBU/RPA/passivos entram todos aqui.
 		long issuance = ledger.sumAmountByKindBetween(CoinEntry.Kind.REWARD, from, to);
 		// Retorno ao cofre: compras da loja (PURCHASE sai do comprador e volta para a tesouraria) e
-		// taxas de marketplace (FEE_IN). Sem esse retorno a tesouraria seca e a economia trava.
+		// TAXAS na conta do cofre (FEE_IN: marketplace E, desde a taxa de transferência, o 2% P2P).
+		// Este é o ÚNICO lugar onde a taxa entra no cálculo; no giro ela não é somada de novo.
 		long store = Math.max(0, -ledger.sumAmountByKindBetween(CoinEntry.Kind.PURCHASE, from, to));
 		long fees = Math.max(0, ledger.sumAmountByKindBetween(CoinEntry.Kind.FEE_IN, from, to));
 		long inflow = saturatingAdd(store, fees);
@@ -245,8 +251,7 @@ public class CoinEconomyService {
 	}
 
 	private String note(CoinEconomyCalculator.Metrics metrics, CoinEconomyCalculator.Result result) {
-		return "Reavaliação automática por uso: giro " + faiscas(metrics.escrowUsage() + metrics.p2pUsage()
-			+ metrics.treasuryInflow()) + ", retorno ao cofre " + faiscas(metrics.treasuryInflow())
+		return "Reavaliação automática por uso: giro " + faiscas(metrics.escrowUsage() + metrics.p2pUsage()) + ", retorno ao cofre " + faiscas(metrics.treasuryInflow())
 			+ ", emissão " + faiscas(metrics.issuance()) + ", cofre " + faiscas(metrics.treasuryBalance())
 			+ ", índice " + String.format(java.util.Locale.ROOT, "%.2f", result.index());
 	}

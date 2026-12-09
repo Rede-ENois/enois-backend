@@ -18,6 +18,10 @@ interface SpringDataCoinDisputeRepository
 
 	Optional<CoinDisputeJpaEntity> findById(String id);
 
+	@org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+	@org.springframework.data.jpa.repository.Query("select d from CoinDisputeJpaEntity d where d.id = :id")
+	Optional<CoinDisputeJpaEntity> lockById(@org.springframework.data.repository.query.Param("id") String id);
+
 	boolean existsByEntryRef(String entryRef);
 
 	List<CoinDisputeJpaEntity> findByStateOrderByCreatedAtAsc(String state, Pageable pageable);
@@ -43,6 +47,11 @@ class CoinDisputePersistenceAdapter implements CoinDisputeRepository {
 	@Override
 	public Optional<CoinDispute> findById(String id) {
 		return disputes.findById(id).map(CoinDisputeJpaEntity::toDomain);
+	}
+
+	@Override
+	public Optional<CoinDispute> lockById(String id) {
+		return disputes.lockById(id).map(CoinDisputeJpaEntity::toDomain);
 	}
 
 	@Override

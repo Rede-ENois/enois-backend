@@ -49,7 +49,6 @@ class DailyGameRewardsServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		when(coins.scaledReward(anyLong())).thenAnswer(call -> call.getArgument(0));
 		when(maze.payoutOrder(DAY)).thenReturn(List.of());
 		when(blocks.payoutOrder(DAY)).thenReturn(List.of());
 		rewards = new DailyGameRewardsService(coins, mock(NotificationService.class), profiles,
