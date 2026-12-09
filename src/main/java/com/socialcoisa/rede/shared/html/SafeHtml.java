@@ -1,6 +1,9 @@
 package com.socialcoisa.rede.shared.html;
 
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -170,6 +173,20 @@ public final class SafeHtml {
 	/** Atributo que marca "aqui vai um player"; o front casa esse marcador com o player do app. */
 	private static final String EMBED_MARKER_ATTRIBUTE = "data-enois-embed";
 
+	/**
+	 * Script KofScript da pagina: tag `<script>` cujo atributo `type` e exatamente `text/kof`
+	 * (com aspas, sem elas ou com espacos). O CONTEUDO e texto de programa — nao markup — entao
+	 * ele sai da limpeza por marcador e volta VERBATIMO no fim, na mesma posicao (mesma linha).
+	 */
+	private static final Pattern KOF_SCRIPT_TAG = Pattern.compile(
+		"(?is)<script\\b[^>]*\\btype\\s*=\\s*(?:\"\\s*text/kof\\s*\"|'\\s*text/kof\\s*'|text/kof(?=[\\s>]))[^>]*>(.*?)</script\\s*>");
+
+	/** Teto de UM script KofScript (o quadro e o front usam o mesmo numero: `LIMITES_KOF.tamanhoScript`). */
+	public static final int MAX_KOF_SCRIPT = 200_000;
+
+	/** Fonte do sufixo aleatorio do marcador — ver {@link #marcadorKof}. */
+	private static final SecureRandom ALEATORIO = new SecureRandom();
+
 	private static final Safelist PAGE_ALLOWLIST = buildAllowlist();
 
 	private SafeHtml() {
@@ -178,9 +195,14 @@ public final class SafeHtml {
 	/**
 	 * Sanitiza o HTML de uma pagina. Devolve {@code null} quando nao sobra nada util.
 	 * O conteudo do {@code <style>} do documento colado e preservado e reanexado no inicio.
+	 *
+	 * A pagina e a unica superficie que preserva os {@code <script type="text/kof">}: eles NAO
+	 * rodam no documento servido (`script-src 'none'`) — quem os executa e o quadro dedicado do
+	 * KofScript, na origem de conteudo, com o interpretador oficial. Bio, card de projeto e blog
+	 * continuam sem script nenhum.
 	 */
 	public static String sanitizePageHtml(String raw) {
-		return sanitize(raw, MAX_PAGE_HTML, "PAGE_HTML_TOO_LONG", "HTML da pagina");
+		return sanitize(raw, MAX_PAGE_HTML, "PAGE_HTML_TOO_LONG", "HTML da pagina", true);
 	}
 
 	/** HTML obrigatorio (posts do tipo PAGE): mesma limpeza, mas recusa quando nao sobra nada. */
@@ -198,17 +220,17 @@ public final class SafeHtml {
 	 * texto, que continua existindo ao lado).
 	 */
 	public static String sanitizeProfileHtml(String raw) {
-		return sanitize(raw, MAX_PROFILE_HTML, "PROFILE_HTML_TOO_LONG", "HTML do perfil");
+		return sanitize(raw, MAX_PROFILE_HTML, "PROFILE_HTML_TOO_LONG", "HTML do perfil", false);
 	}
 
 	/** HTML obrigatório do card de projeto: mesma limpeza da família, teto próprio. */
 	public static String sanitizeProjectHtml(String raw) {
-		return sanitize(raw, MAX_PROJECT_HTML, "PROJECT_HTML_TOO_LONG", "HTML do projeto");
+		return sanitize(raw, MAX_PROJECT_HTML, "PROJECT_HTML_TOO_LONG", "HTML do projeto", false);
 	}
 
 	/** HTML da página do portfólio: mesma limpeza da família, teto de página inteira. */
 	public static String sanitizePortfolioHtml(String raw) {
-		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio");
+		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio", false);
 	}
 
 	public static String requireProfileHtml(String raw) {
@@ -225,7 +247,7 @@ public final class SafeHtml {
 	 * de blog em vez de pagina/perfil.
 	 */
 	public static String sanitizeBlogHtml(String raw) {
-		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog");
+		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", false);
 	}
 
 	public static String requireBlogHtml(String raw) {
@@ -240,13 +262,29 @@ public final class SafeHtml {
 	 * Limpeza em si, compartilhada entre pagina e bio: allowlist de tags/atributos, protocolos
 	 * restritos, CSS sem import/expression/url remota, e teto aplicado sobre o RESULTADO (que e o
 	 * valor guardado e renderizado).
+	 *
+	 * @param keepKofScripts quando true (so a pagina), os `<script type="text/kof">` saem da
+	 *        limpeza por marcador e voltam verbatim no fim; qualquer outra tag `<script>` continua
+	 *        morrendo na allowlist.
 	 */
-	private static String sanitize(String raw, int maxLength, String tooLongCode, String label) {
+	private static String sanitize(String raw, int maxLength, String tooLongCode, String label,
+		boolean keepKofScripts) {
 		if (!StringUtils.hasText(raw)) {
 			return null;
 		}
 		if (raw.length() > MAX_RAW_INPUT) {
 			throw new ApiException(400, tooLongCode, label + " e grande demais.");
+		}
+
+		// O marcador sai ANTES do splitStyles: texto de programa pode conter `<style>`, `</div>` ou
+		// qualquer tag — nada disso pode ser interpretado como markup da pagina. O sufixo aleatorio
+		// impede que um span escrito pelo autor se passe por marcador e puxe o script para outro
+		// lugar (nem ele poderia adivinhar o marcador desta passada).
+		List<String> kofScripts = new ArrayList<>();
+		String sufixo = "";
+		if (keepKofScripts) {
+			sufixo = marcadorKof();
+			raw = extrairScriptsKof(raw, kofScripts, sufixo);
 		}
 
 		// O teto vale sobre o documento colado inteiro, nao so sobre o que sobra depois da limpeza:
@@ -282,6 +320,11 @@ public final class SafeHtml {
 
 		String markup = hardenSvgReferences(hardenLinks(dropUnknownIframes(clean.body().html().trim())));
 		String result = (css.isEmpty() ? "" : "<style>" + css + "</style>") + sanitizeStyleAttributes(markup);
+		// Os scripts Kof voltam DEPOIS de tudo, verbatim, no lugar dos marcadores — o texto do
+		// programa nao e markup e nenhuma passagem acima podia tocá-lo.
+		if (keepKofScripts) {
+			result = reinjetarScriptsKof(result, kofScripts, sufixo);
+		}
 		if (result.length() > maxLength) {
 			throw new ApiException(400, tooLongCode,
 				label + " deve ter no maximo " + maxLength + " caracteres.");
@@ -307,6 +350,60 @@ public final class SafeHtml {
 		// depois de um gesto do usuario na pagina).
 		return "<iframe src=\"" + escapeAttribute(url) + "\" allow=\"autoplay; fullscreen; encrypted-media\" "
 			+ "allowfullscreen loading=\"lazy\" referrerpolicy=\"no-referrer\"></iframe>";
+	}
+
+	/**
+	 * Sufixo do marcador: 6 hex aleatorios por passada. O marcador precisa sobreviver ao jsoup
+	 * (span com class esta na allowlist) e ser inadivinhavel — senao um span falso no HTML do autor
+	 * roubaria o lugar de reinjeçao de um script verdadeiro.
+	 */
+	private static String marcadorKof() {
+		byte[] bytes = new byte[3];
+		ALEATORIO.nextBytes(bytes);
+		StringBuilder hex = new StringBuilder(6);
+		for (byte b : bytes) {
+			hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+		}
+		return hex.toString();
+	}
+
+	/** Troca cada script Kof pelo marcador `span` (sem nova linha, para nao mexer nas linhas). */
+	private static String extrairScriptsKof(String raw, List<String> scripts, String sufixo) {
+		Matcher matcher = KOF_SCRIPT_TAG.matcher(raw);
+		StringBuilder semKof = new StringBuilder(raw.length());
+		while (matcher.find()) {
+			String codigo = matcher.group(1);
+			if (codigo.length() > MAX_KOF_SCRIPT) {
+				throw new ApiException(400, "KOF_SCRIPT_TOO_LONG",
+					"Cada script KofScript deve ter no maximo " + MAX_KOF_SCRIPT + " caracteres.");
+			}
+			scripts.add(codigo);
+			matcher.appendReplacement(semKof,
+				Matcher.quoteReplacement("<span class=\"enois-kof-" + sufixo + "-"
+					+ (scripts.size() - 1) + "\"></span>"));
+		}
+		matcher.appendTail(semKof);
+		return semKof.toString();
+	}
+
+	/**
+	 * Devolve cada script no lugar do seu marcador, reescrito como tag limpa (so o `type` — atributo
+	 * de evento que o autor tinha posto no `<script>` morre junto com a tag original). Marcador que
+	 * nao sobreviveu (o container do script caiu na limpeza) leva o script junto: ele era conteudo
+	 * de uma tag que nao e permitida.
+	 */
+	private static String reinjetarScriptsKof(String markup, List<String> scripts, String sufixo) {
+		StringBuilder saida = new StringBuilder(markup);
+		for (int i = 0; i < scripts.size(); i++) {
+			String marcador = "<span class=\"enois-kof-" + sufixo + "-" + i + "\"></span>";
+			int pos = saida.indexOf(marcador);
+			if (pos < 0) {
+				continue;
+			}
+			saida.replace(pos, pos + marcador.length(),
+				"<script type=\"text/kof\">" + scripts.get(i) + "</script>");
+		}
+		return saida.toString();
 	}
 
 	/** Escape minimo de valor de atributo: `&` primeiro, senao os outros escapes sao re-escapes. */

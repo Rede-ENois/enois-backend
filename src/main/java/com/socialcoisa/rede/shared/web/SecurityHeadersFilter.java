@@ -54,17 +54,30 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
 			+ "), display-capture=(self)";
 	}
 
+	/**
+	 * O documento do quadro do KofScript e feito para ser embutido pelo app (origem de conteudo):
+	 * `DENY` e `frame-ancestors 'none'` aqui seriam a negacao da propria funcao dele. Ele traz a
+	 * CSP inteira no cabecalho, com `frame-ancestors` restrito aos dominios do site — mais apertada
+	 * que a desta classe, e resolvida no proprio controller. O resto da politica (nosniff, COOP,
+	 * CORP, referrer) continua valendo, por isso o filtro nao e pulado: so nao mexe nessas
+	 * diretivas de embutir.
+	 */
+	private static final String KOF_SANDBOX_PATH = "/kof/kof-sandbox.html";
+
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
 			throws ServletException, IOException {
+		boolean embutivel = KOF_SANDBOX_PATH.equals(request.getRequestURI());
 		if (isDocumentationPath(request.getRequestURI())) {
 			response.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
 		}
-		else {
+		else if (!embutivel) {
 			response.setHeader("Content-Security-Policy", STRICT_CSP);
 		}
 		response.setHeader("X-Content-Type-Options", "nosniff");
-		response.setHeader("X-Frame-Options", "DENY");
+		if (!embutivel) {
+			response.setHeader("X-Frame-Options", "DENY");
+		}
 		response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
 		response.setHeader("Cross-Origin-Resource-Policy", "same-site");
 		response.setHeader("Referrer-Policy", "no-referrer");
