@@ -28,6 +28,7 @@ import com.socialcoisa.rede.groups.domain.GroupSlug;
 import com.socialcoisa.rede.groups.domain.JoinOutcome;
 import com.socialcoisa.rede.groups.domain.JoinRequestStatus;
 import com.socialcoisa.rede.shared.html.SafeHtml;
+import com.socialcoisa.rede.shared.text.SlugText;
 import com.socialcoisa.rede.shared.web.ApiException;
 
 /**
@@ -403,7 +404,7 @@ public class GroupService {
 			return slug;
 		}
 		// O sufixo precisa caber no teto da coluna: encurta a base antes de numerar.
-		String base = slug.length() > SLUG_MAX - 4 ? slug.substring(0, SLUG_MAX - 4).replaceAll("-+$", "") : slug;
+		String base = slug.length() > SLUG_MAX - 4 ? SlugText.trimTrailingDashes(slug.substring(0, SLUG_MAX - 4)) : slug;
 		for (int n = 2; n < 1000; n++) {
 			String candidate = base + "-" + n;
 			if (!repository.existsBySlug(candidate)) {

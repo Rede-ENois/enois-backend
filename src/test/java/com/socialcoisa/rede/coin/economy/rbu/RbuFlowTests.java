@@ -64,6 +64,9 @@ class RbuFlowTests {
 	private RbuDistributor distributor;
 
 	@Autowired
+	private RbuStore rbuStore;
+
+	@Autowired
 	private CoinService coins;
 
 	@Autowired
@@ -176,6 +179,7 @@ class RbuFlowTests {
 		// A falta fica registrada, com o valor que faltou.
 		assertThat(jdbc.queryForObject("select missing_mf from coin_rbu_cycles where rbu_day = ?", Long.class,
 			clock.today().toString())).isPositive();
+		devolvePoliticaDaSuite();
 	}
 
 	@Test
@@ -199,6 +203,26 @@ class RbuFlowTests {
 		assertThat(lancamentos(a.userId(), "rbu:" + a.userId() + ":" + dia)).isEqualTo(1);
 		assertThat(jdbc.queryForObject("select state from coin_rbu_cycles where rbu_day = ?", String.class,
 			dia.toString())).isEqualTo("DONE");
+		coins.reconcile();
+		assertThat(coins.supply().coerente()).isTrue();
+	}
+
+	@Test
+	void faltaRegistradaNaoDesfazUmDiaQueJaFoiPago() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		LocalDate dia = clock.today();
+		closeHoje(admin);
+		assertThat(creditos(a.userId(), dia)).isEqualTo(1);
+		// Uma execução que leu o ciclo antes do pagamento (INSUFFICIENT, sem orçamento) tenta gravar
+		// a falta depois. O dia já foi pago: o ciclo e os créditos continuam como estavam.
+		long faltou = 17_000;
+		rbuStore.registraFalta(dia, 6, faltou);
+		assertThat(jdbc.queryForObject("select state from coin_rbu_cycles where rbu_day = ?", String.class,
+			dia.toString())).isEqualTo("DONE");
+		assertThat(jdbc.queryForObject("select missing_mf from coin_rbu_cycles where rbu_day = ?", Long.class,
+			dia.toString())).isZero();
+		assertThat(creditos(a.userId(), dia)).isEqualTo(1);
 		coins.reconcile();
 		assertThat(coins.supply().coerente()).isTrue();
 	}
@@ -267,6 +291,18 @@ class RbuFlowTests {
 	}
 
 	// ------------------------------------------------------------------ apoio
+
+	/**
+	 * Tira a revisão que o teste de orçamento publicou. Ela nasce com `effective_at` AGORA (a coluna é
+	 * timestamp sem fração, então entre duas revisões do mesmo segundo o "revision desc" não decide) e,
+	 * depois que a revisão inicial entrou, ficava vigente como "a mais nova". Deixada para trás, o
+	 * próximo teste que fecha o dia falha com INSUFFICIENT — foi o que aconteceu no pedido para a main.
+	 */
+	private void devolvePoliticaDaSuite() {
+		jdbc.update("delete from coin_rbu_policy where revision > 0");
+		assertThat(jdbc.queryForObject("select count(*) from coin_rbu_policy where revision > 0", Integer.class))
+			.isZero();
+	}
 
 	private Map<String, Object> closeHoje(TestAuthHelper.AuthSession admin) throws Exception {
 		MvcResult result = fecharDia(admin, clock.today());

@@ -710,6 +710,10 @@ jobs:
           # (O JSON abaixo NAO aceita comentario: ele vai cru no corpo do POST da Portainer.)
           # The payload carries every secret: private temp file, removed however the step ends
           # (self-hosted runners keep /tmp between jobs).
+          # REDE_DECEPTION_ENABLED (no JSON abaixo): camada de deception LIGADA na QA — decoys sob
+          # /deception, lacunas de scanner e rota inexistente respondem antes do fallback
+          # (docs/DECEPTION.md). Em producao a mesma chave so entra com
+          # PROD_REDE_DECEPTION_ENABLED=true (ver o passo do endpoint enois-node2).
           DEPLOY_JSON=$(mktemp)
           trap 'rm -f "$DEPLOY_JSON"' EXIT
           cat > "$DEPLOY_JSON" <<EOF
@@ -727,6 +731,7 @@ jobs:
               "FRONTEND_URL=https://enois-qa.b7cloud.tech",
               "CORS_ALLOWED_ORIGINS=https://enois-qa.b7cloud.tech",
               "REDE_ORIGINS_ENFORCE=true",
+              "REDE_DECEPTION_ENABLED=true",
               "PANIC_MODE=${PANIC_MODE}",
               "REDE_SECURITY_ENCRYPTION_KEY=${REDE_SECURITY_ENCRYPTION_KEY}",
               "REDE_MEDIA_ATTACHMENTS_SECRET=${REDE_MEDIA_ATTACHMENTS_SECRET}",
@@ -1128,12 +1133,32 @@ jobs:
           PROD_DIDIT_API_KEY: ${{ secrets.QA_DIDIT_SANDBOX_API_KEY }}
           PROD_DIDIT_WORKFLOW_ID: ${{ secrets.QA_DIDIT_WORKFLOW_ID }}
           PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.QA_DIDIT_WEBHOOK_SECRET }}
-          # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta. Vazios
-          # caem no padrão do application.properties (25 verificações / US$ 10,00).
-          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: ${{ vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT }}
+          # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta.
+          # Teto mensal de produção fixado em 2.500 verificações (decisão da dona do projeto,
+          # 2026-12-02). Antes vinha de `vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT`, que nunca foi
+          # criada — o deploy caía no padrão de 25. Fixo aqui de propósito: um valor que não aparece
+          # em lugar nenhum do repositório foi justamente o que deixou o teto baixo sem ninguém ver.
+          # O teto DIÁRIO (30) mora na coluna `daily_limit` de `didit_release_settings`: é estável
+          # e coluna de tabela, não existe campo no painel para mudá-lo.
+          #
+          # O teto EFETIVO é o menor entre a contagem e o orçamento (DiditCapacityService.remaining):
+          # com o orçamento no padrão (US$ 10) o teto de 2.500 pararia em ~30, sem efeito nenhum. O
+          # orçamento sobe junto, com a mesma conta do teto: 2.500 × US$ 0,33 = US$ 825, e US$ 850
+          # deixa folga para um reajuste de preço sem apagar a liberação. Preço acima de US$ 0,34
+          # vira o teto: 2.500 verificações custariam mais que o orçamento.
+          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
+          PROD_DIDIT_MONTHLY_BUDGET_USD: "850.00"
+          # Camada de deception em produção: desligada por padrão. Ligar = criar a variável de
+          # repositório PROD_REDE_DECEPTION_ENABLED=true e rodar o deploy de produção de novo (o
+          # compose só recebe a chave quando o valor é "true"; sem ela o padrão da imagem, desligada,
+          # continua valendo). A QA entra ligada a partir deste deploy.
+          REDE_DECEPTION_ENABLED: ${{ vars.PROD_REDE_DECEPTION_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          # O endpoint do node2 (aqui = 11); a QA usa 8. Definido antes de qualquer chamada porque
+          # o passo e o health check o leem no mesmo escopo.
+          PORTAINER_ENDPOINT_ID_PROD=11
 
           # Epapo: mesma regra da QA — as quatro variáveis ou nenhuma. Aqui o prefixo é PROD_
           # para não reusar por engano o par da QA (o gateway escolhe o alvo pelo token
@@ -1190,6 +1215,11 @@ jobs:
               container_name: enois-prod-backend
               network_mode: host
               restart: unless-stopped
+              # Carimbo: o health check prova que o container que respondeu é o DESTE run. Sem
+              # ele, um redeploy que nao recriou nada valeria como deploy verde servindo a imagem
+              # antiga. A mudanca de imagem/secrets ja obriga o compose a recriar o container.
+              labels:
+                com.enois.deploy.imagem: ${IMAGE_REF}
               # enois-node2 (6 vCPU/11.68GB) e dedicado so a este projeto (so compartilha host
               # com o MariaDB bare-metal). Limite anterior era 0 (sem cap, risco de a JVM
               # engolir toda a RAM e sufocar o MariaDB). mem_limit/mem_reservation/memswap_limit
@@ -1218,6 +1248,10 @@ jobs:
                 FRONTEND_URL: https://enois.ia.br
                 CORS_ALLOWED_ORIGINS: https://enois.ia.br,https://isweee.com
                 SITE_DOMAINS: enois.ia.br,isweee.com
+                # Camada de deception: só entra quando o passo exportou "true" (a variável do
+                # repositório PROD_REDE_DECEPTION_ENABLED). Sem ela a Portainer não renderiza nada
+                # e o container fica com o padrão da imagem (desligado).
+                {{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}REDE_DECEPTION_ENABLED: "true"{{ end }}
                 REDE_SECURITY_ENCRYPTION_KEY: ${REDE_SECURITY_ENCRYPTION_KEY}
                 REDE_MEDIA_ATTACHMENTS_SECRET: ${REDE_MEDIA_ATTACHMENTS_SECRET}
                 TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY}
@@ -1283,6 +1317,9 @@ jobs:
                 # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
                 # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25).
                 DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25}"
+                # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
+                # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
+                DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD:-10.00}"
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"
@@ -1318,10 +1355,68 @@ jobs:
             "${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}" \
             -d @"$STACK_PAYLOAD"
 
+          # O PUT acima sozinho nao prova troca: por alguns segundos o container antigo ainda
+          # responde na porta do host, e o Portainer pode responder 200 sem recriar. Espera o
+          # carimbo aparecer no container e aponta a causa quando a troca nao aconteceu.
+          API="${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker"
+          carimbo() {
+            curl -s --connect-timeout 10 --max-time 30 "${AUTH[@]}" \
+              "${API}/containers/enois-prod-backend/json" 2>/dev/null \
+              | python3 -c "import json, sys
+          try:
+              print(json.load(sys.stdin).get('Config', {}).get('Labels', {}).get('com.enois.deploy.imagem') or '')
+          except Exception:
+              print('')"
+          }
+          # Teto de 8 min: o compose espera ate 120s o container antigo encerrar e depois o pull
+          # da imagem nova; 30 x 5s reprovaria um pull lento antes de a troca terminar.
+          trocou=0
+          for i in $(seq 1 96); do
+            if [ "$(carimbo)" = "${IMAGE_REF}" ]; then
+              trocou=1
+              echo "==> Container de producao recriado com ${IMAGE_REF} (tentativa ${i})"
+              break
+            fi
+            echo "   container ainda nao trocou (tentativa ${i}), aguardando..."
+            sleep 5
+          done
+          if [ "${trocou}" -eq 1 ]; then
+            exit 0
+          fi
+          echo "::error::a stack foi atualizada, mas o container enois-prod-backend nao passou a carregar ${IMAGE_REF}."
+          echo "O health check seguinte mediria a imagem antiga, que responde: confira o estado da stack"
+          echo "${PROD_STACK_ID} no Portainer (endpoint ${PORTAINER_ENDPOINT_ID_PROD}) e os logs do deploy da stack."
+          exit 1
+
       - name: 🩺 Health check
         env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          PORTAINER_ENDPOINT_ID_PROD: 11
+          IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           EPAPO_ESPERADO: ${{ vars.PROD_REDE_CALLS_EPAPO_URL }}
         run: |
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          API="${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker"
+
+          # Um deploy reprovado, antes, era mudo: so dizia "nao respondeu apos 300s" e a
+          # imagem que nao subiu nao deixava rastro no CI. O container vive no node2 (endpoint
+          # 11), entao o estado e o log dele saem daqui, redigidos pela propria Portainer.
+          diagnostico() {
+            echo "=== estado do enois-prod-backend ==="
+            curl -s --max-time 20 "${AUTH[@]}" "${API}/containers/enois-prod-backend/json" \
+              | tr ',' '\n' | grep -E '"(Status|Running|Restarting|ExitCode|RestartCount|OOMKilled|StartedAt|FinishedAt|Error)"' | head -20 \
+              || echo "(sem resposta do Portainer)"
+            echo "=== carimbo do container x imagem deste run ==="
+            curl -s --max-time 20 "${AUTH[@]}" "${API}/containers/enois-prod-backend/json" 2>/dev/null \
+              | tr ',' '\n' | grep -o 'com\.enois\.deploy\.imagem[^"]*' | head -1 || true
+            echo "esperada: ${IMAGE_REF}"
+            echo "=== ultimas linhas do container ==="
+            curl -s --max-time 30 "${AUTH[@]}" \
+              "${API}/containers/enois-prod-backend/logs?tail=300&stdout=1&stderr=1&timestamps=1" \
+              | tr -cd '\11\12\15\40-\176' | tail -n 150 || true
+          }
+
           # Subir não prova que a configuração das chamadas chegou ao container. A rota que o
           # gateway usa para autorizar entrada distingue os dois casos de forma inequívoca:
           # 503 GATEWAY_NOT_CONFIGURED = o segredo de servidor NÃO está no container;
@@ -1367,6 +1462,7 @@ jobs:
             echo "tentativa $i falhou, aguardando..."
             sleep 5
           done
+          diagnostico
           echo "health check nao respondeu apos 300s"
           exit 1
 

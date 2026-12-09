@@ -2,6 +2,7 @@ package com.socialcoisa.rede.coin.economy.rbu;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -23,12 +24,14 @@ public class RbuStore {
 
 	private final JdbcTemplate jdbc;
 	private final long initialMonthlyBudgetMf;
+	private final Clock clock;
 
 	/** O default do TETO mensal da revisão inicial vem da configuração (o valor diário, não). */
-	public RbuStore(JdbcTemplate jdbc,
+	public RbuStore(JdbcTemplate jdbc, Clock clock,
 			@org.springframework.beans.factory.annotation.Value("${rede.coin.rbu.monthly-budget-mf:"
 				+ RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF + "}") long initialMonthlyBudgetMf) {
 		this.jdbc = jdbc;
+		this.clock = clock;
 		this.initialMonthlyBudgetMf = initialMonthlyBudgetMf;
 	}
 
@@ -95,13 +98,35 @@ public class RbuStore {
 		}
 	}
 
+	/**
+	 * Grava o desfecho do ciclo. O DONE de outra execução não é desfeito por esta: quem perdeu a
+	 * corrida grava por cima de um RUNNING/INSUFFICIENT que leu antes de o dinheiro existir, e o
+	 * "faltou orçamento" dele apagaria um dia que já foi pago (os créditos ficam, o ciclo mentiria).
+	 */
 	public void finish(RbuCycle cycle) {
 		jdbc.update("update coin_rbu_cycles set state = ?, eligible = ?, paid = ?, waived = ?, amount_per_user_mf = ?, "
-			+ "paid_mf = ?, missing_mf = ?, policy_id = ?, attempted_at = ?, finished_at = ?, message = ? where rbu_day = ?",
+			+ "paid_mf = ?, missing_mf = ?, policy_id = ?, attempted_at = ?, finished_at = ?, message = ? "
+			+ "where rbu_day = ? and state <> 'DONE'",
 			cycle.state().name(), cycle.eligible(), cycle.paid(), cycle.waived(), cycle.amountPerUserMf(),
 			cycle.paidMf(), cycle.missingMf(), cycle.policyId(), java.sql.Timestamp.from(cycle.attemptedAt()),
 			cycle.finishedAt() == null ? null : java.sql.Timestamp.from(cycle.finishedAt()), cycle.message(),
 			cycle.day());
+	}
+
+	/** true quando o ciclo do dia está DONE no banco (foi esta execução ou outra que pagou). */
+	public boolean done(LocalDate day) {
+		return cycle(day).map(c -> c.state() == RbuCycle.State.DONE).orElse(false);
+	}
+
+	/**
+	 * O que uma execução atrasada faz: grava a falta que calculou, mesmo que o ciclo já tenha sido
+	 * reivindicado (RUNNING) na leitura dela. Serve ao teste da corrida; na produção quem chega
+	 * nesse ponto reivindica o ciclo e paga ou refaz a checagem de orçamento.
+	 */
+	public void registraFalta(LocalDate day, int eligible, long missingMf) {
+		RbuCycle falta = RbuCycle.running(day.toString(), eligible, 0, missingMf, null, clock.instant())
+			.insufficient(missingMf, "Orçamento do mês insuficiente", clock.instant());
+		finish(falta);
 	}
 
 	public Optional<RbuCycle> cycle(LocalDate day) {
