@@ -710,6 +710,10 @@ jobs:
           # (O JSON abaixo NAO aceita comentario: ele vai cru no corpo do POST da Portainer.)
           # The payload carries every secret: private temp file, removed however the step ends
           # (self-hosted runners keep /tmp between jobs).
+          # REDE_DECEPTION_ENABLED (no JSON abaixo): camada de deception LIGADA na QA — decoys sob
+          # /deception, lacunas de scanner e rota inexistente respondem antes do fallback
+          # (docs/DECEPTION.md). Em producao a mesma chave so entra com
+          # PROD_REDE_DECEPTION_ENABLED=true (ver o passo do endpoint enois-node2).
           DEPLOY_JSON=$(mktemp)
           trap 'rm -f "$DEPLOY_JSON"' EXIT
           cat > "$DEPLOY_JSON" <<EOF
@@ -727,6 +731,7 @@ jobs:
               "FRONTEND_URL=https://enois-qa.b7cloud.tech",
               "CORS_ALLOWED_ORIGINS=https://enois-qa.b7cloud.tech",
               "REDE_ORIGINS_ENFORCE=true",
+              "REDE_DECEPTION_ENABLED=true",
               "PANIC_MODE=${PANIC_MODE}",
               "REDE_SECURITY_ENCRYPTION_KEY=${REDE_SECURITY_ENCRYPTION_KEY}",
               "REDE_MEDIA_ATTACHMENTS_SECRET=${REDE_MEDIA_ATTACHMENTS_SECRET}",
@@ -1143,6 +1148,11 @@ jobs:
           # vira o teto: 2.500 verificações custariam mais que o orçamento.
           PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
           PROD_DIDIT_MONTHLY_BUDGET_USD: "850.00"
+          # Camada de deception em produção: desligada por padrão. Ligar = criar a variável de
+          # repositório PROD_REDE_DECEPTION_ENABLED=true e rodar o deploy de produção de novo (o
+          # compose só recebe a chave quando o valor é "true"; sem ela o padrão da imagem, desligada,
+          # continua valendo). A QA entra ligada a partir deste deploy.
+          REDE_DECEPTION_ENABLED: ${{ vars.PROD_REDE_DECEPTION_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
@@ -1238,6 +1248,10 @@ jobs:
                 FRONTEND_URL: https://enois.ia.br
                 CORS_ALLOWED_ORIGINS: https://enois.ia.br,https://isweee.com
                 SITE_DOMAINS: enois.ia.br,isweee.com
+                # Camada de deception: só entra quando o passo exportou "true" (a variável do
+                # repositório PROD_REDE_DECEPTION_ENABLED). Sem ela a Portainer não renderiza nada
+                # e o container fica com o padrão da imagem (desligado).
+                {{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}REDE_DECEPTION_ENABLED: "true"{{ end }}
                 REDE_SECURITY_ENCRYPTION_KEY: ${REDE_SECURITY_ENCRYPTION_KEY}
                 REDE_MEDIA_ATTACHMENTS_SECRET: ${REDE_MEDIA_ATTACHMENTS_SECRET}
                 TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY}

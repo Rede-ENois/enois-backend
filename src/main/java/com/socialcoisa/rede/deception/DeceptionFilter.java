@@ -48,12 +48,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * respostas por família. Método de escrita nos decoys nunca chega ao aplicativo: moderno ou legado,
  * recebe 405 e nada muda no estado.
  *
- * <p>Ordem: depois da observabilidade, antes do filtro de fallback ({@code HIGHEST_PRECEDENCE + 3}). Um
- * caminho legado da raiz ({@code /wp-admin}, {@code /.env}) é decoy aqui: responde o documento do
- * pacote embutido, com evento e rate limit. Não há execução de comando em decoy.
+ * <p>Ordem ({@code HIGHEST_PRECEDENCE + 3}): depois da observabilidade e antes do filtro de fallback
+ * ({@code +4}). O fallback responde 200 vazio a todo caminho fora da superfície, então rodar depois
+ * dele deixava as lacunas invisíveis para esta camada: ela decide primeiro, e caminho que não é
+ * decoy segue para o fallback, que mantém o comportamento de sempre. Não há execução de comando em
+ * decoy.
  */
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 5)
+@Order(Ordered.HIGHEST_PRECEDENCE + 3)
 public class DeceptionFilter extends OncePerRequestFilter {
 
 	private static final Logger LOG = LoggerFactory.getLogger(DeceptionFilter.class);
@@ -161,8 +163,9 @@ public class DeceptionFilter extends OncePerRequestFilter {
 			return;
 		}
 
-		// GET: a aparição pode vir na consulta (ou, em cliente que a põe ali, no User-Agent).
-		DeceptionEvents.ParCanario par = observa(origem, caminho, request.getQueryString(), null, userAgent, request,
+		// GET: a aparição pode vir na consulta (ou, em cliente que a põe ali, no User-Agent). A
+		// consulta e o User-Agent vêm do pedido que chegou: há filtro anterior que os relê.
+		DeceptionEvents.ParCanario par = observa(origem, caminho, consultaDe(request), null, userAgent, request,
 			automatizado);
 		int seq = prendeDecoy(origem, classificado.decoy().id());
 		long restante = registraNaJanela(origem);
@@ -315,6 +318,20 @@ public class DeceptionFilter extends OncePerRequestFilter {
 			return null;
 		}
 		return traps.escolhe(origem, caminho, semente, decoy.familia(), decoy.tipo(), sequencia, fixa, varianteFixa);
+	}
+
+	/**
+	 * A consulta do pedido. Rodando antes do filtro de fallback, a URI pode chegar como veio do
+	 * cliente; quando o container já separou (path + {@code getQueryString()}), usa a parte dele.
+	 */
+	static String consultaDe(HttpServletRequest request) {
+		String consulta = request.getQueryString();
+		if (consulta != null && !consulta.isBlank()) {
+			return consulta;
+		}
+		String uri = request.getRequestURI();
+		int interroga = uri == null ? -1 : uri.indexOf('?');
+		return interroga < 0 ? null : uri.substring(interroga + 1);
 	}
 
 	private static Integer inteiro(String valor) {

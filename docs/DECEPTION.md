@@ -1,8 +1,9 @@
 # Camada de deception (decoys e experimento de payload)
 
-Servida por `DeceptionFilter` (ordem `HIGHEST_PRECEDENCE + 5`: depois da observabilidade e do
-`FallbackSurfaceFilter` em `+4`, e antes dos filtros de sessão/origem), com o painel do operador em
-`DeceptionController`. Desligada por padrão (`rede.deception.enabled=false`).
+Servida por `DeceptionFilter` (ordem `HIGHEST_PRECEDENCE + 3`: depois da observabilidade em `+2`,
+antes do `FallbackSurfaceFilter` em `+4` e dos filtros de sessão/origem), com o painel do operador em
+`DeceptionController`. Desligada por padrão (`rede.deception.enabled=false`); o deploy liga a camada
+no ambiente com `REDE_DECEPTION_ENABLED=true` (ver `docs/DEPLOYMENT.md`).
 
 ## O que existe
 
@@ -13,14 +14,17 @@ Servida por `DeceptionFilter` (ordem `HIGHEST_PRECEDENCE + 5`: depois da observa
   nunca lido de arquivo, banco, variável de ambiente ou serviço externo. A resposta leva
   `X-Camada: deception`, `X-Decoy-Family` e a correlação (`X-Request-ID`, `X-Instance-ID`,
   `X-Trace-ID`).
-- **Decoys legados**: os caminhos da lista `legacy-decoys` (padrão vazio) e os que o
-  `FallbackSurfaceFilter` (em `+4`) já servia do pacote embutido (`LegacyPack`, como `/wp-admin`,
-  `/.env`, `/backup.sql`) continuam como antes: a camada em `+5` não reescreve documento que o
-  fallback responde. Rotas reais do aplicativo (`/admin`, `/actuator`) e tudo o que estiver sob o
-  `base-path` nunca são tratados como legado.
+- **Decoys legados**: os caminhos da lista `legacy-decoys` (padrão vazio) respondem pela camada,
+  com a marca e o evento. Os que o pacote embutido (`LegacyPack`, como `/wp-admin`, `/.env`,
+  `/backup.sql`) já serve continuam respondendo pelo `FallbackSurfaceFilter` (em `+4`), com o mesmo
+  documento de antes: a camada em `+3` deixa esses caminhos passarem e não os reescreve. Rotas reais
+  do aplicativo (`/admin`, `/actuator`) e tudo o que estiver sob o `base-path` nunca são tratados
+  como legado.
 - **Lacunas de scanner**: caminho que o roteador não conhece, que o pacote legado não tem documento e
-  que a `HoneypotPolicy` reconhece (`/actuator/env`, `/dev/debug`, `/phpinfo.php`, …) vira decoy da
-  família correspondente (`cobertura-lacunas`). O reconhecimento é determinístico e revisado.
+  que a `HoneypotPolicy` reconhece (`/login`, `/docs/`, `/backup.zip`, `/.git/`, …) vira decoy da
+  família correspondente (`cobertura-lacunas`). O reconhecimento é determinístico e revisado, caminho
+  por caminho. Como a camada roda antes do fallback, a lacuna chega até ela; antes (em `+5`) o
+  fallback respondia 200 vazio primeiro e a cobertura nunca aparecia.
 - **Nada mais muda**: a camada só serve caminhos que ela classifica. Caminho comum segue para o
   aplicativo, com o 404 dele — a camada **não** transforma todos os 404 em 200.
 - **Escrita em decoy**: GET é o único método servido em qualquer decoy; POST/PUT/PATCH/DELETE
@@ -170,3 +174,32 @@ cofre guarda), `pasta-cofre` (a apresentação e a reprodução registradas), as
 Os decoys modernos ficam sob `/deception`; `/admin` e `/actuator` continuam rotas reais do painel.
 Os caminhos legados entram pelo pacote embutido, sem lista de configuração. Para decoy genérico em
 outros caminhos da raiz, use `legacy-decoys` (lista de prefixos), depois de revisão.
+## Ligar por ambiente (QA e produção)
+
+O `build-and-push.yml` liga a camada no deploy:
+
+- **QA**: o `Env` do container nasce com `REDE_DECEPTION_ENABLED=true` — a QA entra ligada a partir
+  do primeiro deploy que trouxer esta mudança.
+- **Produção**: desligada por padrão. O passo do endpoint `enois-node2` exporta
+  `REDE_DECEPTION_ENABLED` a partir da variável de repositório `PROD_REDE_DECEPTION_ENABLED`; o
+  compose só recebe a chave quando o valor é `true` (guarda `{{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}`
+  no heredoc, que o bash repassa intacto e a Portainer renderiza). Ligar = criar a variável com
+  `true` e rodar o deploy de produção de novo; sem ela o container fica com o padrão da imagem,
+  desligado. Desligar de novo = apagar a variável e rodar o deploy.
+
+O que a lacuna mostra com a camada ligada (medido na pilha real do próprio repositório, em
+`DeceptionPilhaHttpTests`): chegam à camada `/login`, `/manage/`, `/api/internal/`,
+`/internal/metrics`, `/config/`, `/docs/`, `/doc.html`, `/oauth/token`, `/auth/`,
+`/www.zip`, `/site.tar.gz`, `/prometheus/metrics`, `/manage/actuator`, `/api/v1/namespaces/`,
+`/docker-compose.yml`, `/composer.json`, `/package.json`, `/.git/`, `/dev/` e `/development/`.
+Duas limitações, por desenho:
+
+- **Caminho que casa com rota de variável não vira decoy.** A superfície do roteador
+  (`/{resource}/**`, `/**/x.{ext}`) é montada a partir dos controllers; caminhos como
+  `/backup.zip`, `/Dockerfile` e `/actuator/` caem nesses padrões e continuam seguindo para o
+  aplicativo/fallback. Trocar isso exigiria uma lista manual de exceções e muda o que o fallback
+  responde hoje — não é o que esta mudança faz.
+- **Caminho do pacote legado continua pelo fallback.** `/wp-login.php`, `/.env.`, `/phpinfo.php` e
+  afins já têm documento próprio no `LegacyPack`; continuam servindo o mesmo documento, só que pelo
+  `FallbackSurfaceFilter` (`+4`), sem a marca `X-Camada` da camada. O que muda é que a camada
+  decide antes; o fallback mantém o que já respondia.
