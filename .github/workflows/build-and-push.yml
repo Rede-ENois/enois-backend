@@ -1146,6 +1146,9 @@ jobs:
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          # O endpoint do node2 (aqui = 11); a QA usa 8. Definido antes de qualquer chamada porque
+          # o passo e o health check o leem no mesmo escopo.
+          PORTAINER_ENDPOINT_ID_PROD=11
 
           # Epapo: mesma regra da QA — as quatro variáveis ou nenhuma. Aqui o prefixo é PROD_
           # para não reusar por engano o par da QA (o gateway escolhe o alvo pelo token
@@ -1202,6 +1205,11 @@ jobs:
               container_name: enois-prod-backend
               network_mode: host
               restart: unless-stopped
+              # Carimbo: o health check prova que o container que respondeu é o DESTE run. Sem
+              # ele, um redeploy que nao recriou nada valeria como deploy verde servindo a imagem
+              # antiga. A mudanca de imagem/secrets ja obriga o compose a recriar o container.
+              labels:
+                com.enois.deploy.imagem: ${IMAGE_REF}
               # enois-node2 (6 vCPU/11.68GB) e dedicado so a este projeto (so compartilha host
               # com o MariaDB bare-metal). Limite anterior era 0 (sem cap, risco de a JVM
               # engolir toda a RAM e sufocar o MariaDB). mem_limit/mem_reservation/memswap_limit
@@ -1333,10 +1341,68 @@ jobs:
             "${PORTAINER_BASE_URL}/api/stacks/${PROD_STACK_ID}?endpointId=${PORTAINER_ENDPOINT_ID_PROD}" \
             -d @"$STACK_PAYLOAD"
 
+          # O PUT acima sozinho nao prova troca: por alguns segundos o container antigo ainda
+          # responde na porta do host, e o Portainer pode responder 200 sem recriar. Espera o
+          # carimbo aparecer no container e aponta a causa quando a troca nao aconteceu.
+          API="${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker"
+          carimbo() {
+            curl -s --connect-timeout 10 --max-time 30 "${AUTH[@]}" \
+              "${API}/containers/enois-prod-backend/json" 2>/dev/null \
+              | python3 -c "import json, sys
+          try:
+              print(json.load(sys.stdin).get('Config', {}).get('Labels', {}).get('com.enois.deploy.imagem') or '')
+          except Exception:
+              print('')"
+          }
+          # Teto de 8 min: o compose espera ate 120s o container antigo encerrar e depois o pull
+          # da imagem nova; 30 x 5s reprovaria um pull lento antes de a troca terminar.
+          trocou=0
+          for i in $(seq 1 96); do
+            if [ "$(carimbo)" = "${IMAGE_REF}" ]; then
+              trocou=1
+              echo "==> Container de producao recriado com ${IMAGE_REF} (tentativa ${i})"
+              break
+            fi
+            echo "   container ainda nao trocou (tentativa ${i}), aguardando..."
+            sleep 5
+          done
+          if [ "${trocou}" -eq 1 ]; then
+            exit 0
+          fi
+          echo "::error::a stack foi atualizada, mas o container enois-prod-backend nao passou a carregar ${IMAGE_REF}."
+          echo "O health check seguinte mediria a imagem antiga, que responde: confira o estado da stack"
+          echo "${PROD_STACK_ID} no Portainer (endpoint ${PORTAINER_ENDPOINT_ID_PROD}) e os logs do deploy da stack."
+          exit 1
+
       - name: 🩺 Health check
         env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          PORTAINER_ENDPOINT_ID_PROD: 11
+          IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           EPAPO_ESPERADO: ${{ vars.PROD_REDE_CALLS_EPAPO_URL }}
         run: |
+          AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
+          API="${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker"
+
+          # Um deploy reprovado, antes, era mudo: so dizia "nao respondeu apos 300s" e a
+          # imagem que nao subiu nao deixava rastro no CI. O container vive no node2 (endpoint
+          # 11), entao o estado e o log dele saem daqui, redigidos pela propria Portainer.
+          diagnostico() {
+            echo "=== estado do enois-prod-backend ==="
+            curl -s --max-time 20 "${AUTH[@]}" "${API}/containers/enois-prod-backend/json" \
+              | tr ',' '\n' | grep -E '"(Status|Running|Restarting|ExitCode|RestartCount|OOMKilled|StartedAt|FinishedAt|Error)"' | head -20 \
+              || echo "(sem resposta do Portainer)"
+            echo "=== carimbo do container x imagem deste run ==="
+            curl -s --max-time 20 "${AUTH[@]}" "${API}/containers/enois-prod-backend/json" 2>/dev/null \
+              | tr ',' '\n' | grep -o 'com\.enois\.deploy\.imagem[^"]*' | head -1 || true
+            echo "esperada: ${IMAGE_REF}"
+            echo "=== ultimas linhas do container ==="
+            curl -s --max-time 30 "${AUTH[@]}" \
+              "${API}/containers/enois-prod-backend/logs?tail=300&stdout=1&stderr=1&timestamps=1" \
+              | tr -cd '\11\12\15\40-\176' | tail -n 150 || true
+          }
+
           # Subir não prova que a configuração das chamadas chegou ao container. A rota que o
           # gateway usa para autorizar entrada distingue os dois casos de forma inequívoca:
           # 503 GATEWAY_NOT_CONFIGURED = o segredo de servidor NÃO está no container;
@@ -1382,6 +1448,7 @@ jobs:
             echo "tentativa $i falhou, aguardando..."
             sleep 5
           done
+          diagnostico
           echo "health check nao respondeu apos 300s"
           exit 1
 
