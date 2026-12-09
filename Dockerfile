@@ -27,8 +27,12 @@ COPY --from=ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c
 # "Validar build" do PR verde: cada rede escolhe. Então os dois entram, qualquer um serve
 # (`nofail`), e o `curl` confere que as duas portas do espelho respondem antes do apt — um
 # espelho pela metade é descartado em vez de gastar a janela do passo.
+# A imagem jre-noble não traz `curl`; ele vem do apt do espelho original antes da escolha.
 RUN set -eux; \
     . /etc/os-release; \
+    if ! command -v curl >/dev/null; then \
+      apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*; \
+    fi; \
     for host in archive.ubuntu.com security.ubuntu.com; do \
       if curl -fsS --retry 2 --max-time 20 -o /dev/null "http://${host}/ubuntu/dists/${VERSION_CODENAME}/Release"; then \
         mirror="http://${host}/ubuntu"; break; \
