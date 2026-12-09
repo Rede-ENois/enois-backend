@@ -138,6 +138,16 @@ class RequestOriginFilter extends OncePerRequestFilter {
 			return;
 		}
 
+		// KofScript: o pai busca os dois arquivos publicos do quadro (`fetch` com `credentials: omit`)
+		// e o navegador SEMPRE manda `Origin` no fetch cross-origin — diferente de `<img>` e de
+		// navegacao de quadro. Sao dados publicos, sem sessao: a resposta leva CORS `*` e nada mais.
+		// O resto de `/kof/` (a navegacao do proprio quadro) segue exigindo origem cadastrada.
+		if (isKofPublicAsset(method, path)) {
+			setCors(response, declared);
+			chain.doFilter(request, response);
+			return;
+		}
+
 		String normalized = matchForm(declared);
 		boolean trusted = isTrusted(normalized);
 		boolean credentialed = isCredentialed(normalized);
@@ -276,8 +286,20 @@ class RequestOriginFilter extends OncePerRequestFilter {
 	 * Conteúdo público que pode ser aberto direto no navegador, carregado como imagem ou clicado
 	 * de um e-mail. Se vier uma origem, ela ainda é validada antes.
 	 */
+	/** Os arquivos publicos de dados do quadro (sem sessao, sem escrita): GET/HEAD sempre passam. */
+	private static boolean isKofPublicAsset(String method, String path) {
+		return ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))
+			&& (path.equals("/kof/kof-runtime.mjs") || path.equals("/kof/pacote.json"));
+	}
+
 	private static boolean allowsNoOrigin(String method, String path) {
 		if (path.startsWith("/pages/")) {
+			return true;
+		}
+		// KofScript: o iframe abre o documento do quadro sem origem (navegacao de quadro nao manda
+		// Origin), e o pai busca o interpretador/pacote com fetch `credentials: omit` — os dois
+		// arquivos publicos respondem CORS `*`. GET/HEAD somente; nao ha escrita em /kof.
+		if (path.startsWith("/kof/") && ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method))) {
 			return true;
 		}
 		if (path.startsWith("/media/") && "GET".equalsIgnoreCase(method)) {
