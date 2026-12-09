@@ -22,6 +22,21 @@ COPY --from=builder /app/model/open-nsfw.onnx /app/data/open-nsfw.onnx
 # espelho do kernel.org que este Dockerfile fixava caiu para a rede do build e todo PR morria
 # no "Validar build". O `ubuntu.sources` não fica na camada da imagem.
 COPY --from=ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/ubuntu.sources
+# Um dos dois espelhos oficiais (archive/security) respondeu ao índice e deu 404 no `.deb` do
+# libheif, e o build da imagem de prod caiu no "Build & Push → Harbor" da promoção com o
+# "Validar build" do PR verde: cada rede escolhe. Então os dois entram, qualquer um serve
+# (`nofail`), e o `curl` confere que as duas portas do espelho respondem antes do apt — um
+# espelho pela metade é descartado em vez de gastar a janela do passo.
+RUN set -eux; \
+    . /etc/os-release; \
+    for host in archive.ubuntu.com security.ubuntu.com; do \
+      if curl -fsS --retry 2 --max-time 20 -o /dev/null "http://${host}/ubuntu/dists/${VERSION_CODENAME}/Release"; then \
+        mirror="http://${host}/ubuntu"; break; \
+      fi; \
+    done; \
+    [ -n "${mirror:-}" ] || { echo "nenhum espelho oficial respondeu" >&2; exit 1; }; \
+    sed -i -E "s|^URIs:.*|URIs: ${mirror}|" /etc/apt/sources.list.d/ubuntu.sources; \
+    grep -q "^URIs: ${mirror}\$" /etc/apt/sources.list.d/ubuntu.sources
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libheif1 \
     && rm -rf /var/lib/apt/lists/* \
