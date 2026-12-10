@@ -179,7 +179,18 @@ public class NotificationService {
 	/** Notifications of one interface (plus the account-wide ones); a null context keeps all. */
 	public List<Notification> list(String userId, java.time.Instant before,
 			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit) {
-		return repository.findByUserId(userId, before, context, limit);
+		return list(userId, before, com.socialcoisa.rede.notifications.domain.NotificationListFilter.ALL, context,
+			limit);
+	}
+
+	/**
+	 * Página por chegada com o filtro de leitura e de tipo aplicado NA CONSULTA (issue #1230): a
+	 * página volta cheia do que o painel lista, em vez de o cliente buscar e jogar fora.
+	 */
+	public List<Notification> list(String userId, java.time.Instant before,
+			com.socialcoisa.rede.notifications.domain.NotificationListFilter filter,
+			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit) {
+		return repository.findByUserId(userId, before, filter, context, limit);
 	}
 
 	/**
@@ -240,9 +251,11 @@ public class NotificationService {
 	/**
 	 * Messages and connection requests have their own unread signals (chat balloon, Rede pill) and
 	 * the notices panel leaves them out, so counting them here lit "Avisos" with nothing to read.
+	 * The list is by kind, not by module: calls are in the MESSAGES module too, and leaving the
+	 * whole module out dropped them from the bell while the panel lists them (issue #1230).
 	 */
 	private static boolean hasOwnChannel(String kind) {
-		return NotificationModule.of(kind) == NotificationModule.MESSAGES
+		return "NEW_MESSAGE".equalsIgnoreCase(kind) || "NEW_WORK_MESSAGE".equalsIgnoreCase(kind)
 			|| "CONNECTION_REQUEST".equalsIgnoreCase(kind);
 	}
 

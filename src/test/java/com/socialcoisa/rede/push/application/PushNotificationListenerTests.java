@@ -23,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.socialcoisa.rede.push.application.port.out.PushSender;
+import com.socialcoisa.rede.notifications.domain.NotificationListFilter;
 import com.socialcoisa.rede.notifications.application.NotificationCreatedEvent;
 import com.socialcoisa.rede.notifications.application.port.out.NotificationRepository;
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
@@ -75,7 +76,7 @@ class PushNotificationListenerTests {
 		var pushed = org.mockito.ArgumentCaptor.forClass(PushSender.PushMessage.class);
 		verify(pushSender, timeout(5000)).sendToUser(eq(receiver.userId()), pushed.capture());
 		// The push carries the id of the notification it mirrors, so opening it can mark it read.
-		var created = notifications.findByUserId(receiver.userId(), null, null, 20).stream()
+		var created = notifications.findByUserId(receiver.userId(), null, NotificationListFilter.ALL, null, 20).stream()
 			.filter(notification -> requester.userId().equals(notification.actorId()))
 			.findFirst()
 			.orElseThrow();
@@ -98,7 +99,7 @@ class PushNotificationListenerTests {
 			.andExpect(status().isAccepted());
 		// O envio roda num executor: espera a janela antes de afirmar que nao houve push.
 		verify(pushSender, after(1500).never()).sendToUser(eq(receiver.userId()), any(PushSender.PushMessage.class));
-		assertThat(notifications.findByUserId(receiver.userId(), null, null, 20))
+		assertThat(notifications.findByUserId(receiver.userId(), null, NotificationListFilter.ALL, null, 20))
 			.anyMatch(notification -> requester.userId().equals(notification.actorId()));
 	}
 

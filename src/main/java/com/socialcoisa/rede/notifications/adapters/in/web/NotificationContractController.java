@@ -25,6 +25,7 @@ import com.socialcoisa.rede.notifications.application.NotificationPlaces;
 import com.socialcoisa.rede.notifications.application.NotificationService;
 import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationContext;
+import com.socialcoisa.rede.notifications.domain.NotificationListFilter;
 import com.socialcoisa.rede.notifications.domain.NotificationModule;
 import com.socialcoisa.rede.notifications.domain.NotificationPlace;
 import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
@@ -71,12 +72,15 @@ class NotificationContractController {
 
 	/**
 	 * {@code unreadFirst=true} entrega os nao lidos antes dos lidos (issue #1147, aba Novas do
-	 * painel); sem ele a ordem e a de chegada, como sempre foi.
+	 * painel); sem ele a ordem e a de chegada, como sempre foi. {@code read=true|false} filtra o
+	 * estado de leitura na consulta e {@code excludeKind=A,B} tira os tipos da pagina (issue #1230);
+	 * sem eles a resposta e a de antes.
 	 */
 	@GetMapping
 	PageResponse<NotificationView> notifications(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") int limit,
-			@RequestParam(required = false) String context, @RequestParam(required = false) Boolean unreadFirst) {
+			@RequestParam(required = false) String context, @RequestParam(required = false) Boolean unreadFirst,
+			@RequestParam(required = false) Boolean read, @RequestParam(required = false) String excludeKind) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
 		// Teto de página: sem ele, `limit` vinha do cliente sem limite nenhum e uma aba aberta
 		// pedia a lista inteira de uma vez. A lista carrega aos poucos, como o feed e as mensagens.
@@ -90,9 +94,14 @@ class NotificationContractController {
 		Set<String> hidden = blockedUsersReader.hiddenIdsFor(user.id().value());
 		// O cursor sai da pagina LIDA, antes do filtro de bloqueio: senao a pagina que perde itens
 		// para o filtro parecia a ultima e as notificacoes seguintes ficavam inalcancaveis.
+		// Filtro de leitura e de tipo na CONSULTA (issue #1230): a pagina pede menos e volta cheia do
+		// que o cliente mostra, em vez de o cliente buscar paginas para jogar fora. Na ordem com os
+		// nao lidos primeiro, o filtro roda sobre a pagina que ja veio nessa ordem.
+		NotificationListFilter filter = NotificationListFilter.of(read, parseKinds(excludeKind));
 		List<Notification> page = unreadFirstMode
 			? notificationService.listUnreadFirst(user.id().value(), unreadFirstCursor, parseContext(context), limit)
-			: notificationService.list(user.id().value(), before, parseContext(context), limit);
+				.stream().filter(filter::matches).toList()
+			: notificationService.list(user.id().value(), before, filter, parseContext(context), limit);
 		List<Notification> notifications = page.stream()
 			.filter(n -> n.actorId() == null || !hidden.contains(n.actorId()))
 			.toList();
@@ -164,6 +173,11 @@ class NotificationContractController {
 
 	private String encodeUnreadFirst(UnreadFirstCursor cursor) {
 		return cursorCodec.encodeSectionedPage(cursor.section(), cursor.createdAt(), cursor.id());
+	}
+
+	/** {@code excludeKind=A,B}: espacos aparados, vazios descartados; vazio equivale a ausente. */
+	private static List<String> parseKinds(String value) {
+		return NotificationListFilter.parseKinds(value);
 	}
 
 	/** Blank keeps every context (older clients); otherwise SOCIAL or PROFESSIONAL. */

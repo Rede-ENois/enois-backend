@@ -96,6 +96,9 @@ class NotificationContractControllerTests {
 		unread(me, "summary_security", "SEGURANCA", "sistema", false);
 		unread(me, "summary_read_group", "GROUP_NEW_POST", "notif_summary_friend", true);
 		unread(me, "summary_blocked_group", "GROUP_NEW_POST", blocked.userId(), false);
+		// Chamadas são do módulo MESSAGES e o painel as lista: entram no sino (issue #1230). As
+		// mensagens e o pedido de conexão continuam fora, com sinal próprio.
+		unread(me, "summary_call_missed", "CALL_MISSED", "notif_summary_friend", false);
 		mockMvc.perform(post("/network/blocks/" + blocked.userId())
 				.header("X-Session-Token", session.token())
 				.header("Idempotency-Key", "notif-summary-block"))
@@ -103,9 +106,10 @@ class NotificationContractControllerTests {
 
 		mockMvc.perform(get("/notifications/unread-summary").header("X-Session-Token", session.token()))
 			.andExpect(status().isOk())
-			// Messages and connection requests have their own signals: only the notices count.
-			.andExpect(jsonPath("$.total").value(3))
-			.andExpect(jsonPath("$.byModule.MESSAGES").doesNotExist())
+			// Messages and connection requests have their own signals: only the notices count. The
+			// missed call is listed in the panel, so the bell counts it (issue #1230).
+			.andExpect(jsonPath("$.total").value(4))
+			.andExpect(jsonPath("$.byModule.MESSAGES").value(1))
 			.andExpect(jsonPath("$.byModule.NETWORK").value(1))
 			.andExpect(jsonPath("$.byModule.GROUPS").value(1))
 			.andExpect(jsonPath("$.byModule.OTHER").value(1));
@@ -122,8 +126,8 @@ class NotificationContractControllerTests {
 		mockMvc.perform(get("/notifications/unread-summary").param("context", "SOCIAL")
 				.header("X-Session-Token", session.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.total").value(3))
-			.andExpect(jsonPath("$.byModule.MESSAGES").doesNotExist());
+			.andExpect(jsonPath("$.total").value(4))
+			.andExpect(jsonPath("$.byModule.MESSAGES").value(1));
 
 		mockMvc.perform(get("/notifications/unread-summary").param("context", "OTHER")
 				.header("X-Session-Token", session.token()))

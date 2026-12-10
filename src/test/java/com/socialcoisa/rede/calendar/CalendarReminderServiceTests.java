@@ -26,6 +26,7 @@ import com.socialcoisa.rede.calendar.domain.CalendarParticipant;
 import com.socialcoisa.rede.calendar.domain.CalendarParticipantState;
 import com.socialcoisa.rede.calendar.domain.CalendarReminder;
 import com.socialcoisa.rede.calendar.domain.CalendarScope;
+import com.socialcoisa.rede.notifications.domain.NotificationListFilter;
 import com.socialcoisa.rede.notifications.application.port.out.NotificationRepository;
 import com.socialcoisa.rede.notifications.domain.Notification;
 
@@ -141,7 +142,7 @@ class CalendarReminderServiceTests {
 		reminders.deliverDue();
 
 		Notification sent = notifications.findByUserId(owner, Instant.now().plus(Duration.ofMinutes(1)),
-			null, 10)
+			NotificationListFilter.ALL, null, 10)
 			.stream()
 			.filter(notification -> "CALENDAR_REMINDER".equals(notification.kind()))
 			.findFirst()
@@ -259,7 +260,7 @@ class CalendarReminderServiceTests {
 
 		reminders.deliverDue();
 
-		String body = notifications.findByUserId(owner, null, null, 20).stream()
+		String body = notifications.findByUserId(owner, null, NotificationListFilter.ALL, null, 20).stream()
 			.filter(n -> "CALENDAR_REMINDER".equals(n.kind()))
 			.map(n -> n.body())
 			.findFirst()

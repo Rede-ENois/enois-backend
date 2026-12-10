@@ -1260,7 +1260,7 @@ controle de acesso.
 
 | Método | Rota | Descrição | Autenticação |
 |---|---|---|---|
-| GET | `/api/notifications` | Listar notificações (`?context=SOCIAL\|PROFESSIONAL`, `?unreadFirst=true`) | Sim |
+| GET | `/api/notifications` | Listar notificações (`?context=SOCIAL\|PROFESSIONAL`, `?unreadFirst=true`, `?read=true\|false`, `?excludeKind=A,B`) | Sim |
 | POST | `/api/notifications/{notificationId}/read` | Marcar como lida | Sim |
 | POST | `/api/notifications/read-all` | Marcar todas como lidas | Sim |
 | GET | `/api/notifications/unread-summary` | Unread count per area for menu indicators (`?context=SOCIAL\|PROFESSIONAL`) | Sim |
@@ -1303,6 +1303,22 @@ ponto na ordem, e não "pule as N primeiras". Por isso ler um aviso ou receber u
 página e outra não pula nem repete nenhum não lido. Um aviso que já tinha sido entregue como não lido
 e foi lido depois aparece de novo, uma vez, entre os lidos.
 
+Filtros sobre o aviso, aplicados **na consulta, antes do `limit`** (issue #1230). Todos opcionais;
+sem eles a resposta é a de antes:
+
+| Parâmetro | Valores | Efeito |
+| --- | --- | --- |
+| `read` | ausente, `true`, `false` | ausente: lidos e não lidos; `false`: só não lidos; `true`: só lidos. Vazio equivale a ausente; outro valor responde `400`. |
+| `excludeKind` | tipos separados por vírgula (`CONNECTION_REQUEST,NEW_MESSAGE`) | tira esses tipos da página. Espaços são aparados e vazios descartados (`A,,B`); desconhecido não muda nada; vazio equivale a ausente. |
+
+Combinam com `context`, `cursor` e `limit`. O painel pede a aba Novas com
+`?read=false&excludeKind=CONNECTION_REQUEST,NEW_MESSAGE,NEW_WORK_MESSAGE` e o Histórico com
+`?read=true&excludeKind=...`: a página volta cheia do que o painel lista, em vez de trazer linhas
+que o cliente esconde. Com `excludeKind`, o cursor continua saindo da última linha lida do banco
+(página com `items` vazio pode vir com `nextCursor`). `read` usa o índice
+`idx_notifications_user_is_read_created`. Com `unreadFirst=true` os filtros rodam sobre a página
+que já veio na ordem dos não lidos primeiro; a forma recomendada para só os não lidos é `read=false`.
+
 O `nextCursor` do modo novo sai pela mesma regra de sempre, sobre a página lida do banco
 (`page.size() == limit`), e o filtro de ator bloqueado roda depois. Por isso uma página que só tinha
 atores bloqueados vem com `items` vazio e **com** `nextCursor`: o cliente pede a próxima em vez de
@@ -1336,7 +1352,9 @@ kind of target for the whole page):
 Unread summary (`GET /api/notifications/unread-summary`): counts the person's unread notifications,
 leaving out those whose actor is blocked (either way) and applying the same `context` filter as the
 list. Messages (`NEW_MESSAGE`, `NEW_WORK_MESSAGE`) and `CONNECTION_REQUEST` are not counted: they have
-their own unread signals and the notices panel does not list them. Only areas with unread notifications appear in `byModule`; an area clears when its
+their own unread signals and the notices panel does not list them. Calls (`CALL_INCOMING`,
+`CALL_MISSED`, `CALL_ENDED`) stay in the same `MESSAGES` module but ARE counted: the panel lists
+them (issue #1230). Only areas with unread notifications appear in `byModule`; an area clears when its
 notifications are read (`/read` or `/read-all`). The kind to area mapping is
 `NotificationModule` (`MESSAGES`, `EVENTS`, `JOBS`, `COMPANIES`, `MENTORING`, `DAILY_GAMES`,
 `COMMUNITY_GAMES`, `COMMUNITY_PROJECTS`, `GROUPS`, `STUDY_PAIRS`, `BLOGS`, `NETWORK`, `OTHER`).
@@ -1347,7 +1365,7 @@ today (America/Sao_Paulo) whose attendance the person confirmed; events are soci
 `context=PROFESSIONAL`.
 
 ```json
-{ "total": 5, "byModule": { "MESSAGES": 3, "GROUPS": 1, "OTHER": 1 },
+{ "total": 4, "byModule": { "MESSAGES": 2, "GROUPS": 1, "OTHER": 1 },
   "byCommunity": { "community_...": 1 }, "eventsToday": 1 }
 ```
 
