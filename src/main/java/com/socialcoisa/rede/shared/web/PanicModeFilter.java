@@ -51,6 +51,10 @@ public class PanicModeFilter extends OncePerRequestFilter {
 			return;
 		}
 		response.setStatus(429);
+		// O navegador lê um 429 sem `Access-Control-Allow-Origin` como falha de CORS em vez de
+		// "tente de novo em instantes", e o app mostra erro de rede (§#1322). Só a origem que o
+		// portão marcou como confiável é refletida; ver {@link TrustedOriginCors}.
+		TrustedOriginCors.apply(request, response);
 		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 		response.setCharacterEncoding("UTF-8");
 		response.getWriter()
