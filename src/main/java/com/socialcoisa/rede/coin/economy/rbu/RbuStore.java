@@ -15,6 +15,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import com.socialcoisa.rede.coin.economy.PlatformClock;
+
 /**
  * Acesso às tabelas do RBU ({@code coin_rbu_*}) com SQL direto: são linhas de controle com
  * chaves naturais (dia, usuário+dia), e o que importa no RBU é a TRANSAÇÃO de cada lote, não
@@ -58,12 +60,16 @@ public class RbuStore {
 	}
 
 	/**
-	 * Publica uma revisão nova (revision = maior + 1). O passado não é tocado. Devolve false quando
-	 * outra gravação pegou o mesmo número antes (a corrida é resolvida pelo {@link #currentPolicy}).
+	 * Publica uma revisão nova (revision = maior + 1). O passado não é tocado. Devolve a revisão
+	 * GRAVADA (com o número que a tabela atribuiu); quando outra gravação pegou o mesmo número
+	 * antes, a corrida é resolvida pela {@link #currentPolicy} — e nesse caso a leitura é do fim do
+	 * dia da gravação, para que o arredondamento de segundo do {@code effective_at} não esconda a
+	 * revisão da outra execução.
 	 */
-	public boolean publishNew(RbuPolicy next) {
+	public RbuPolicy publishNew(RbuPolicy next) {
 		ensureInitial(next.createdAt());
-		return insertNew(next);
+		return insertNew(next, saved -> currentPolicy(saved.createdAt().atZone(PlatformClock.ZONE).toLocalDate()
+			.plusDays(1).atStartOfDay(PlatformClock.ZONE).toInstant()));
 	}
 
 	/**
@@ -71,13 +77,21 @@ public class RbuStore {
 	 * automática ANTERIOR é aposentada no histórico (id {@code auto@<revisão>}) — ela continua
 	 * visível e referenciada pelos créditos/ciclos que a usaram, e a vigente é sempre a {@code auto}.
 	 */
-	private boolean publishAuto(RbuPolicy next) {
+	private RbuPolicy publishAuto(RbuPolicy next) {
 		ensureInitial(next.createdAt());
 		jdbc.update("update coin_rbu_policy set id = concat(id, '@', revision) where id = ?", RbuPolicy.AUTO_ID);
-		return insertNew(next);
+		// Gravada: é a revisão `auto` que a próxima publicação aposenta.
+		return insertNew(next, auto -> auto);
 	}
 
-	private boolean insertNew(RbuPolicy next) {
+	/**
+	 * Grava a revisão e devolve a que ficou no banco. A atribuída aqui é a que foi gravada; a
+	 * releitura só acontece quando o insert perde a corrida do número de revisão — e é pela CHAVE
+	 * (o id é único na tabela), nunca pela busca da vigente no instante exato: {@code effective_at}
+	 * e {@code created_at} são {@code timestamp} e arredondam a fração (MariaDB corta abaixo de
+	 * 1 s), então "o vigente para o instante X" pode ser a revisão anterior à que acabou de entrar.
+	 */
+	private RbuPolicy insertNew(RbuPolicy next, java.util.function.Function<RbuPolicy, RbuPolicy> lostRace) {
 		Integer max = jdbc.queryForObject("select coalesce(max(revision), -1) from coin_rbu_policy", Integer.class);
 		int revision = (max == null ? -1 : max) + 1;
 		RbuPolicy saved = new RbuPolicy(next.id(), next.dailyMf(), next.monthlyBudgetMf(), revision, next.note(),
@@ -88,18 +102,19 @@ public class RbuStore {
 				saved.dailyMf(), saved.monthlyBudgetMf(), saved.revision(), saved.note(), saved.changedBy(),
 				java.sql.Timestamp.from(saved.effectiveAt()), java.sql.Timestamp.from(saved.createdAt()),
 				saved.origin(), saved.basisJson());
-			return true;
+			return saved;
 		}
 		catch (DataIntegrityViolationException raced) {
-			return false;
+			return lostRace.apply(saved);
 		}
 	}
 
 	/**
-	 * Grava o valor DINÂMICO de uma data (revisão de id {@code auto}) e devolve a revisão VIGENTE
-	 * depois da gravação. Ela pode não ser a recém-gravada: o admin publicou um valor manual mais
-	 * novo durante o cálculo, ou outra execução dinâmica gravou a revisão do mesmo número. Nos dois
-	 * casos a vigente é a que manda — um cálculo corrido nunca passa por cima de uma decisão manual.
+	 * Grava o valor DINÂMICO de uma data (revisão de id {@code auto}) e devolve a revisão que ficou
+	 * vigente: a recém-gravada ou, quando o insert perdeu a corrida do número de revisão, a
+	 * {@code auto} que a outra execução gravou (releitura por id). Com uma revisão MANUAL publicada
+	 * desde a leitura, nada é gravado e volta a manual — um cálculo corrido nunca passa por cima de
+	 * uma decisão manual. Sem ninguém elegível também não grava (o piso não passa a viger).
 	 *
 	 * <p>Uma revisão que nasceu com vigência FUTURA (planejou um dia à frente pelo comando do
 	 * admin) não é substituída: ela guarda o plano daquele dia até o dia chegar.
@@ -109,7 +124,10 @@ public class RbuStore {
 	public RbuPolicy saveAuto(RbuValueCalculator.Basis basis, long monthlyBudgetMf, Instant dayStart, Instant now) {
 		RbuPolicy current = currentPolicy(now);
 		// A vigente que não é dinâmica é decisão MANUAL do admin: o cálculo não passa por cima dela.
-		if (!current.dynamical()) {
+		if (!current.dynamical() || basis.eligible() == 0) {
+			// Sem ninguém elegível não há emissão: gravar o piso faria a revisão dizer que o lastro
+			// paga 1 faísca quando ninguém pode recebê-la. A vigente continua e o fechamento do dia
+			// registra a pendência (INSUFFICIENT, "sem base elegível").
 			return current;
 		}
 		// O teto de revisões por dia vale para as que JÁ VIGORAM hoje (a auto de agora e as
@@ -125,8 +143,7 @@ public class RbuStore {
 		}
 		RbuPolicy auto = new RbuPolicy(RbuPolicy.AUTO_ID, basis.dailyMf(), monthlyBudgetMf, 0, basis.note(),
 			"calculo-automatico", now, now, "auto", toJson(basis.view()));
-		publishAuto(auto);
-		return currentPolicy(now);
+		return publishAuto(auto);
 	}
 
 	private static String toJson(Map<String, Object> view) {
@@ -285,20 +302,20 @@ public class RbuStore {
 	}
 
 	/**
-	 * Avalia a política VIGENTE sem gravar revisão (o que o app mostra antes do fechamento do dia).
-	 * Na primeira vez, publica o valor inicial como revisão {@code auto}: enquanto ele for o
-	 * vigente, o distribuidor calcula pela fórmula no próximo fechamento.
+	 * Avalia a política VIGENTE (o que o app mostra antes do fechamento do dia). Na primeira vez,
+	 * publica o valor inicial como revisão {@code auto} (com a vigência da revisão que ele
+	 * substitui): enquanto ele for o vigente, o distribuidor calcula pela fórmula no próximo
+	 * fechamento. Sem ninguém elegível não grava — a vigente continua a que é.
 	 */
 	public RbuPolicy evaluateFor(long eligible, RbuValueCalculator.Inputs inputs, RbuParams params, Instant now) {
 		RbuPolicy current = currentPolicy(now);
-		if (!current.dynamical()) {
+		if (!current.dynamical() || eligible == 0) {
 			return current;
 		}
 		RbuValueCalculator.Basis basis = RbuValueCalculator.calculate(inputs, current.dailyMf(), params);
 		Instant effective = current.effectiveAt();
-		publishAuto(new RbuPolicy(RbuPolicy.AUTO_ID, basis.dailyMf(), current.monthlyBudgetMf(), 0, basis.note(),
-			"calculo-automatico", effective, now, "auto", toJson(basis.view())));
-		return currentPolicy(now);
+		return publishAuto(new RbuPolicy(RbuPolicy.AUTO_ID, basis.dailyMf(), current.monthlyBudgetMf(), 0,
+			basis.note(), "calculo-automatico", effective, now, "auto", toJson(basis.view())));
 	}
 
 	/** A política vigente com as colunas de cálculo mapeadas (não nula quando vem da tabela). */

@@ -377,6 +377,79 @@ class RbuFlowTests {
 	}
 
 	@Test
+	void diaSemNinguemElegivelFicaPendenteENaoGravaOPiso() {
+		// O fechamento direto (o admin da API criar sessão já exceto da suspensão de teste).
+		LocalDate dia = clock.today();
+		// Ninguém neste dia pode receber: todas as contas da suíte são SUSPENDED. Mas cada uma tem o
+		// crédito que o próximo fechamento tentaria pagar — sem tirá-lo, a base não é vazia.
+		jdbc.update("delete from coin_rbu_credits where rbu_day = ?", dia.toString());
+		List<String> contas = jdbc.queryForList("select id from users", String.class);
+		contas.forEach(conta -> jdbc.update("insert into user_sanctions (id, user_id, report_id, type, reason, status, "
+			+ "created_at) values (?, ?, null, 'SUSPENDED', 'teste RBU', 'ACTIVE', current_timestamp)",
+			"san_" + System.nanoTime(), conta));
+		try {
+			// A revisão vigente é a inicial (3 faíscas, dinâmica) antes do fechamento.
+			assertThat(rbuStore.currentPolicy(clock.now()).id()).isEqualTo(RbuPolicy.INITIAL_ID);
+			RbuDistributor.DayOutcome resultado = distributor.closeDay(dia);
+			assertThat(resultado.state()).as("sem base elegível o dia não fecha como pago")
+				.isEqualTo(RbuCycle.State.INSUFFICIENT);
+			assertThat(resultado.paid()).isZero();
+			assertThat(jdbc.queryForObject("select message from coin_rbu_cycles where rbu_day = ?", String.class,
+				dia.toString())).contains("Sem base elegível");
+			assertThat(rbuStore.history()).as("a revisão automática não grava o piso").noneMatch(RbuPolicy::automatic);
+			assertThat(rbuStore.currentPolicy(clock.now()).id()).as("a vigente continua a mesma")
+				.isEqualTo(RbuPolicy.INITIAL_ID);
+		}
+		finally {
+			contas.forEach(conta -> jdbc.update("delete from user_sanctions where user_id = ? and reason = 'teste RBU'",
+				conta));
+		}
+		// Com base de volta, o mesmo dia fecha (o INSUFFICIENT não trava a recuperação).
+		contaAntiga();
+		assertThat(distributor.closeDay(dia).state()).isEqualTo(RbuCycle.State.DONE);
+	}
+
+	/** Uma conta elegível sem passar pela sessão (o admin da API criaria login com suspensão de teste em vigor). */
+	private void contaAntiga() {
+		String id = "rbu_" + System.nanoTime();
+		Instant quando = clock.startOfDay(clock.today().minusDays(10));
+		jdbc.update("insert into users (id, username, name, email, open_to_work, is_mentor, created_at, updated_at) "
+			+ "values (?, ?, ?, ?, false, false, ?, ?)", id, id, id, id + "@teste.local", quando, quando);
+	}
+
+	/**
+	 * O relógio de São Paulo com a fração no último microssegundo do segundo: as colunas
+	 * `effective_at`/`created_at` são timestamp com precisão de segundo (MariaDB) e o instante
+	 * ARREDONDA — a releitura "do vigente para agora" parecia a revisão anterior. A revisão gravada
+	 * é a que vale, sem depender desse arredondamento.
+	 */
+	private java.time.Clock clockStarred(Instant when) {
+		long micros = when.getEpochSecond() * 1_000_000L + 999_999L;
+		return java.time.Clock.fixed(Instant.ofEpochSecond(micros / 1_000_000L, 999_999_000L),
+			PlatformClock.ZONE);
+	}
+
+	@Test
+	void aRevisaoGravadaEADevolvidaMesmoQuandoOInstanteArredonda() {
+		java.time.Clock estrelado = clockStarred(clock.now());
+		Instant agora = estrelado.instant();
+		RbuStore noInstanteEstrelado = new RbuStore(jdbc, estrelado, RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF, 2);
+		RbuValueCalculator.Basis basis = RbuValueCalculator.calculate(new RbuValueCalculator.Inputs(
+			fais(100_000_000), 0, 100, RbuValueCalculator.REFERENCE_MICROS), 0, SEM_LIMITE);
+		RbuPolicy gravada = noInstanteEstrelado.saveAuto(basis, RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF,
+			clock.startOfDay(clock.today()), agora);
+		assertThat(gravada.id()).as("a devolvida é a recém-gravada, não a que arredondou para cima")
+			.isEqualTo(RbuPolicy.AUTO_ID);
+		assertThat(gravada.revision()).isEqualTo(noInstanteEstrelado.history().get(0).revision());
+		assertThat(gravada.dailyMf()).as("o valor é o do cálculo").isEqualTo(basis.dailyMf());
+		assertThat(gravada.effectiveAt()).isEqualTo(agora);
+		// E fica no banco como a revisão `auto` (com o valor do cálculo, não o anterior).
+		RbuPolicy noBanco = rbuStore.history().get(0);
+		assertThat(noBanco.id()).isEqualTo(RbuPolicy.AUTO_ID);
+		assertThat(noBanco.dailyMf()).isEqualTo(basis.dailyMf());
+	}
+
+	@Test
 	void faiscaMaisCaraPagaMenosFaiscasEFaiscaMaisBarataPagaMais() {
 		// Sem limite de variação neste teste: o valor anterior não desloca o reajuste da cotação.
 		RbuParams livre = new RbuParams(true, 1_000L, 10_000_000L, 365, 10, 100);

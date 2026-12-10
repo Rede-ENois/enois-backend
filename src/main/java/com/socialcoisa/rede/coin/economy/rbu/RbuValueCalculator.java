@@ -116,8 +116,9 @@ public final class RbuValueCalculator {
 		long available = Math.max(0, usable - reserve);
 
 		if (persons == 0 || available == 0) {
-			// Sem base elegível não há emissão; sem lastro o direito fica no piso e o distribuidor
-			// registra a insuficiência como já faz (nada é pago, o dia fica pendente).
+			// Sem base elegível não há emissão: o dia fica pendente (o distribuidor registra o
+			// INSUFFICIENT "sem base elegível" e a revisão automática não grava o piso). Sem lastro o
+			// direito fica no piso, de novo só como referência — o distribuidor registra a falta.
 			long daily = clamp(params.minDailyMf(), params);
 			boolean noBudget = available == 0;
 			String note = persons == 0 ? "Sem base elegível para dividir o lastro." : "Sem lastro disponível no cofre.";

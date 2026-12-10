@@ -232,7 +232,8 @@ public class RbuService {
 		java.time.Instant now = clock.now();
 		RbuPolicy current = store.persistedPolicy(now).orElse(null);
 		if (current == null || current.dynamical()) {
-			// Exibição provisória (id "auto", criada agora): só a parada do dia efetiva a vigente.
+			// Exibição provisória (id "auto", criada agora, quando há elegíveis): só a parada do dia
+			// efetiva a vigente.
 			long eligible = elegiveisHoje();
 			return store.evaluateFor(eligible, distributor.inputs(eligible), distributor.params(), now);
 		}

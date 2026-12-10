@@ -217,6 +217,14 @@ public class RbuDistributor {
 	long amountPerUser = policy.dailyMf();
 		long remainingBudget = policy.monthlyBudgetMf() - store.committedInMonth(YearMonth.from(day).toString());
 
+		// Sem ninguém elegível o dia não é pago nem entra no comprometido do mês: ele fica PENDENTE,
+		// com o motivo, até haver base. Gravá-lo DONE com o valor do piso faria o ciclo dizer que o
+		// dia pagou uma emissão que não aconteceu.
+		if (eligible == 0 && (existing == null || existing.state() == RbuCycle.State.INSUFFICIENT)) {
+			registerInsufficient(day, policy, 0, 0, now, "Sem base elegível: o dia fica pendente até haver quem receba.");
+			return new DayOutcome(day.toString(), false, RbuCycle.State.INSUFFICIENT, 0, 0, 0, reasons);
+		}
+
 		// Dia inteiro ou nada: o orçamento tem que cobrir TODOS os que faltam pagar neste dia. A falta
 		// só se registra se o ciclo não existe ou já estava INSUFFICIENT: uma execução concorrente que
 		// reivindicou o ciclo (RUNNING) pode já estar pagando, e o orçamento lido antes do primeiro
@@ -480,9 +488,14 @@ public class RbuDistributor {
 	}
 
 	private void registerInsufficient(LocalDate day, RbuPolicy policy, int eligible, long missing, Instant now) {
+		registerInsufficient(day, policy, eligible, missing, now, "Orçamento do mês insuficiente para " + eligible
+			+ " pessoas: faltam " + RbuStore.faiscas(missing) + " faíscas. Nada foi pago; o dia fica pendente.");
+	}
+
+	private void registerInsufficient(LocalDate day, RbuPolicy policy, int eligible, long missing, Instant now,
+			String message) {
 		RbuCycle insufficient = RbuCycle.running(day.toString(), eligible, policy.dailyMf(), missing, policy.id(),
-			now).insufficient(missing, "Orçamento do mês insuficiente para " + eligible + " pessoas: faltam "
-				+ RbuStore.faiscas(missing) + " faíscas. Nada foi pago; o dia fica pendente.", now);
+			now).insufficient(missing, message, now);
 		if (store.claimCycle(day, eligible, policy.dailyMf(), missing, policy.id(), now)
 				|| store.cycle(day).map(c -> c.state() == RbuCycle.State.INSUFFICIENT).orElse(false)) {
 			store.finish(insufficient);
