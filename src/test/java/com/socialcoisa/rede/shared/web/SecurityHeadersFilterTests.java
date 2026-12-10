@@ -66,21 +66,10 @@ class SecurityHeadersFilterTests {
 	}
 
 	@Test
-	void oQuadroDoKofNaoRecebeAFechaduraContraEmbutir() throws Exception {
+	void oQuadroDoKofNaoECaminhoDesteBackend() throws Exception {
+		// O quadro do KofScript e servido pelo front (`/kof/*` da propria app): aqui e um caminho
+		// comum, e caminho comum leva a fechadura contra embutir como qualquer outro.
 		MockHttpServletResponse response = run(new MockHttpServletRequest("GET", "/kof/kof-sandbox.html"));
-		// A CSP e a do proprio quadro (aqui, a de teste: sem a rota real, o filtro nao inventa uma).
-		// O que importa: nem `DENY` nem a CSP estrita desta classe podem vencer o controller.
-		assertThat(response.getHeader("X-Frame-Options")).isNull();
-		assertThat(response.getHeader("Content-Security-Policy")).isNull();
-		// O resto da politica de resposta continua valendo.
-		assertThat(response.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
-		assertThat(response.getHeader("Cross-Origin-Opener-Policy")).isEqualTo("same-origin");
-		assertThat(response.getHeader("Referrer-Policy")).isEqualTo("no-referrer");
-	}
-
-	@Test
-	void oCaminhoParecidoNaoEscapaDaFechadura() throws Exception {
-		MockHttpServletResponse response = run(new MockHttpServletRequest("GET", "/kof/kof-sandbox.html/x"));
 		assertThat(response.getHeader("X-Frame-Options")).isEqualTo("DENY");
 		assertThat(response.getHeader("Content-Security-Policy")).isEqualTo(
 			"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");

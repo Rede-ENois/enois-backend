@@ -196,10 +196,10 @@ public final class SafeHtml {
 	 * Sanitiza o HTML de uma pagina. Devolve {@code null} quando nao sobra nada util.
 	 * O conteudo do {@code <style>} do documento colado e preservado e reanexado no inicio.
 	 *
-	 * A pagina e a unica superficie que preserva os {@code <script type="text/kof">}: eles NAO
-	 * rodam no documento servido (`script-src 'none'`) — quem os executa e o quadro dedicado do
-	 * KofScript, na origem de conteudo, com o interpretador oficial. Bio, card de projeto e blog
-	 * continuam sem script nenhum.
+	 * Toda superficie HTML (pagina, bio, card de projeto, portfolio, blog, aviso) preserva os
+	 * {@code <script type="text/kof">}: eles NAO rodam no documento servido — quem os executa e o
+	 * quadro dedicado do KofScript do front (`KofHtmlFrame`, origem opaca, interpretador oficial).
+	 * Qualquer outro {@code <script>} continua sem passar na allowlist, em toda superficie.
 	 */
 	public static String sanitizePageHtml(String raw) {
 		return sanitize(raw, MAX_PAGE_HTML, "PAGE_HTML_TOO_LONG", "HTML da pagina", true);
@@ -220,17 +220,17 @@ public final class SafeHtml {
 	 * texto, que continua existindo ao lado).
 	 */
 	public static String sanitizeProfileHtml(String raw) {
-		return sanitize(raw, MAX_PROFILE_HTML, "PROFILE_HTML_TOO_LONG", "HTML do perfil", false);
+		return sanitize(raw, MAX_PROFILE_HTML, "PROFILE_HTML_TOO_LONG", "HTML do perfil", true);
 	}
 
 	/** HTML obrigatório do card de projeto: mesma limpeza da família, teto próprio. */
 	public static String sanitizeProjectHtml(String raw) {
-		return sanitize(raw, MAX_PROJECT_HTML, "PROJECT_HTML_TOO_LONG", "HTML do projeto", false);
+		return sanitize(raw, MAX_PROJECT_HTML, "PROJECT_HTML_TOO_LONG", "HTML do projeto", true);
 	}
 
 	/** HTML da página do portfólio: mesma limpeza da família, teto de página inteira. */
 	public static String sanitizePortfolioHtml(String raw) {
-		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio", false);
+		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio", true);
 	}
 
 	public static String requireProfileHtml(String raw) {
@@ -247,7 +247,7 @@ public final class SafeHtml {
 	 * de blog em vez de pagina/perfil.
 	 */
 	public static String sanitizeBlogHtml(String raw) {
-		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", false);
+		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", true);
 	}
 
 	public static String requireBlogHtml(String raw) {
@@ -263,9 +263,8 @@ public final class SafeHtml {
 	 * restritos, CSS sem import/expression/url remota, e teto aplicado sobre o RESULTADO (que e o
 	 * valor guardado e renderizado).
 	 *
-	 * @param keepKofScripts quando true (so a pagina), os `<script type="text/kof">` saem da
-	 *        limpeza por marcador e voltam verbatim no fim; qualquer outra tag `<script>` continua
-	 *        morrendo na allowlist.
+	 * @param keepKofScripts quando true, os `<script type="text/kof">` saem da limpeza por marcador
+	 *        e voltam verbatim no fim; qualquer outra tag `<script>` continua morrendo na allowlist.
 	 */
 	private static String sanitize(String raw, int maxLength, String tooLongCode, String label,
 		boolean keepKofScripts) {

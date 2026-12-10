@@ -462,7 +462,7 @@ class SafeHtmlTests {
 			.doesNotContain("<script").doesNotContain("onclick=\"alert");
 	}
 
-	// ===== KofScript: a pagina e a unica superficie que preserva <script type="text/kof"> =====
+	// ===== KofScript: toda superficie HTML preserva <script type="text/kof"> =====
 
 	@Test
 	void kofScriptSurvivesThePageSanitizer() {
@@ -514,12 +514,30 @@ class SafeHtmlTests {
 	}
 
 	@Test
-	void kofScriptsDieOutsidePages() {
-		String corpo = "<script type=\"text/kof\">main() { println(\"a\") }</script><p>x</p>";
+	void kofScriptSurvivesEveryHtmlSurface() {
+		String corpo = "<p>x</p><script type=\"text/kof\">main() { println(\"a\") }</script>";
+		String esperado = "<script type=\"text/kof\">main() { println(\"a\") }</script>";
 
-		assertThat(SafeHtml.sanitizeProfileHtml(corpo)).doesNotContain("text/kof");
-		assertThat(SafeHtml.sanitizeProjectHtml(corpo)).doesNotContain("text/kof");
-		assertThat(SafeHtml.sanitizeBlogHtml(corpo)).doesNotContain("text/kof");
+		assertThat(SafeHtml.sanitizeProfileHtml(corpo)).contains(esperado);
+		assertThat(SafeHtml.requireProfileHtml(corpo)).contains(esperado);
+		assertThat(SafeHtml.sanitizeProjectHtml(corpo)).contains(esperado);
+		assertThat(SafeHtml.sanitizePortfolioHtml(corpo)).contains(esperado);
+		assertThat(SafeHtml.sanitizeBlogHtml(corpo)).contains(esperado);
+		assertThat(SafeHtml.requireBlogHtml(corpo)).contains(esperado);
+	}
+
+	@Test
+	void otherScriptsStillDieOnEverySurface() {
+		// A porta aberta e so para KofScript: `<script>` comum continua morrendo fora da pagina tambem.
+		String corpo = "<script>alert(1)</script><p>x</p>";
+		String modulo = "<script type=\"module\">alert(2)</script><p>x</p>";
+
+		for (String html : new String[] {corpo, modulo}) {
+			assertThat(SafeHtml.sanitizeProfileHtml(html)).doesNotContain("alert");
+			assertThat(SafeHtml.sanitizeProjectHtml(html)).doesNotContain("alert");
+			assertThat(SafeHtml.sanitizePortfolioHtml(html)).doesNotContain("alert");
+			assertThat(SafeHtml.sanitizeBlogHtml(html)).doesNotContain("alert");
+		}
 	}
 
 	@Test
