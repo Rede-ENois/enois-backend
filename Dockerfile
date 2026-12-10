@@ -24,14 +24,16 @@ COPY --from=builder /app/model/open-nsfw.onnx /app/data/open-nsfw.onnx
 # temurin de destino não tem curl, wget nem apk utilizável (rc=127), então não há sonda de
 # espelho aqui. O espelho que responde ao índice pode dar 404 no `.deb` (foi o que derrubou
 # a promoção do #1271): o update vem primeiro, o `.deb` sai por `apt-get download` pelo
-# espelho que respondeu, e o `install` recebe só os arquivos baixados. O curl que a sonda
-# anterior instalava não fica na imagem final.
+# espelho que respondeu, e o `install` recebe só os arquivos baixados (com `./`, que é o que
+# o apt reconhece como arquivo e não como nome de pacote). O curl que a sonda anterior
+# instalava não fica na imagem final.
 COPY --from=ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/ubuntu.sources
 COPY --from=ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 /usr/share/keyrings/ubuntu-archive-keyring.gpg /usr/share/keyrings/ubuntu-archive-keyring.gpg
 RUN set -eux; \
     apt-get -o Acquire::Retries=3 update; \
     apt-get download ffmpeg libheif1; \
-    apt-get install -y --no-install-recommends $(ls *.deb); \
+    set -- ./ffmpeg_*.deb ./libheif1_*.deb; \
+    apt-get install -y --no-install-recommends "$@"; \
     rm -f *.deb; \
     rm -rf /var/lib/apt/lists/*; \
     mkdir -p /app/data; \
