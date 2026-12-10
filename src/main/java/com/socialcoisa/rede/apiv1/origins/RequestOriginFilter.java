@@ -132,7 +132,7 @@ class RequestOriginFilter extends OncePerRequestFilter {
 				chain.doFilter(request, response);
 				return;
 			}
-			reject(response, "ORIGIN_REQUIRED",
+			reject(request, response, "ORIGIN_REQUIRED",
 				"Toda requisicao precisa de origem cadastrada. O navegador envia Origin; chamadas de "
 					+ "servidor devem enviar X-Client-Origin com uma origem cadastrada.");
 			return;
@@ -152,11 +152,11 @@ class RequestOriginFilter extends OncePerRequestFilter {
 
 		if (!trusted && !registered) {
 			if (origins.isBlocked(normalized)) {
-				reject(response, "ORIGIN_BLOCKED",
+				reject(request, response, "ORIGIN_BLOCKED",
 					"Esta origem foi bloqueada por atividade suspeita. Remova-a em /developers/origins.");
 			}
 			else {
-				reject(response, "ORIGIN_NOT_ALLOWED",
+				reject(request, response, "ORIGIN_NOT_ALLOWED",
 					"Cadastre a origem do seu app em /developers/origins para usar a API.");
 			}
 			return;
@@ -168,7 +168,7 @@ class RequestOriginFilter extends OncePerRequestFilter {
 				setCors(response, origin);
 			}
 			abuse.recordFailure(normalized);
-			reject(response, "ORIGIN_NOT_TRUSTED",
+			reject(request, response, "ORIGIN_NOT_TRUSTED",
 				"Rotas de administracao e moderacao aceitam apenas a origem do frontend.");
 			return;
 		}
@@ -340,11 +340,15 @@ class RequestOriginFilter extends OncePerRequestFilter {
 		return ADMIN_PATH.matches(path) || MODERATION_PATH.matches(path);
 	}
 
-	private static void reject(HttpServletResponse response, String code, String message) throws IOException {
+	private static void reject(HttpServletRequest request, HttpServletResponse response, String code,
+			String message) throws IOException {
 		response.setStatus(403);
 		// Um CDN/proxy não pode guardar o bloqueio e devolvê-lo para uma origem válida depois.
 		response.setHeader("Cache-Control", "no-store");
-		response.setHeader("Vary", "Origin");
+		// Sem o cabeçalho de CORS o navegador mostra a recusa como "falha de rede" e esconde o
+		// código real (ORIGIN_NOT_TRUSTED vira CORS na tela). Só a origem confiável é refletida;
+		// as recusas por origem não cadastrada/bloqueada continuam sem ele, como antes.
+		TrustedOriginCors.apply(request, response);
 		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 		response.setCharacterEncoding("UTF-8");
 		response.getWriter().write("{\"code\":\"" + code + "\",\"message\":\"" + message + "\"}");
