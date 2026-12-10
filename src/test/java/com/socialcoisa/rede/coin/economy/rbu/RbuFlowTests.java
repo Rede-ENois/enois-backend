@@ -355,6 +355,10 @@ class RbuFlowTests {
 		var admin = auth();
 		var a = authAntiga();
 		COFRE.set(fais(100_000_000));
+		// A revisão inicial ("rbu_policy_initial") é semeada pelo fechamento quando nenhuma existe, e
+		// ela ainda é dinâmica: o cálculo grava a revisão `auto` e o crédito a referencia. Garantir o
+		// estado antes também deixa o teste independente do que outro teste deixou na tabela.
+		rbu.history();
 		closeHoje(admin);
 		long valor = valorPago(a.userId(), clock.today());
 		// Base da suíte inteira (as outras classes criam contas): o valor é o mesmo da fórmula com

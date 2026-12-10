@@ -12,11 +12,11 @@ import com.socialcoisa.rede.shared.web.ApiException;
  *
  * @param dailyMf valor diário em milésimos de faísca (1 faísca = 1.000)
  * @param monthlyBudgetMf teto de emissão do RBU por mês; o distribuidor nunca passa dele
- * @param trigger "auto" quando a revisão veio do cálculo dinâmico, "manual" quando foi o admin
+ * @param origin "auto" quando a revisão veio do cálculo dinâmico, "manual" quando foi o admin
  * @param basisJson a vista do cálculo ({@code RbuValueCalculator.Basis.view()}) em JSON, para o painel
  */
 public record RbuPolicy(String id, long dailyMf, long monthlyBudgetMf, int revision, String note,
-		String changedBy, Instant effectiveAt, Instant createdAt, String trigger, String basisJson) {
+		String changedBy, Instant effectiveAt, Instant createdAt, String origin, String basisJson) {
 
 	/** Índice da revisão inicial (semeada pela primeira leitura do RBU, via {@code RbuStore}). */
 	public static final String INITIAL_ID = "rbu_policy_initial";

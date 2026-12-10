@@ -81,13 +81,13 @@ public class RbuStore {
 		Integer max = jdbc.queryForObject("select coalesce(max(revision), -1) from coin_rbu_policy", Integer.class);
 		int revision = (max == null ? -1 : max) + 1;
 		RbuPolicy saved = new RbuPolicy(next.id(), next.dailyMf(), next.monthlyBudgetMf(), revision, next.note(),
-			next.changedBy(), next.effectiveAt(), next.createdAt(), next.trigger(), next.basisJson());
+			next.changedBy(), next.effectiveAt(), next.createdAt(), next.origin(), next.basisJson());
 		try {
 			jdbc.update("insert into coin_rbu_policy (id, daily_mf, monthly_budget_mf, revision, note, changed_by, "
-				+ "effective_at, created_at, trigger, basis_json) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", saved.id(),
+				+ "effective_at, created_at, origin, basis_json) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", saved.id(),
 				saved.dailyMf(), saved.monthlyBudgetMf(), saved.revision(), saved.note(), saved.changedBy(),
 				java.sql.Timestamp.from(saved.effectiveAt()), java.sql.Timestamp.from(saved.createdAt()),
-				saved.trigger(), saved.basisJson());
+				saved.origin(), saved.basisJson());
 			return true;
 		}
 		catch (DataIntegrityViolationException raced) {
@@ -420,7 +420,7 @@ public class RbuStore {
 		return new RbuPolicy(rs.getString("id"), rs.getLong("daily_mf"), rs.getLong("monthly_budget_mf"),
 			rs.getInt("revision"), rs.getString("note"), rs.getString("changed_by"),
 			rs.getTimestamp("effective_at").toInstant(), rs.getTimestamp("created_at").toInstant(),
-			rs.getString("trigger"), rs.getString("basis_json"));
+			rs.getString("origin"), rs.getString("basis_json"));
 	}
 
 	private static RbuCycle cycle(ResultSet rs, int row) throws SQLException {

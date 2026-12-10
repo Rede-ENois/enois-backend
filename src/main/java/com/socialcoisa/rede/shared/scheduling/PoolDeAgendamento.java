@@ -24,8 +24,8 @@ import java.util.Map;
  * usuário notar.</li>
  * </ul>
  *
- * <p>A tabela abaixo é o catálogo do que existe hoje: 77 anotações em 68 classes — 15 na entrega, 10
- * na moderação e 52 na manutenção. O executor por pool é a etapa seguinte: o critério, a classificação
+ * <p>A tabela abaixo é o catálogo do que existe hoje: 81 anotações em 71 classes — 15 na entrega, 10
+ * na moderação e 56 na manutenção (a conferência semanal do RBU é o job mais novo). O executor por pool é a etapa seguinte: o critério, a classificação
  * da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de manutenção já existem; a troca
  * dos {@code @Scheduled} de pool não está ligada nesta entrega e está registrada em
  * {@code docs/SCHEDULING.md}.</p>
