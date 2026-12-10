@@ -59,14 +59,27 @@ class RbuController {
 			@RequestBody PolicyRequest request) {
 		CurrentUser admin = currentUserResolver.resolve(sessionToken);
 		adminGuard.requireAdmin(admin);
-		if (request.dailyMf() == null) {
-			throw new com.socialcoisa.rede.shared.web.ApiException(400, "INVALID_RBU_VALUE",
-				"Informe o valor diário (dailyMf; 3 faíscas = 3000).");
-		}
+		// Sem dailyMf: devolve o valor ao cálculo dinâmico (cofre + cotação).
 		return rbu.changePolicy(request.dailyMf(), request.monthlyBudgetMf(), request.note(), admin.id().value());
 	}
 
 	record PolicyRequest(Long dailyMf, Long monthlyBudgetMf, String note) {
+	}
+
+	/** Recalcula agora o valor dinâmico (cofre + cotação) e publica a revisão. */
+	@PostMapping("/admin/carteira/rbu/recalcular")
+	Map<String, Object> recalculate(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser admin = currentUserResolver.resolve(sessionToken);
+		adminGuard.requireAdmin(admin);
+		return rbu.recalculate(admin.id().value());
+	}
+
+	/** Confere o mês do RBU com o ledger agora (o mesmo comando do domingo). */
+	@PostMapping("/admin/carteira/rbu/conferir")
+	Map<String, Object> reconcile(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser admin = currentUserResolver.resolve(sessionToken);
+		adminGuard.requireAdmin(admin);
+		return rbu.reconcile(admin.id().value());
 	}
 
 	/** Quem receberia (e por que não) num dia, sem pagar nada. */

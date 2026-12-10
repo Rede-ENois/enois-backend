@@ -326,6 +326,44 @@ class RpaFlowTests {
 			Integer.class, "rpa:" + CICLO)).as("reserva do ciclo uma vez só").isEqualTo(1);
 	}
 
+	@Test
+	void calculoSimultaneoDoMesmoCicloNaoDuplicaReservaNemTitulo() throws Exception {
+		authAdmin();
+		// Duas execuções entram juntas (o agendamento e o comando do admin): uma espera a outra e o
+		// ciclo termina com UMA reserva, cada título uma vez e o settled uma vez.
+		java.util.concurrent.CountDownLatch partida = new java.util.concurrent.CountDownLatch(1);
+		java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+		try {
+			java.util.List<java.util.concurrent.Future<RpaDistributor.CycleOutcome>> execucoes = new java.util.ArrayList<>();
+			for (int i = 0; i < 2; i++) {
+				execucoes.add(pool.submit(() -> {
+					partida.await();
+					return distributor.settle(CICLO);
+				}));
+			}
+			partida.countDown();
+			for (var execucao : execucoes) {
+				assertThat(execucao.get(60, java.util.concurrent.TimeUnit.SECONDS).settled()).isTrue();
+			}
+		}
+		finally {
+			pool.shutdownNow();
+		}
+		assertThat(jdbc.queryForObject("select count(*) from coin_entries where kind = 'RESERVE_IN' and ref_id = ?",
+			Integer.class, "rpa:" + CICLO)).as("reserva do ciclo uma vez só").isEqualTo(1);
+		assertThat(jdbc.queryForObject("select state from coin_rpa_cycles where id = ?", String.class, CICLO))
+			.isEqualTo("SETTLED");
+		var pagos = jdbc.queryForList("select c.ref, count(*) as n from coin_rpa_candidates c where c.cycle_id = ? "
+			+ "and c.status = 'PAID' group by c.ref", CICLO);
+		for (var pago : pagos) {
+			assertThat(((Number) pago.get("N")).intValue()).as("um título por ref no ciclo").isEqualTo(1);
+			assertThat(jdbc.queryForObject("select count(*) from coin_entries where kind = 'REWARD' and ref_id = ?",
+				Integer.class, pago.get("REF"))).as("um lançamento no ledger por ref").isEqualTo(1);
+		}
+		assertThat(jdbc.queryForObject("select count(*) from coin_entries where kind = 'REWARD' "
+			+ "and ref_id like ?", Integer.class, "rpa:" + CICLO + ":%")).isEqualTo(pagos.size());
+	}
+
 	// ------------------------------------------------------------------ apoio
 
 	/** Sessão admin real ({@code users.is_admin}), como em produção. */

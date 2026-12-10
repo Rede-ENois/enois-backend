@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -72,6 +75,60 @@ class RbuFlowTests {
 	@Autowired
 	private PlatformClock clock;
 
+	/**
+	 * O cálculo dinâmico, com fonte CONTROLADA: a base H2 é compartilhada (a tesouraria não tem o
+	 * gênese inteiro e as contas dos outros testes variam) e o teste precisa do lastro e da cotação
+	 * que ele mesmo definiu. O limite de variação sai por {@code @DynamicPropertySource}; o resto da
+	 * fórmula (faixa, horizonte, reserva) é o padrão.
+	 */
+	private static final java.util.concurrent.atomic.AtomicLong COFRE = new java.util.concurrent.atomic.AtomicLong();
+
+	private long cotacaoMicros = RbuValueCalculator.REFERENCE_MICROS;
+
+	/**
+	 * Cada dia pago deixa uma revisão: o limite de variação do cálculo (−/+) é contra o valor
+	 * ANTERIOR, e um teste não pode começar do valor que o anterior deixou. Sem limite de variação
+	 * aqui, o valor de cada teste sai só do cofre e da cotação que ele mesmo controla.
+	 */
+	private static final RbuParams SEM_LIMITE = new RbuParams(true, 1_000L, 10_000_000L, 365, 10, 100);
+
+	@DynamicPropertySource
+	static void calculoDoTeste(DynamicPropertyRegistry registry) {
+		// A suíte não é um ambiente real: a base é compartilhada e o cálculo dinâmico tem que rodar
+		// sem o relógio de agendamento do Spring. Sem limite de variação (o valor venha do lastro).
+		registry.add("spring.task.scheduling.enabled", () -> "false");
+		registry.add("rede.coin.rbu.dynamic.max-change-pct", () -> 100);
+	}
+
+	@BeforeEach
+	void fonteDoCalculo() {
+		distributor.useParams(SEM_LIMITE);
+		COFRE.set(fais(20_000_000));
+		cotacaoMicros = RbuValueCalculator.REFERENCE_MICROS;
+		distributor.useInputs(new RbuDistributor.DynamicInputs() {
+			@Override
+			public long treasuryMf() {
+				return COFRE.get();
+			}
+
+			@Override
+			public long rbuReserveMf() {
+				return distributor.reserveBalance();
+			}
+
+			@Override
+			public long rateMicros() {
+				return cotacaoMicros;
+			}
+		});
+	}
+
+	@AfterEach
+	void voltaAoMundoReal() {
+		distributor.useInputs(null);
+		distributor.useParams(null);
+	}
+
 	@BeforeEach
 	@AfterEach
 	void limpaRbu() {
@@ -79,7 +136,7 @@ class RbuFlowTests {
 			+ "or ref_id like 'reserva-tesouraria:rbu:%' or ref_id like 'liberacao-tesouraria:rbu-%'");
 		jdbc.update("delete from coin_rbu_credits");
 		jdbc.update("delete from coin_rbu_cycles");
-		jdbc.update("delete from coin_rbu_policy where revision > 0");
+		jdbc.update("delete from coin_rbu_policy");
 		// O snapshot de saldo acompanha o que foi removido (a soma continua fechando com o gênese).
 		jdbc.update("update coin_accounts set balance = coalesce((select sum(e.amount) from coin_entries e "
 			+ "where e.account_id = coin_accounts.account_id), 0), version = version + 1");
@@ -244,8 +301,9 @@ class RbuFlowTests {
 		assertThat(reserva).isEqualTo(entrou - saiu);
 		// O valor pago saiu da reserva, não foi criado do nada.
 		assertThat(jdbc.queryForObject("select coalesce(sum(amount), 0) from coin_entries where account_id = ? and "
-			+ "kind = 'REWARD' and ref_id = ?", Long.class, a.userId(), "rbu:" + a.userId() + ":" + clock.today()))
-			.isEqualTo(3_000L);
+			+ "kind = 'REWARD' and ref_id = ?", Long.class, a.userId(), "rbu:" + a.userId() + ":" + clock.today())).as("ledger = crédito do dia")
+			.isEqualTo(jdbc.queryForObject("select amount_mf from coin_rbu_credits where user_id = ? and rbu_day = ?",
+				Long.class, a.userId(), clock.today().toString()));
 		assertThat(rbu.dashboard()).containsKeys("reservaMf", "orcamentoMf", "disponivelMf", "projecaoAnualMf");
 	}
 
@@ -290,6 +348,149 @@ class RbuFlowTests {
 			.andExpect(status().isForbidden());
 	}
 
+	// ------------------------------------------------------------------ valor dinâmico
+
+	@Test
+	void valorDiarioSaiDoCofreEDaCotacaoEFicaGravadoNoRecibo() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		COFRE.set(fais(100_000_000));
+		closeHoje(admin);
+		long valor = valorPago(a.userId(), clock.today());
+		// Base da suíte inteira (as outras classes criam contas): o valor é o mesmo da fórmula com
+		// essa base, e a revisão gravada é a automática (não a inicial de 3 faíscas).
+		String policy = jdbc.queryForObject("select policy_id from coin_rbu_credits where user_id = ? and rbu_day = ?",
+			String.class, a.userId(), clock.today().toString());
+		assertThat(policy).as("revisão do crédito").isEqualTo(RbuPolicy.AUTO_ID);
+		assertThat(valor).isGreaterThan(RbuPolicy.DEFAULT_DAILY_MF);
+		Map<String, Object> calculo = distributor.basisOf(rbuStore.history().get(0));
+		assertThat(calculo).containsEntry("cofreMf", fais(100_000_000));
+		mockMvc.perform(get("/carteira/rbu").header("X-Session-Token", a.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.dinamico").value(true))
+			.andExpect(jsonPath("$.valorDiarioMf").isNumber())
+			.andExpect(jsonPath("$.lastro.cofreMf").value(fais(100_000_000)));
+	}
+
+	@Test
+	void faiscaMaisCaraPagaMenosFaiscasEFaiscaMaisBarataPagaMais() {
+		// Sem limite de variação neste teste: o valor anterior não desloca o reajuste da cotação.
+		RbuParams livre = new RbuParams(true, 1_000L, 10_000_000L, 365, 10, 100);
+		long referencia = RbuValueCalculator.calculate(new RbuValueCalculator.Inputs(fais(100_000_000), 0, 100,
+			RbuValueCalculator.REFERENCE_MICROS), 0, livre).dailyMf();
+		// Faísca valendo o dobro: metade das faíscas pelo mesmo direito.
+		RbuValueCalculator.Basis caro = RbuValueCalculator.calculate(new RbuValueCalculator.Inputs(
+			fais(100_000_000), 0, 100, RbuValueCalculator.REFERENCE_MICROS * 2), referencia, livre);
+		assertThat(caro.dailyMf()).as("faísca valendo o dobro: metade das faíscas").isEqualTo(referencia / 2);
+		assertThat(caro.trend()).isEqualTo(RbuValueCalculator.Basis.Trend.MAIS_VALIOSA);
+		// Faísca valendo a metade: o dobro das faíscas (a cotação de referência limita o multiplicador).
+		RbuValueCalculator.Basis barato = RbuValueCalculator.calculate(new RbuValueCalculator.Inputs(
+			fais(100_000_000), 0, 100, RbuValueCalculator.REFERENCE_MICROS / 2), referencia, livre);
+		assertThat(barato.dailyMf()).isEqualTo(referencia * 2);
+		assertThat(barato.trend()).isEqualTo(RbuValueCalculator.Basis.Trend.MENOS_VALIOSA);
+	}
+
+	@Test
+	void revisaoManualVenceOCalculoAteOAdminDevolverOControle() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		// Valor manual de 7 faíscas: o fechamento usa o do admin, não o cálculo.
+		mockMvc.perform(post("/admin/carteira/rbu/politica").header("X-Session-Token", admin.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("dailyMf", 7_000, "note", "piloto"))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.origem").value("manual"));
+		closeHoje(admin);
+		assertThat(valorPago(a.userId(), clock.today())).isEqualTo(7_000);
+		// Recalcular com valor manual em vigor não rouba o controle.
+		mockMvc.perform(post("/admin/carteira/rbu/recalcular").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.valorDiarioMf").value(7_000));
+		// Devolver ao cálculo (sem dailyMf): volta ao lastro/cotação.
+		mockMvc.perform(post("/admin/carteira/rbu/politica").header("X-Session-Token", admin.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "volta ao cálculo"))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.origem").value("dinamico"));
+		closeHoje(admin);
+		assertThat(((Number) rbu.history().get(0).get("valorDiarioMf")).longValue())
+			.as("o dia seguinte volta ao cálculo, não ao manual").isNotEqualTo(7_000)
+			.isGreaterThan(RbuPolicy.DEFAULT_DAILY_MF);
+	}
+
+	@Test
+	void oValorVigenteRecalculadoOntemLimitaOCalculoDeHoje() throws Exception {
+		// Faixa de ±50% (o padrão de produção): o cálculo parte do valor vigente, não de zero.
+		distributor.useParams(new RbuParams(true, 1_000L, 10_000_000L, 365, 10, 50));
+		var admin = auth();
+		var a = authAntiga();
+		LocalDate hoje = clock.today();
+		// Um valor vigente de 20 faíscas, publicado como revisão dinâmica ontem: o valor de hoje não
+		// sai da faixa [10, 30 faíscas] — ele parte do valor que vigora, não de zero.
+		Instant ontem20 = clock.startOfDay(hoje.minusDays(1)).plusSeconds(10);
+		new RbuStore(jdbc, java.time.Clock.fixed(ontem20, PlatformClock.ZONE), RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF, 2)
+			.publishNew(new RbuPolicy(RbuPolicy.AUTO_ID, 20_000, RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF, 0, "ontem",
+				"calculo-automatico", ontem20, ontem20, "auto", null));
+		closeHoje(admin);
+		assertThat(valorPago(a.userId(), hoje)).as("faixa de ±50% do valor vigente").isBetween(20_000L, 30_000L);
+	}
+
+	@Test
+	void recuperarUmDiaNaoRecalculaNemMudaOValorQueJaPlanejou() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		closeHoje(admin);
+		long valor = valorPago(a.userId(), clock.today());
+		long revisoes = jdbc.queryForObject("select count(*) from coin_rbu_policy", Long.class);
+		// O cofre muda, mas o dia planejado/pago não muda de valor: rodar de novo não paga de novo.
+		COFRE.set(fais(1));
+		closeHoje(admin);
+		assertThat(valorPago(a.userId(), clock.today())).isEqualTo(valor);
+		assertThat(creditos(a.userId(), clock.today())).isEqualTo(1);
+		assertThat(jdbc.queryForObject("select count(*) from coin_rbu_policy", Long.class)).isEqualTo(revisoes);
+	}
+
+	@Test
+	void conferenciaDoMesBateCreditosComLedger() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		closeHoje(admin);
+		mockMvc.perform(post("/admin/carteira/rbu/conferir").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.coerente").value(true))
+			.andExpect(jsonPath("$.creditos").isNumber())
+			.andExpect(jsonPath("$.divergenciaMf").value(0));
+		mockMvc.perform(post("/admin/carteira/rbu/conferir").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.coerente").value(true));
+		assertThat(jdbc.queryForList("select rbu_day, state from coin_rbu_cycles where rbu_day = ? or rbu_day = ?",
+			RbuStore.RECONCILIATION_KEY, clock.today().toString())).as("o dia + uma conferência").hasSize(2);
+		assertThat(jdbc.queryForObject("select count(*) from coin_rbu_cycles where rbu_day = ?", Integer.class,
+			RbuStore.RECONCILIATION_KEY)).as("a conferência não se acumula").isEqualTo(1);
+		Map<String, Object> painel = rbu.dashboard();
+		Map<String, Object> conferencia = (Map<String, Object>) painel.get("conferencia");
+		assertThat(conferencia.get("coerente")).isEqualTo(true);
+		// A conferência não aparece como ciclo de dia nem entra no comprometido do mês.
+		assertThat(((List<?>) painel.get("ciclosRecentes")).toString()).doesNotContain(RbuStore.RECONCILIATION_KEY);
+		assertThat(creditos(a.userId(), clock.today())).isEqualTo(1);
+	}
+
+	@Test
+	void conferenciaAcusaDivergenciaSemApagarOLedger() throws Exception {
+		var admin = auth();
+		var a = authAntiga();
+		closeHoje(admin);
+		// Um crédito COM recibo e sem lançamento (falha entre um e outro) é divergência.
+		jdbc.update("insert into coin_rbu_credits (id, user_id, rbu_day, amount_mf, policy_id, ledger_ref, created_at) "
+			+ "values (?, ?, ?, 3000, 'teste', ?, current_timestamp)", "divergente-teste", "fantasma-"
+			+ System.nanoTime(), clock.today(), "rbu:fantasma:" + clock.today());
+		Map<String, Object> result = rbu.reconcile("teste");
+		assertThat(result.get("coerente")).isEqualTo(false);
+		assertThat(((Number) result.get("divergenciaMf")).longValue()).isEqualTo(3_000);
+		// O lançamento verdadeiro continua lá: conferência não corrige apagando.
+		assertThat(lancamentos(a.userId(), "rbu:" + a.userId() + ":" + clock.today())).isEqualTo(1);
+	}
+
 	// ------------------------------------------------------------------ apoio
 
 	/**
@@ -299,7 +500,7 @@ class RbuFlowTests {
 	 * próximo teste que fecha o dia falha com INSUFFICIENT — foi o que aconteceu no pedido para a main.
 	 */
 	private void devolvePoliticaDaSuite() {
-		jdbc.update("delete from coin_rbu_policy where revision > 0");
+		jdbc.update("delete from coin_rbu_policy");
 		assertThat(jdbc.queryForObject("select count(*) from coin_rbu_policy where revision > 0", Integer.class))
 			.isZero();
 	}
@@ -328,6 +529,15 @@ class RbuFlowTests {
 		jdbc.update("update users set created_at = ? where id = ?",
 			clock.startOfDay(clock.today().minusDays(10)), session.userId());
 		return session;
+	}
+
+	private long valorPago(String userId, LocalDate dia) {
+		return jdbc.queryForObject("select amount_mf from coin_rbu_credits where user_id = ? and rbu_day = ?",
+			Long.class, userId, dia.toString());
+	}
+
+	private static long fais(long faiscas) {
+		return faiscas * 1_000L;
 	}
 
 	private int creditos(String userId, LocalDate dia) {

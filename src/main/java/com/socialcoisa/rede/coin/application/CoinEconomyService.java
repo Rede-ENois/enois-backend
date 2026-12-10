@@ -189,6 +189,15 @@ public class CoinEconomyService {
 	}
 
 	/**
+	 * O saldo do cofre AGORA (o lastro que o RBU dinâmico consulta). Sem `snapshot()`: a conta
+	 * do RBU não precisa do giro da janela, e um SELECT no cofre é barato; já o snapshot mexe em
+	 * várias leituras e publica efeito colateral de cotação.
+	 */
+	public long treasuryBalanceMf() {
+		return coins.supply().cofre();
+	}
+
+	/**
 	 * Leitura para o painel: as mesmas métricas, sem publicar nada. A sugestão é o passo que a
 	 * próxima publicação vai aplicar (o cálculo é o mesmo do cron, com o movimento da janela).
 	 */

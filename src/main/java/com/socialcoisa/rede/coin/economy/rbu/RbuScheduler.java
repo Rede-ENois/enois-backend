@@ -19,9 +19,14 @@ class RbuScheduler {
 	private static final Logger LOG = LoggerFactory.getLogger(RbuScheduler.class);
 
 	private final RbuDistributor distributor;
+	private final RbuReconciler reconciler;
+	private final com.socialcoisa.rede.coin.economy.PlatformClock clock;
 
-	RbuScheduler(RbuDistributor distributor) {
+	RbuScheduler(RbuDistributor distributor, RbuReconciler reconciler,
+			com.socialcoisa.rede.coin.economy.PlatformClock clock) {
 		this.distributor = distributor;
+		this.reconciler = reconciler;
+		this.clock = clock;
 	}
 
 	@Scheduled(cron = "${rede.coin.rbu.cron:0 5 0 * * *}", zone = "America/Sao_Paulo")
@@ -35,6 +40,23 @@ class RbuScheduler {
 		catch (RuntimeException failed) {
 			// O próximo disparo (e a recuperação) tenta de novo; nada fica pela metade.
 			LOG.error("rbu_run_failed error={}", failed.toString());
+		}
+	}
+
+	/**
+	 * A conferência semanal (domingo 04:00 de São Paulo): os créditos do mês batem com os
+	 * lançamentos do ledger? Ela não corrige nada — registra a conferência no painel e grita no log
+	 * quando diverge (o ledger só se corrige com lançamento novo, nunca apagando).
+	 */
+	@Scheduled(cron = "${rede.coin.rbu.reconciliation-cron:0 0 4 * * SUN}", zone = "America/Sao_Paulo")
+	void reconcile() {
+		try {
+			RbuReconciler.Result result = reconciler.reconcileMonth(clock.now());
+			LOG.info("rbu_reconciled month={} credits={} ledger={} coherent={}", result.month(), result.credits(),
+				result.entries(), result.coherent());
+		}
+		catch (RuntimeException failed) {
+			LOG.error("rbu_reconciliation_failed error={}", failed.toString());
 		}
 	}
 }
