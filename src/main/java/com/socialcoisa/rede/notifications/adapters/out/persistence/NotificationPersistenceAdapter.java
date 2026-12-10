@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import com.socialcoisa.rede.notifications.application.port.out.NotificationRepository;
 import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationContext;
+import com.socialcoisa.rede.notifications.domain.NotificationListFilter;
 import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 
 @Repository
@@ -32,9 +33,11 @@ class NotificationPersistenceAdapter implements NotificationRepository {
 	}
 
 	@Override
-	public List<Notification> findByUserId(String userId, java.time.Instant before, NotificationContext context,
-			int limit) {
-		return springData.findByUserId(userId, before, context == null ? null : context.name(), PageRequest.of(0, limit))
+	public List<Notification> findByUserId(String userId, java.time.Instant before, NotificationListFilter filter,
+			NotificationContext context, int limit) {
+		return springData
+			.findByUserId(userId, before, filter.read(), !filter.hasExcludedKinds(), excludeKindsOf(filter),
+				context == null ? null : context.name(), PageRequest.of(0, limit))
 			.stream()
 			.map(NotificationJpaEntity::toDomain)
 			.toList();
@@ -48,6 +51,11 @@ class NotificationPersistenceAdapter implements NotificationRepository {
 			.stream()
 			.map(NotificationJpaEntity::toDomain)
 			.toList();
+	}
+
+	/** Sem tipos excluídos o `NOT IN` não é avaliado; ele não aceita lista vazia. */
+	private static List<String> excludeKindsOf(NotificationListFilter filter) {
+		return filter.hasExcludedKinds() ? filter.excludeKinds() : List.of("");
 	}
 
 	/** Sem cursor (primeira página) a consulta recebe nulo e começa do início da ordem. */

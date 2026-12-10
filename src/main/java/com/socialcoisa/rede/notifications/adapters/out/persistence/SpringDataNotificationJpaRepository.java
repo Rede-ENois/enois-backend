@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.notifications.adapters.out.persistence;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.domain.Pageable;
@@ -15,16 +16,21 @@ import com.socialcoisa.rede.notifications.domain.NotificationContext;
 interface SpringDataNotificationJpaRepository extends JpaRepository<NotificationJpaEntity, String> {
 
 	/**
-	 * Page of the person's notifications. A null context keeps every kind; PROFESSIONAL keeps the
-	 * work kinds, SOCIAL the rest, and both keep the account-wide (shared) kinds.
+	 * Page of the person's notifications, by arrival (newest first). A null context keeps every kind;
+	 * PROFESSIONAL keeps the work kinds, SOCIAL the rest, and both keep the account-wide (shared)
+	 * kinds. {@code read} filters by read state (null keeps both) and {@code excludeKinds} leaves out
+	 * the kinds listed (empty keeps every kind); both apply in the query, before {@code limit}.
 	 */
 	@Query("SELECT n FROM NotificationJpaEntity n WHERE n.userId = :userId AND (:before IS NULL OR n.createdAt < :before)"
+		+ " AND (:read IS NULL OR n.read = :read)"
+		+ " AND (:excludeAll IS TRUE OR n.kind NOT IN :excludeKinds)"
 		+ " AND (:context IS NULL OR n.kind IN " + NotificationContext.SHARED_KINDS_JPQL
 		+ " OR (:context = 'PROFESSIONAL' AND n.kind IN " + NotificationContext.PROFESSIONAL_KINDS_JPQL + ")"
 		+ " OR (:context = 'SOCIAL' AND n.kind NOT IN " + NotificationContext.PROFESSIONAL_KINDS_JPQL + "))"
 		+ " ORDER BY n.createdAt DESC")
 	List<NotificationJpaEntity> findByUserId(@Param("userId") String userId, @Param("before") Instant before,
-			@Param("context") String context, Pageable pageable);
+			@Param("read") Boolean read, @Param("excludeAll") boolean excludeAll,
+			@Param("excludeKinds") Collection<String> excludeKinds, @Param("context") String context, Pageable pageable);
 
 	/**
 	 * Page with the unread first (issue #1147): unread notices in arrival order, then the read ones,

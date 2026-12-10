@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.socialcoisa.rede.notifications.domain.NotificationListFilter;
 import com.socialcoisa.rede.notifications.application.port.out.NotificationRepository;
 import com.socialcoisa.rede.notifications.domain.Notification;
 import com.socialcoisa.rede.notifications.domain.NotificationContext;
@@ -72,13 +73,13 @@ class NotificationListIndexTests {
 					agora.minusSeconds(6 - ordem))));
 		}
 
-		List<Notification> primeira = notifications.findByUserId(leitor, null, NotificationContext.SOCIAL, 20);
+		List<Notification> primeira = notifications.findByUserId(leitor, null, NotificationListFilter.ALL, NotificationContext.SOCIAL, 20);
 		assertThat(primeira).hasSize(5);
 		assertThat(primeira.get(0).createdAt()).isAfter(primeira.get(4).createdAt());
 
 		// A pagina seguinte comeca aonde a anterior parou.
 		Instant cursor = primeira.get(1).createdAt();
-		List<Notification> segunda = notifications.findByUserId(leitor, cursor, NotificationContext.SOCIAL, 20);
+		List<Notification> segunda = notifications.findByUserId(leitor, cursor, NotificationListFilter.ALL, NotificationContext.SOCIAL, 20);
 		assertThat(segunda).hasSize(3);
 		assertThat(segunda).noneMatch(n -> n.createdAt().isAfter(cursor));
 	}
