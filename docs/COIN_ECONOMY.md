@@ -220,7 +220,7 @@ Esta iteração separou três coisas que antes ficavam misturadas: **renda** (RB
 
 | Item | Valor |
 |---|---|
-| Valor diário | **3 faíscas** (`RbuPolicy.DEFAULT_DAILY_MF = 3_000` mf) |
+| Valor diário | **calculado** do cofre e da cotação a cada dia pago (piso 1, teto 100.000 faíscas, variação ±50% por dia); a revisão inicial de 3 faíscas (`RbuPolicy.DEFAULT_DAILY_MF = 3_000` mf) é só o ponto de partida |
 | Direito | toda conta verificada, **todo dia**, use ou não a plataforma |
 | Elegibilidade | conta verificada e com pelo menos 2 dias (`rede.coin.rbu.min-account-age-days`); sem sanção ativa; não excluída. Suspensão pausa o crédito e não confisco saldo; reativada, volta a receber do dia seguinte |
 | Fuso | `America/Sao_Paulo` (o dia vira às 00:00 de São Paulo) |
@@ -237,9 +237,41 @@ Esta iteração separou três coisas que antes ficavam misturadas: **renda** (RB
   em `coin_rbu_cycles.missing_mf` e o ciclo fica pendente; o admin vê no painel
   (`GET /admin/carteira/rbu`).
 - **API da pessoa:** `GET /carteira/rbu` (valor do dia, direito, próximo pagamento, recibos dos
-  últimos 90 dias). **Admin:** `GET /admin/carteira/rbu`, `GET /admin/carteira/rbu/preview`,
-  `POST /admin/carteira/rbu/fechar?dia=`, `POST /admin/carteira/rbu/executar` (recuperação) e
-  `POST /admin/carteira/rbu/politica` (nova revisão do valor/orçamento, com histórico).
+  últimos 90 dias, lastro e como o valor é chamado). **Admin:** `GET /admin/carteira/rbu`,
+  `GET /admin/carteira/rbu/preview`, `POST /admin/carteira/rbu/fechar?dia=`,
+  `POST /admin/carteira/rbu/executar` (recuperação), `POST /admin/carteira/rbu/recalcular`
+  (recalcula o valor vigente agora), `POST /admin/carteira/rbu/conferir` (confere o mês com o
+  ledger) e `POST /admin/carteira/rbu/politica` (nova revisão do valor/orçamento, com histórico;
+  **sem `dailyMf`** devolve o controle ao cálculo dinâmico).
+
+### O valor dinâmico (cofre × cotação)
+
+A cada dia pago, o valor sai de três contas (`RbuValueCalculator`, puro e testado à parte):
+
+1. **Lastro disponível** = cofre (`coin_tesouraria`) + o que ainda está na reserva do RBU
+   (`coin_rbu_reserva`), menos a reserva operacional (`runway × reservePct`, padrão 10%). O que já
+   foi distribuído às pessoas não é lastro.
+2. **Teto por pessoa** = lastro disponível ÷ horizonte (365 dias, `runway-days`) ÷ elegíveis.
+3. **Preço da faísca** = faíscas × min(cotação, 10.000 µR) ÷ cotação. Só **abaixa** o direito: a
+   faísca cara não infla o RBU; a faísca barata faz o mesmo direito comprar o mesmo que antes.
+
+O resultado é limitado a ±`max-change-pct` (50%) contra o valor vigente e à faixa
+[`min-daily-mf`, `max-daily-mf`] (1 faísca … 100.000 faíscas), arredondado para baixo. Cada cálculo
+grava uma revisão `auto` da política (id `auto`; a anterior fica aposentada como `auto@<revisão>`,
+consultável pelos recibos e ciclos que a usaram) com `basis_json` — a conta inteira, visível no
+painel e no recibo. No máximo 2 revisões automáticas por dia de plataforma.
+
+- **O dia planejado não muda:** a revisão com que o dia foi planejado é a que paga o dia (recuperação
+  de dia antigo não recalcula nem muda o que já foi pago).
+- **Decisão manual vence o cálculo:** se o admin publicar um valor manual (com `dailyMf`), o cálculo
+  não passa por cima dela até ele publicar de novo sem valor (volta ao dinâmico).
+- **Campos**: `rede.coin.rbu.dynamic.enabled` (true), `min-daily-mf` (1000), `max-daily-mf`
+  (100000000), `runway-days` (365), `reserve-pct` (10), `max-change-pct` (50),
+  `max-inserts-per-day` (2).
+- **Conferência com o ledger:** todo domingo 04:00 (e sob demanda) os créditos de `coin_rbu_credits`
+  do mês são comparados com os `REWARD` ref `rbu:%`; o resultado fica em `coin_rbu_cycles`
+  (`<mês>:conferencia`) com "DIVERGÊNCIA" na mensagem quando não bate. A conferência não corrige
+  nada sozinha: o ledger só se corrige com lançamento novo.
 - **Independência do RPA:** RBU e RPA têm reservas e orçamentos SEPARADOS. O RPA nunca consome o
   orçamento do RBU, nem o contrário.
 - **Independência da presença e da sequência:** o RBU NÃO soma o bônus de sequência. Presença
@@ -328,21 +360,15 @@ parâmetros acima e uma conta por pessoa. Ele confere a identidade contábil tod
 cofre + reservas = gênese) e reproduz a regra do distribuidor: **dia inteiro ou nada**, pendente
 quando o orçamento do mês ou o lastro do cofre não cobrem todo o dia.
 
-O custo do RBU é fixo por pessoa e independe da base:
+Com o cálculo dinâmico, o custo do ano é o lastro dividido pelo horizonte (o que o cofre mantém
+por dia), e o valor por pessoa depende da base:
 
-    emissão do dia = elegíveis do dia × 3 faíscas
-    emissão por pessoa/ano = 365 × 3 = 1.095 faíscas (primeiro crédito após 2 dias de conta)
+    emissão do dia = elegíveis × min(lastro disponível ÷ 365 ÷ elegíveis × ajuste de cotação, faixa)
+    emissão por pessoa/ano ≈ 365 × valor do dia (cada pessoa conta a partir da idade mínima)
 
-| Base | RBU devido no ano (faíscas) | RBU por pessoa/ano |
-|---|---|---|
-| 1.000 | até ~1.046.000 | ~1.046 |
-| 5.000 | até ~5.228.000 | ~1.046 |
-| 10.000 | até ~10.455.000 | ~1.046 |
-| 50.000 | até ~52.275.000 | ~1.046 |
-| crescimento 1.000 → 2.000 | ~1.546.000 | entrada ao longo do ano |
-
-O valor devido só cai quando a base entra ao longo do ano (crescimento): cada pessoa conta a
-partir do dia em que cumpre a idade mínima.
+Com o lastro de referência (≈ 440 faíscas por pessoa/ano), o valor do dia fica próximo das 3
+faíscas antigas; com mais gente crescendo sobre o mesmo cofre, o valor por pessoa desce. As tabelas
+de gênese abaixo mostram o cenário do valor FIXO de 3 faíscas (o que o dinâmico substitui).
 
 **Sustentabilidade.** O limite não é o orçamento mensal (10.000.000 faíscas cobrem ~111 mil pessoas
 a 3 faíscas/dia), é o LASTRO da gênese: **~440 faíscas por pessoa** no primeiro ano (100 do airdrop
@@ -359,8 +385,10 @@ do admin), nunca pago pela metade nem reduzido por pessoa. Cenários no simulado
 | 20.000.000 | RBU integral; autonomia ~37,6 meses | pendente 1.635.000 | pendente 7.290.000 |
 | 40.000.000 | RBU integral; autonomia ~90 meses | RBU integral; autonomia ~6,2 meses | pendente 3.330.000 |
 
-A leitura: **3 faíscas/dia é sustentável só enquanto o cofre tiver ~440 faíscas por pessoa
-elegível no ano.** Expandir a base sem ampliar o lastro (ou sem reduzir o direito) transforma o
-RBU em uma dívida pendente, que o código registra mas não paga. A decisão de ampliar a gênese,
-reduzir o valor ou pôr um teto de contas é de produto; o código não reduz o valor por pessoa em
-nenhum cenário.
+A leitura do valor FIXO de 3 faíscas: ele é sustentável só enquanto o cofre tiver ~440 faíscas por
+pessoa elegível no ano. Com o cálculo dinâmico, o valor não quebra nem fica pendente por falta de
+lastro: ele **se ajusta para baixo** (até o piso de 1 faísca/dia) conforme o cofre divide pelo
+horizonte e pela base. O `INSUFFICIENT` fica para o caso em que nem o piso cobre todo mundo, e o
+orçamento mensal continua sendo um teto separado. Expandir a base sem ampliar o lastro passa a
+reduzir o recebido por pessoa, não a criar dívida pendente — o simulador reproduz a mesma fórmula e
+mostra o valor por pessoa em cada cenário.

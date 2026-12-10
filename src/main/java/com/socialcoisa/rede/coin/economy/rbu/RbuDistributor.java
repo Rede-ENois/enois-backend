@@ -18,6 +18,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
+import com.socialcoisa.rede.coin.application.CoinEconomyService;
+import com.socialcoisa.rede.coin.application.CoinRateService;
 import com.socialcoisa.rede.coin.application.CoinService;
 import com.socialcoisa.rede.coin.domain.EmissionSource;
 import com.socialcoisa.rede.coin.economy.PlatformClock;
@@ -49,6 +51,10 @@ import com.socialcoisa.rede.shared.web.ApiException;
  *   pagamento não recebe naquele instante; o valor fica na reserva e é devolvido à tesouraria no
  *   fechamento do dia (a reserva não vira crédito de ninguém sem direito).</li>
  *   <li><b>Fuso</b>: o dia é o de São Paulo ({@link PlatformClock#ZONE}), o mesmo da presença.</li>
+ *   <li><b>Valor dinâmico</b>: antes de PLANEJAR cada dia, o valor diário é recalculado do LASTRO
+ *   (cofre + reserva do RBU, menos a reserva operacional) e do PREÇO da faísca
+ *   ({@link RbuValueCalculator}), e gravado como revisão {@code auto}. Uma revisão MANUAL mais
+ *   nova manda no lugar do cálculo: o admin que definiu o valor não é sobrescrito por um cron.</li>
  * </ul>
  */
 @Service
@@ -63,13 +69,57 @@ public class RbuDistributor {
 	private final PlatformClock clock;
 	private final int recoveryDays;
 	private final boolean enabled;
+	private final CoinRateService rates;
+	private final CoinEconomyService economy;
+	private final RbuParams params;
+
+	private volatile RbuParams paramsOverride;
+
+	/**
+	 * Fontes do cálculo DINÂMICO. O padrão é o mundo real (cofre, reserva e cotação); o teste troca
+	 * por uma fonte controlada (a base H2 é compartilhada e a tesouraria de teste não tem o gênese
+	 * inteiro), desligando com {@code dynamic.enabled=false}.
+	 */
+	public interface DynamicInputs {
+		long treasuryMf();
+
+		long rbuReserveMf();
+
+		long rateMicros();
+	}
+
+	private volatile DynamicInputs inputs = new DynamicInputs() {
+		@Override
+		public long treasuryMf() {
+			return economy.treasuryBalanceMf();
+		}
+
+		@Override
+		public long rbuReserveMf() {
+			return coins.balance(RbuPolicy.RESERVE_ACCOUNT);
+		}
+
+		@Override
+		public long rateMicros() {
+			return rates.currentBrlMicros();
+		}
+	};
 
 	/** Lock por processo (o banco também tem a chave do dia; este evita duas threads brigando). */
 	private final ReentrantLock running = new ReentrantLock();
 
 	public RbuDistributor(RbuStore store, SpringDataRbuAccounts accounts, RbuEligibilityPolicy eligibility,
 			CoinService coins, PlatformClock clock, @Value("${rede.coin.rbu.enabled:true}") boolean enabled,
-			@Value("${rede.coin.rbu.recovery-days:7}") int recoveryDays) {
+			@Value("${rede.coin.rbu.recovery-days:7}") int recoveryDays, CoinRateService rates,
+			CoinEconomyService economy, @Value("${rede.coin.rbu.dynamic.enabled:true}") boolean dynamicEnabled,
+			@Value("${rede.coin.rbu.dynamic.min-daily-mf:1000}") long minDailyMf,
+			@Value("${rede.coin.rbu.dynamic.max-daily-mf:100000000}") long maxDailyMf,
+			@Value("${rede.coin.rbu.dynamic.runway-days:365}") int runwayDays,
+			@Value("${rede.coin.rbu.dynamic.reserve-pct:10}") int reservePct,
+			@Value("${rede.coin.rbu.dynamic.max-change-pct:50}") int maxChangePct) {
+		this.rates = rates;
+		this.economy = economy;
+		this.params = new RbuParams(dynamicEnabled, minDailyMf, maxDailyMf, runwayDays, reservePct, maxChangePct);
 		this.store = store;
 		this.accounts = accounts;
 		this.eligibility = eligibility;
@@ -135,9 +185,6 @@ public class RbuDistributor {
 			throw new ApiException(400, "RBU_FUTURE_DAY", "Não dá para pagar o RBU de um dia que ainda não aconteceu.");
 		}
 		store.ensureInitial(clock.now());
-		RbuPolicy policy = store.currentPolicy(clock.now());
-		long amountPerUser = policy.dailyMf();
-		long remainingBudget = policy.monthlyBudgetMf() - store.committedInMonth(YearMonth.from(day).toString());
 		Instant now = clock.now();
 		RbuCycle existing = store.cycle(day).orElse(null);
 
@@ -160,6 +207,22 @@ public class RbuDistributor {
 				}
 			}
 			cursor = page.get(page.size() - 1).id();
+		}
+
+		// O valor do dia sai do lastro e da cotação AGORA (a base elegível acabou de ser medida). Se uma
+	// revisão manual foi publicada desde que este dia foi planejado, ela manda; os pagamentos que
+	// faltam no dia seguem o valor planejado (a reserva e os créditos do dia não se dividem).
+	long eligible = reasons.getOrDefault(RbuEligibility.ELIGIBLE, 0);
+	RbuPolicy policy = existing != null ? plannedPolicy(existing.policyId()) : calculatePolicy(eligible, now);
+	long amountPerUser = policy.dailyMf();
+		long remainingBudget = policy.monthlyBudgetMf() - store.committedInMonth(YearMonth.from(day).toString());
+
+		// Sem ninguém elegível o dia não é pago nem entra no comprometido do mês: ele fica PENDENTE,
+		// com o motivo, até haver base. Gravá-lo DONE com o valor do piso faria o ciclo dizer que o
+		// dia pagou uma emissão que não aconteceu.
+		if (eligible == 0 && (existing == null || existing.state() == RbuCycle.State.INSUFFICIENT)) {
+			registerInsufficient(day, policy, 0, 0, now, "Sem base elegível: o dia fica pendente até haver quem receba.");
+			return new DayOutcome(day.toString(), false, RbuCycle.State.INSUFFICIENT, 0, 0, 0, reasons);
 		}
 
 		// Dia inteiro ou nada: o orçamento tem que cobrir TODOS os que faltam pagar neste dia. A falta
@@ -197,8 +260,9 @@ public class RbuDistributor {
 
 		// 2) Pagamento em lotes (uma transação por lote, em CoinService):
 		//    reserva → conta, com o vínculo do crédito no mesmo commit.
-		List<String> toPay = candidatesToPay(day, planned);
-		int paidNow = 0;
+	List<String> toPay = planPayments(day, planned);
+	int paidNow = 0;
+
 		int failedBatches = 0;
 		for (int start = 0; start < toPay.size(); start += PlatformClock.BATCH) {
 			List<String> batch = toPay.subList(start, Math.min(toPay.size(), start + PlatformClock.BATCH));
@@ -248,8 +312,136 @@ public class RbuDistributor {
 		return new DayOutcome(day.toString(), true, RbuCycle.State.DONE, planned.size(), totalPaid, waived, reasons);
 	}
 
-	/** Quem ainda vai receber hoje: os sem crédito, conferidos de novo contra a sanção na hora de pagar. */
-	private List<String> candidatesToPay(LocalDate day, List<String> planned) {
+	/**
+	 * O parâmetro que um dia JÁ PLANEJADO mantém: a revisão dele (a reserva saiu com esse valor e os
+	 * créditos do dia guardam a revisão). Recalculado o dia não muda de valor no meio.
+	 */
+	private RbuPolicy plannedPolicy(String policyId) {
+		if (policyId == null) {
+			return store.currentPolicy(clock.now());
+		}
+		return store.history().stream().filter(p -> policyId.equals(p.id())).findFirst()
+			.orElseGet(() -> store.currentPolicy(clock.now()));
+	}
+
+	/**
+	 * O valor com que o dia vai ser PLANEJADO agora. Com o cálculo dinâmico ligado, ele roda do
+	 * LASTRO e da COTAÇÃO e grava a revisão {@code auto} — a nova revisão (criada agora) vigora a
+	 * partir de agora; se o dia já tinha plano, aquele plano continua valendo ({@link #plannedPolicy}).
+	 */
+	private RbuPolicy calculatePolicy(long eligible, Instant now) {
+		RbuPolicy current = store.currentPolicy(now);
+		// A revisão inicial (3 faíscas, gravada pelo ensureInitial) é o ponto de partida do cálculo,
+		// não uma decisão manual: enquanto ela vigora, o valor ainda é dinâmico.
+		boolean dynamic = params().enabled() && current.dynamical();
+		if (!dynamic) {
+			return current;
+		}
+		RbuValueCalculator.Inputs seen = inputs(eligible);
+		RbuValueCalculator.Basis basis = RbuValueCalculator.calculate(seen, current.dailyMf(), params());
+		Instant dayStart = now.atZone(PlatformClock.ZONE).toLocalDate().atStartOfDay(PlatformClock.ZONE).toInstant();
+		RbuPolicy saved = store.saveAuto(basis, current.monthlyBudgetMf(), dayStart, now);
+		if (basis.noBudget()) {
+			LOG.warn("rbu_no_budget treasury_mf={} reserve_mf={} eligible={} value_mf={}", seen.treasuryMf(),
+				seen.rbuReserveMf(), eligible, saved.dailyMf());
+		}
+		LOG.info("rbu_value treasury_mf={} reserve_mf={} eligible={} rate_micros={} value_mf={} limitacao={}", seen.treasuryMf(),
+			seen.rbuReserveMf(), eligible, seen.rateMicros(), saved.dailyMf(), basis.note());
+		return saved;
+	}
+
+	/** Recalcula o valor VIGENTE agora (comando do admin) e devolve a revisão que passou a vigorar. */
+	public RbuPolicy forceRecalculation(LocalDate day) {
+		if (!params().enabled()) {
+			throw new ApiException(409, "RBU_DYNAMIC_DISABLED",
+				"O valor dinâmico do RBU está desligado; o valor vigente é o manual.");
+		}
+		// Recalcular substitui o valor automático pelo de agora. Enquanto uma decisão MANUAL do
+		// admin estiver em vigor, recalcular não a sobrescreve (a vigente é ela mesma).
+		RbuPolicy current = store.currentPolicy(clock.now());
+		if (!current.dynamical()) {
+			return current;
+		}
+		long eligible = preview(day).values().stream().filter(RbuEligibility.ELIGIBLE::equals).count();
+		RbuValueCalculator.Inputs seen = inputs(eligible);
+		RbuValueCalculator.Basis basis = RbuValueCalculator.calculate(seen, current.dailyMf(), params());
+		Instant now = clock.now();
+		Instant dayStart = now.atZone(PlatformClock.ZONE).toLocalDate().atStartOfDay(PlatformClock.ZONE).toInstant();
+		RbuPolicy saved = store.saveAuto(basis, current.monthlyBudgetMf(), dayStart, now);
+		LOG.info("rbu_value_recalculated treasury_mf={} reserve_mf={} eligible={} rate_micros={} value_mf={}",
+			seen.treasuryMf(), seen.rbuReserveMf(), eligible, seen.rateMicros(), saved.dailyMf());
+		return saved;
+	}
+
+	/** A última revisão do valor DINÂMICO (a base do cálculo, a cotação e o valor), se houve alguma. */
+	public java.util.Optional<RbuPolicy> latestCalculation() {
+		return store.history().stream().filter(RbuPolicy::automatic).findFirst();
+	}
+
+	/** A base do cálculo da revisão (os nomes de API de {@code RbuValueCalculator.Basis.view()}). */
+	@SuppressWarnings("unchecked")
+	public java.util.Map<String, Object> basisOf(RbuPolicy policy) {
+		if (policy == null || policy.basisJson() == null) {
+			return java.util.Map.of();
+		}
+		try {
+			return JSON.readValue(policy.basisJson(), java.util.Map.class);
+		}
+		catch (com.fasterxml.jackson.core.JsonProcessingException unreadable) {
+			return java.util.Map.of();
+		}
+	}
+
+	private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+	/** O que o cálculo dinâmico vê do mundo para {@code eligible} pessoas. */
+	public RbuValueCalculator.Inputs inputs(long eligible) {
+		DynamicInputs source = inputs;
+		return new RbuValueCalculator.Inputs(source.treasuryMf(), source.rbuReserveMf(), eligible, source.rateMicros());
+	}
+
+	/** Os limites do cálculo (o admin mostra; o teste tira o limite de variação). */
+	public RbuParams params() {
+		return paramsOverride == null ? params : paramsOverride;
+	}
+
+	/** Regra de teste: troca a faixa/horizonte/variedade do cálculo (null volta à configuração). */
+	public void useParams(RbuParams override) {
+		this.paramsOverride = override;
+	}
+
+	/**
+	 * Troca a fonte do cálculo (teste). {@code null} volta ao mundo real. Não decide nada sozinha:
+	 * o cálculo dinâmico continua ligado/desligado pela configuração.
+	 */
+	public void useInputs(DynamicInputs source) {
+		if (source != null) {
+			inputs = source;
+			return;
+		}
+		inputs = new DynamicInputs() {
+			@Override
+			public long treasuryMf() {
+				return economy.treasuryBalanceMf();
+			}
+
+			@Override
+			public long rbuReserveMf() {
+				return coins.balance(RbuPolicy.RESERVE_ACCOUNT);
+			}
+
+			@Override
+			public long rateMicros() {
+				return rates.currentBrlMicros();
+			}
+		};
+	}
+
+	/**
+	 * Quem o dia paga e com que valor: os que já receberam seguem com o valor do recibo deles; os
+	 * que faltam, com o valor PLANEJADO do dia. Nenhum valor é diferente do recibo de quem pagou.
+	 */
+	private List<String> planPayments(LocalDate day, List<String> planned) {
 		Set<String> credited = store.creditedUsers(day);
 		List<String> result = new ArrayList<>();
 		for (String userId : planned) {
@@ -296,9 +488,14 @@ public class RbuDistributor {
 	}
 
 	private void registerInsufficient(LocalDate day, RbuPolicy policy, int eligible, long missing, Instant now) {
+		registerInsufficient(day, policy, eligible, missing, now, "Orçamento do mês insuficiente para " + eligible
+			+ " pessoas: faltam " + RbuStore.faiscas(missing) + " faíscas. Nada foi pago; o dia fica pendente.");
+	}
+
+	private void registerInsufficient(LocalDate day, RbuPolicy policy, int eligible, long missing, Instant now,
+			String message) {
 		RbuCycle insufficient = RbuCycle.running(day.toString(), eligible, policy.dailyMf(), missing, policy.id(),
-			now).insufficient(missing, "Orçamento do mês insuficiente para " + eligible + " pessoas: faltam "
-				+ RbuStore.faiscas(missing) + " faíscas. Nada foi pago; o dia fica pendente.", now);
+			now).insufficient(missing, message, now);
 		if (store.claimCycle(day, eligible, policy.dailyMf(), missing, policy.id(), now)
 				|| store.cycle(day).map(c -> c.state() == RbuCycle.State.INSUFFICIENT).orElse(false)) {
 			store.finish(insufficient);
