@@ -3,6 +3,7 @@ package com.socialcoisa.rede.feed.application;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
+import com.socialcoisa.rede.blog.application.port.in.ScheduleBlogPostUseCase;
+import com.socialcoisa.rede.blog.domain.BlogPostFormat;
 import com.socialcoisa.rede.coin.application.CoinService;
 import com.socialcoisa.rede.feed.application.port.out.ScheduledPostRepository;
 import com.socialcoisa.rede.feed.domain.PostType;
@@ -39,6 +42,8 @@ public class ScheduledPostService {
 	/** Depois de 3 recusas o item para de ser tentado (o autor decide o que fazer). */
 	private static final int MAX_ATTEMPTS = 3;
 	private static final int MAX_PENDING = 50;
+	/** Marca na linha do blog de que o autor desligou o aviso a quem segue. */
+	private static final String SEM_AVISO = "SEM_AVISO";
 
 	private final ScheduledPostRepository repository;
 	private final PublishPostUseCase publishPost;
@@ -46,10 +51,13 @@ public class ScheduledPostService {
 	private final TransactionTemplate itemTransaction;
 
 	private final CoinService coins;
+	/** O que vence da fila: o que é do blog vira post de lá (ponteiro, inscritos, e-mail). */
+	private final ScheduleBlogPostUseCase blogPosts;
 
 	public ScheduledPostService(ScheduledPostRepository repository, PublishPostUseCase publishPost, Clock clock,
-			CoinService coins, PlatformTransactionManager transactionManager) {
+			CoinService coins, PlatformTransactionManager transactionManager, ScheduleBlogPostUseCase blogPosts) {
 		this.coins = coins;
+		this.blogPosts = blogPosts;
 		this.repository = repository;
 		this.publishPost = publishPost;
 		this.clock = clock;
@@ -61,23 +69,60 @@ public class ScheduledPostService {
 			String topic, List<String> pollOptions, Instant scheduledAt) {
 	}
 
+	/**
+	 * Post de blog agendado: título no alias de tipo do feed, corpo no de artigo e o formato na
+	 * "enquete" (um valor só) — a linha continua sendo uma só, na mesma fila do agendamento.
+	 */
+	public record BlogScheduleCommand(String title, String body, BlogPostFormat format, boolean avisarInscritos,
+			Instant scheduledAt) {
+	}
+
+	/** Post do blog na tela: ainda na fila, sem ponteiro nem aviso a quem segue até a hora marcada. */
+	public record ScheduledBlogPost(String id, String title, Instant scheduledAt, String lastError,
+			int attempts) {
+	}
+
+	@Transactional
+	public ScheduledBlogPost scheduleBlog(String userId, BlogScheduleCommand command, ScheduleBlogPostUseCase subject) {
+		Instant scheduledAt = janela(command.scheduledAt());
+		String titulo = subject.validate(userId, command.title(), command.body(), command.format());
+		Instant now = clock.instant();
+		garantirEspacoNaFila(userId);
+		BlogPostFormat format = command.format() == null ? BlogPostFormat.MARKDOWN : command.format();
+		// O "avisar quem segue" só deixa rastro quando está desligado, no último lugar da coluna.
+		List<String> rastro = new ArrayList<>();
+		rastro.add(format.name());
+		if (!command.avisarInscritos()) {
+			rastro.add(SEM_AVISO);
+		}
+		ScheduledPost post = new ScheduledPost(newId(), userId, PostType.BLOG, titulo, null, command.body(),
+			List.of(), List.of(), List.of(), null, null, rastro, scheduledAt, now, null, 0);
+		ScheduledPost saved = repository.save(post);
+		coins.recordPresence(userId);
+		return scheduledBlog(saved);
+	}
+
+	@Transactional(readOnly = true)
+	public List<ScheduledBlogPost> listBlog(String userId) {
+		return repository.findByUser(userId).stream()
+			.filter(item -> item.type() == PostType.BLOG)
+			.map(ScheduledPostService::scheduledBlog)
+			.toList();
+	}
+
+	private static ScheduledBlogPost scheduledBlog(ScheduledPost post) {
+		return new ScheduledBlogPost(post.id(), post.content() == null ? "" : post.content(), post.scheduledAt(),
+			post.lastError(), post.attempts());
+	}
+
 	@Transactional
 	public ScheduledPost schedule(String userId, ScheduleCommand command) {
 		if (command.type() == null) {
 			throw throwInvalid("TIPO_OBRIGATORIO", "Escolha o tipo da publicação.");
 		}
 		PostType type = command.type();
-		Instant scheduledAt = command.scheduledAt();
+		Instant scheduledAt = janela(command.scheduledAt());
 		Instant now = clock.instant();
-		if (scheduledAt == null) {
-			throw throwInvalid("DATA_OBRIGATORIA", "Escolha a data e a hora da publicação.");
-		}
-		if (scheduledAt.isBefore(now.plus(MIN_AHEAD))) {
-			throw throwInvalid("DATA_NO_PASSADO", "Escolha um horário pelo menos 1 minuto à frente.");
-		}
-		if (scheduledAt.isAfter(now.plus(MAX_AHEAD))) {
-			throw throwInvalid("DATA_MUITO_DISTANTE", "O agendamento vai até 1 ano à frente.");
-		}
 		// Mesma régua mínima do composer: cada tipo precisa do seu conteúdo (as demais
 		// validações — tamanho, antiflood, mídia — rodam na publicação, pelo caso de uso).
 		boolean temConteudo = switch (type) {
@@ -91,11 +136,7 @@ public class ScheduledPostService {
 		// A enquete é o caso em que conteúdo sem alternativas é um post que falharia na hora
 		// marcada: as mesmas regras da publicação direta valem aqui, para o erro aparecer agora.
 		List<String> pollOptions = type == PostType.POLL ? pollOptions(command.pollOptions()) : List.of();
-		List<ScheduledPost> pendentes = repository.findByUser(userId);
-		if (pendentes.size() >= MAX_PENDING) {
-			throw new ApiException(409, "TOO_MANY_SCHEDULED",
-				"Você já tem " + MAX_PENDING + " posts agendados. Cancele algum para criar outro.");
-		}
+		List<ScheduledPost> pendentes = garantirEspacoNaFila(userId);
 		// Flood pelo agendamento (issue da fila de suporte): dois agendados do mesmo autor para o
 		// mesmo minuto com o mesmo conteúdo publicariam em sequência no mesmo tick do worker — a
 		// janela de duplicados da publicação direta não cobre porque publica tudo de uma vez.
@@ -177,9 +218,18 @@ public class ScheduledPostService {
 					if (atual == null || atual.scheduledAt().isAfter(now) || atual.attempts() >= MAX_ATTEMPTS) {
 						return false;
 					}
-					publishPost.publish(new PublishPostCommand(new UserId(atual.userId()), atual.type(), atual.content(),
-						atual.pageHtml(), atual.articleBody(), atual.tags(), atual.mediaIds(), atual.communityId(),
-						atual.mentionedUserIds(), atual.topic(), null, false, atual.pollOptions(), false, null));
+					if (chegouDoBlog(atual)) {
+						// A hora marcada neste tick (na prática igual à do agendamento): o worker só
+						// pega o que já venceu, e a recusa por tentativas repetiria a do agendamento.
+						blogPosts.publishScheduled(atual.userId(), atual.content(), atual.articleBody(),
+							formatoDoBlog(atual), notificarInscritos(atual), now);
+					}
+					else {
+						publishPost.publish(new PublishPostCommand(new UserId(atual.userId()), atual.type(),
+							atual.content(), atual.pageHtml(), atual.articleBody(), atual.tags(), atual.mediaIds(),
+							atual.communityId(), atual.mentionedUserIds(), atual.topic(), null, false,
+							atual.pollOptions(), false, null));
+					}
 					repository.delete(atual.id());
 					return true;
 				});
@@ -235,6 +285,47 @@ public class ScheduledPostService {
 
 	private String newId() {
 		return "sched_" + UUID.randomUUID().toString().replace("-", "");
+	}
+
+	private static boolean chegouDoBlog(ScheduledPost post) {
+		return post.type() == PostType.BLOG;
+	}
+
+	private static BlogPostFormat formatoDoBlog(ScheduledPost post) {
+		return post.pollOptions().stream()
+			.map(BlogPostFormat::valueOf)
+			.findFirst()
+			.orElse(BlogPostFormat.MARKDOWN);
+	}
+
+	/** "Avisar quem segue" ligado é o padrão; desligado é o único valor que a fila guarda. */
+	private static boolean notificarInscritos(ScheduledPost post) {
+		return !post.pollOptions().contains(SEM_AVISO);
+	}
+
+	/** Horário exigido entre 1 minuto e 1 ano à frente, com o motivo visível no agendamento. */
+	private Instant janela(Instant scheduledAt) {
+		Instant now = clock.instant();
+		if (scheduledAt == null) {
+			throw throwInvalid("DATA_OBRIGATORIA", "Escolha a data e a hora da publicação.");
+		}
+		if (scheduledAt.isBefore(now.plus(MIN_AHEAD))) {
+			throw throwInvalid("DATA_NO_PASSADO", "Escolha um horário pelo menos 1 minuto à frente.");
+		}
+		if (scheduledAt.isAfter(now.plus(MAX_AHEAD))) {
+			throw throwInvalid("DATA_MUITO_DISTANTE", "O agendamento vai até 1 ano à frente.");
+		}
+		return scheduledAt;
+	}
+
+	/** O teto conta o que está na fila: posts do feed e do blog dividem a mesma fila. */
+	private List<ScheduledPost> garantirEspacoNaFila(String userId) {
+		List<ScheduledPost> pendentes = repository.findByUser(userId);
+		if (pendentes.size() >= MAX_PENDING) {
+			throw new ApiException(409, "TOO_MANY_SCHEDULED",
+				"Você já tem " + MAX_PENDING + " posts agendados. Cancele algum para criar outro.");
+		}
+		return pendentes;
 	}
 
 	private ApiException throwInvalid(String code, String message) {
