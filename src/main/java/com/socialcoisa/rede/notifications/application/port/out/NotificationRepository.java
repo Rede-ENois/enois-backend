@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.socialcoisa.rede.notifications.domain.Notification;
+import com.socialcoisa.rede.notifications.domain.NotificationListFilter;
 import com.socialcoisa.rede.notifications.domain.UnreadFirstCursor;
 
 public interface NotificationRepository {
@@ -12,8 +13,11 @@ public interface NotificationRepository {
 
 	Optional<Notification> findById(String id);
 
-	/** A null context keeps every kind. */
-	List<Notification> findByUserId(String userId, java.time.Instant before,
+	/**
+	 * A page by arrival: {@code filter} decides read state and excluded kinds in the query (before
+	 * {@code limit}); a null context keeps every kind.
+	 */
+	List<Notification> findByUserId(String userId, java.time.Instant before, NotificationListFilter filter,
 			com.socialcoisa.rede.notifications.domain.NotificationContext context, int limit);
 
 	/**

@@ -7,44 +7,57 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BlocksEngineTest {
-    @Test void gravityAdvancesWithoutInputAndIsDeterministic() {
-        var initial = BlocksEngine.replay(42, 10, List.of(), 0);
-        var moved = BlocksEngine.replay(42, 10, List.of(), 5);
-        assertThat(moved.activeCells().get(0).y()).isEqualTo(initial.activeCells().get(0).y() + 1);
-        assertThat(BlocksEngine.replay(42, 10, List.of(), 5)).isEqualTo(moved);
-        assertThat(moved.activeCells()).hasSize(4);
-        assertThat(moved.nextCells()).hasSize(4);
-        assertThat(moved.rulesVersion()).isEqualTo(2);
+    @Test void softDropStepsGravityAndReplayIsDeterministic() {
+        var initial = BlocksEngine.replay(42, 10, List.of());
+        var dropped = BlocksEngine.replay(42, 10, List.of(BlocksEngine.Action.SOFT_DROP));
+        assertThat(dropped.activeCells().get(0).y()).isEqualTo(initial.activeCells().get(0).y() + 1);
+        assertThat(BlocksEngine.replay(42, 10, List.of(BlocksEngine.Action.SOFT_DROP))).isEqualTo(dropped);
+        assertThat(dropped.activeCells()).hasSize(4);
+        assertThat(dropped.nextCells()).hasSize(4);
+        assertThat(dropped.rulesVersion()).isEqualTo(3);
     }
-    @Test void hardDropsEventuallyLoseAndValidate() {
-        List<BlocksEngine.Event> events = new ArrayList<>();
+    @Test void theSameActionsGiveTheSameBoardNoMatterWhenTheyArrive() {
+        // Every piece is steered right and hard-dropped: the replay is the action sequence alone,
+        // with no clock in between (issue #1357).
+        List<BlocksEngine.Action> actions = new ArrayList<>();
         BlocksEngine.Result result;
         do {
-            events.add(new BlocksEngine.Event(events.size() + 1, BlocksEngine.Action.HARD_DROP));
-            result = BlocksEngine.replay(9, 100, events, events.size());
-        } while (result.status() == BlocksEngine.Status.PLAYING && events.size() < 30);
+            actions.add(BlocksEngine.Action.RIGHT);
+            actions.add(BlocksEngine.Action.HARD_DROP);
+            result = BlocksEngine.replay(7, 100, actions);
+        } while (result.status() == BlocksEngine.Status.PLAYING && actions.size() < 60);
+        assertThat(result.status()).isNotEqualTo(BlocksEngine.Status.PLAYING);
+        assertThat(BlocksEngine.replay(7, 100, List.copyOf(actions))).isEqualTo(result);
+    }
+    @Test void hardDropsEventuallyLoseAndValidate() {
+        List<BlocksEngine.Action> actions = new ArrayList<>();
+        BlocksEngine.Result result;
+        do {
+            actions.add(BlocksEngine.Action.HARD_DROP);
+            result = BlocksEngine.replay(9, 100, actions);
+        } while (result.status() == BlocksEngine.Status.PLAYING && actions.size() < 30);
         assertThat(result.status()).isEqualTo(BlocksEngine.Status.LOST);
         assertThat(result.activeCells()).isEmpty();
-        assertThat(BlocksEngine.validateCompleted(9, 100, events, events.size())).isEqualTo(result);
-        events.add(new BlocksEngine.Event(events.size() + 1, BlocksEngine.Action.WAIT));
-        var afterEnd = BlocksEngine.replay(9, 100, events, events.size() + 1);
+        assertThat(BlocksEngine.validateCompleted(9, 100, actions)).isEqualTo(result);
+        actions.add(BlocksEngine.Action.WAIT);
+        var afterEnd = BlocksEngine.replay(9, 100, actions);
         assertThat(afterEnd.status()).isEqualTo(BlocksEngine.Status.LOST);
         assertThat(afterEnd.board()).isEqualTo(result.board());
         assertThat(afterEnd.score()).isEqualTo(result.score());
     }
-    @Test void rejectsIncompleteAndInvalidTimeOrEventOrder() {
-        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.validateCompleted(1, 10, List.of(), 0));
-        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 0, List.of(), 0));
-        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1, null, 0));
-        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1, List.of(), 6001));
-        var event = new BlocksEngine.Event(1, BlocksEngine.Action.LEFT);
-        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1, List.of(event, event), 1));
-        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1, List.of(event), 0));
+    @Test void rejectsIncompleteAndInvalidInput() {
+        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.validateCompleted(1, 10, List.of()));
+        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 0, List.of()));
+        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1, null));
+        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1,
+            java.util.Collections.nCopies(BlocksEngine.MAX_ACTIONS + 1, BlocksEngine.Action.WAIT)));
+        assertThatIllegalArgumentException().isThrownBy(() -> BlocksEngine.replay(1, 1,
+            java.util.Arrays.asList(BlocksEngine.Action.LEFT, null)));
     }
     @Test void blockedMovementDoesNotLeaveBoard() {
-        var events = new ArrayList<BlocksEngine.Event>();
-        for (int i = 1; i <= 15; i++) events.add(new BlocksEngine.Event(i, BlocksEngine.Action.LEFT));
-        var result = BlocksEngine.replay(22, 10, events, 15);
+        var actions = new ArrayList<BlocksEngine.Action>();
+        for (int i = 0; i < 15; i++) actions.add(BlocksEngine.Action.LEFT);
+        var result = BlocksEngine.replay(22, 10, actions);
         assertThat(result.activeCells()).allSatisfy(cell -> assertThat(cell.x()).isBetween(0, 9));
     }
 }

@@ -52,6 +52,11 @@ public class RpaDistributor {
 	private final List<RpaDomainEvaluator> evaluators;
 	private final TransactionTemplate payments;
 	private final boolean enabled;
+	/**
+	 * Uma execução por vez. O comando manual do admin espera a execução da vez terminar (as duas
+	 * calculam o MEIO com atraso: uma reserva lida antes do primeiro pagamento da outra diz que o
+	 * ciclo está vazio). O agendamento não espera: se o ciclo já está rodando, pula a vez.
+	 */
 	private final ReentrantLock running = new ReentrantLock();
 
 	public RpaDistributor(RpaStore store, CoinService coins, PlatformClock clock, List<RpaDomainEvaluator> evaluators,
@@ -118,6 +123,16 @@ public class RpaDistributor {
 
 	/** Calcula um ciclo específico (comando do admin e dos testes). */
 	public CycleOutcome settle(String cycleId) {
+		running.lock();
+		try {
+			return settleOnce(cycleId);
+		}
+		finally {
+			running.unlock();
+		}
+	}
+
+	private CycleOutcome settleOnce(String cycleId) {
 		if (store.isSettled(cycleId)) {
 			RpaStore.CycleRow done = store.cycle(cycleId).orElseThrow();
 			return outcome(done, 0, 0, Map.of());

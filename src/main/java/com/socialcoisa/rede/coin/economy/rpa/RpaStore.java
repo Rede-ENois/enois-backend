@@ -10,6 +10,8 @@ import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -27,10 +29,18 @@ public class RpaStore {
 
 	private final JdbcTemplate jdbc;
 	private final ObjectMapper json;
+	private final TransactionTemplate initialSettings;
 
-	public RpaStore(JdbcTemplate jdbc, ObjectMapper json) {
+	public RpaStore(JdbcTemplate jdbc, ObjectMapper json,
+			org.springframework.transaction.PlatformTransactionManager transactionManager) {
 		this.jdbc = jdbc;
 		this.json = json;
+		// A semeadura da linha inicial precisa de transação de ESCRITA própria: quem chama
+		// (painel do admin, `publish`) pode estar num `@Transactional(readOnly = true)`, e o banco
+		// recusa o INSERT lá dentro ("Connection is read-only"). Fora de transação a leitura segue
+		// no chamador.
+		this.initialSettings = new TransactionTemplate(transactionManager);
+		this.initialSettings.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 	}
 
 	// ------------------------------------------------------------------ parâmetros
@@ -59,18 +69,28 @@ public class RpaStore {
 	}
 
 	private void ensureInitialSettings() {
-		Integer count = jdbc.queryForObject("select count(*) from coin_rpa_settings where name = 'rpa_params'",
-			Integer.class);
-		if (count != null && count > 0) {
+		if (hasInitialSettings()) {
 			return;
 		}
-		try {
-			jdbc.update("insert into coin_rpa_settings (name, value_json, updated_by, updated_at) values "
-				+ "('rpa_params', ?, null, current_timestamp)", RpaParams.initial().toJson(json));
-		}
-		catch (DataIntegrityViolationException raced) {
-			// outra execução gravou primeiro: os parâmetros iniciais são os mesmos.
-		}
+		String initial = RpaParams.initial().toJson(json);
+		initialSettings.executeWithoutResult(status -> {
+			if (hasInitialSettings()) {
+				return;
+			}
+			try {
+				jdbc.update("insert into coin_rpa_settings (name, value_json, updated_by, updated_at) values "
+					+ "('rpa_params', ?, null, current_timestamp)", initial);
+			}
+			catch (DataIntegrityViolationException raced) {
+				// outra execução gravou primeiro: os parâmetros iniciais são os mesmos.
+			}
+		});
+	}
+
+	private boolean hasInitialSettings() {
+		Integer count = jdbc.queryForObject("select count(*) from coin_rpa_settings where name = 'rpa_params'",
+			Integer.class);
+		return count != null && count > 0;
 	}
 
 	// ------------------------------------------------------------------ ciclos

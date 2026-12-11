@@ -13,6 +13,14 @@ imagem, sobe no Harbor e **atualiza uma stack do Portainer** por API, em dois ho
 A produção e a QA sao **linhas de branch separadas**: o job de QA roda em push na `qa` e o de
 produção em push na `main`.
 
+### Camada de deception por ambiente
+
+A camada de decoys (`docs/DECEPTION.md`) é ligada pelo deploy: a QA recebe `REDE_DECEPTION_ENABLED=true`
+no `Env` do container; a produção só recebe a chave quando a variável de repositório
+`PROD_REDE_DECEPTION_ENABLED=true` existir (a linha do compose é renderizada pela Portainer com
+`{{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}`). Sem a variável, o container de produção
+sobe com o padrão da imagem (desligada).
+
 ### Memória do backend
 
 Medido no host em 2026-10-24 (API do Portainer, `/info` e `/stats`):
