@@ -57,4 +57,8 @@ class BlogJpaEntity {
 	Blog toDomain() {
 		return Blog.restore(id, userId, slug, title, description, themeHtml, createdAt, updatedAt);
 	}
+
+	String id() {
+		return id;
+	}
 }
