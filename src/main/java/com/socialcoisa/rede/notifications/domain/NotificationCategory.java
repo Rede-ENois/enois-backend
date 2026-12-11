@@ -61,6 +61,9 @@ public enum NotificationCategory {
 		Map.entry("NEW_BLOG_POST", GROUPS),
 		Map.entry("NEW_GAME", GROUPS),
 		Map.entry("NEW_COMMUNITY_PROJECT", PROJECTS),
+	// Publicação em comunidade favorita (#1282): opt-in próprio, então cai em PROJECTS — o push só
+	// sai para quem ligou o aviso, como nos projetos da comunidade.
+	Map.entry("FAVORITE_COMMUNITY_POST", PROJECTS),
 		Map.entry("JOGO_DIARIO", GROUPS),
 		Map.entry("JOB_APPLICATION_STATUS", JOBS),
 		Map.entry("JOB_INTERVIEW", JOBS),

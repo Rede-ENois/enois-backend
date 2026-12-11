@@ -43,6 +43,9 @@ public enum NotificationModule {
 		Map.entry("JOGO_DIARIO", DAILY_GAMES),
 		Map.entry("NEW_GAME", COMMUNITY_GAMES),
 		Map.entry("NEW_COMMUNITY_PROJECT", COMMUNITY_PROJECTS),
+		// Publicação em comunidade favorita: a publicação mora na comunidade, como o aviso de post
+		// novo em grupo mora em GRUPOS.
+		Map.entry("FAVORITE_COMMUNITY_POST", GROUPS),
 		Map.entry("NEW_BLOG_POST", BLOGS),
 		Map.entry("CONNECTION_REQUEST", NETWORK),
 		Map.entry("CONNECTION_ACCEPTED", NETWORK));

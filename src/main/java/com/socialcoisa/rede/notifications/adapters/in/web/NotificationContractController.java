@@ -150,8 +150,12 @@ class NotificationContractController {
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestParam(required = false) String context) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		return notificationService.unreadSummary(user.id().value(), parseContext(context),
+		var summary = notificationService.unreadSummary(user.id().value(), parseContext(context),
 			blockedUsersReader.hiddenIdsFor(user.id().value()));
+		// O aviso de publicação em comunidade favorita aponta para a lista de comunidades: o
+		// indicador da comunidade favorita precisa dele para não acender só o total (#1282).
+		return new NotificationService.UnreadSummary(summary.total(), summary.byModule(),
+			places.unreadByCommunity(summary, user.id().value()), summary.byGroup(), summary.eventsToday());
 	}
 
 	private Map<String, CorporateProfile> professionalActors(List<Notification> notifications) {

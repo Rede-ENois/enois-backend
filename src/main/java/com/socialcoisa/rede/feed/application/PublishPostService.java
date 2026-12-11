@@ -237,6 +237,7 @@ public class PublishPostService implements PublishPostUseCase {
 		}
 		feedDistributionService.distribute(saved);
 		outboxEventRepository.append("PostPublished", saved.id().value(), "{\"postId\":\"" + saved.id().value() + "\"}");
+		avisoDeComunidadeFavorita(saved);
 		// O automod de spam roda fora desta transação (listener AFTER_COMMIT + executor): flood,
 		// repetição e posts muito curtos passam pela IA sem depender de denúncia.
 		events.publishEvent(new PostPublishedEvent(saved.id().value(), saved.authorId().value()));
@@ -253,6 +254,17 @@ public class PublishPostService implements PublishPostUseCase {
 		}
 		UserProfile author = userProfileRepository.findById(command.authorId().value()).orElse(null);
 		return withAuthor(saved, author).withMedia(midiasVisiveis);
+	}
+
+	/**
+	 * Publicação em comunidade avisa quem a favoritou e ligou o opt-in (#1282). Só a publicação
+	 * ORIGINAL gera o aviso: cópia no feed corporativo não pertence a comunidade nenhuma e o post de
+	 * canal é privado. O worker lê o post e descarta o que não existe mais ou deixou a comunidade.
+	 */
+	void avisoDeComunidadeFavorita(Post post) {
+		if (post.communityId() == null || post.channelId() != null) return;
+		outboxEventRepository.append("FavoriteCommunityPostPublished", post.id().value(),
+			"{\"afterUserId\":\"\",\"postId\":\"" + post.id().value() + "\"}");
 	}
 
 	private PostView withAuthor(Post saved, UserProfile author) {

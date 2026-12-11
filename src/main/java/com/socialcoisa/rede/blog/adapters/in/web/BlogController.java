@@ -46,15 +46,18 @@ class BlogController {
 
 	private final BlogService blogService;
 	private final com.socialcoisa.rede.blog.application.BlogNewsletterService newsletter;
+	private final com.socialcoisa.rede.feed.application.ScheduledPostService scheduling;
 	private final CurrentUserResolver currentUserResolver;
 	private final IdempotencyApplicationService idempotency;
 	private final String frontendUrl;
 	private final Clock clock;
 
 	BlogController(BlogService blogService, com.socialcoisa.rede.blog.application.BlogNewsletterService newsletter,
+			com.socialcoisa.rede.feed.application.ScheduledPostService scheduling,
 			CurrentUserResolver currentUserResolver, IdempotencyApplicationService idempotency,
 			@Value("${rede.frontend.url}") String frontendUrl, Clock clock) {
 		this.blogService = blogService;
+		this.scheduling = scheduling;
 		this.newsletter = newsletter;
 		this.currentUserResolver = currentUserResolver;
 		this.idempotency = idempotency;
@@ -119,6 +122,31 @@ class BlogController {
 			() -> new CommandResponse(201, blogService.publish(user.id().value(), request.title(), request.body(),
 				request.format(), request.notifySubscribers() == null || request.notifySubscribers(),
 				request.mediaIds())));
+	}
+
+	/**
+	 * O post entra no blog na hora marcada, pelo mesmo caminho do botão "Publicar" (ponteiro no
+	 * feed, aviso e e-mail a quem segue). Antes disso ele só aparece aqui, na fila do autor.
+	 */
+	@PostMapping("/me/posts/scheduled")
+	ResponseEntity<String> schedule(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@RequestBody ScheduledBlogPostRequest request) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		String hash = idempotency.hash(request);
+		return idempotency.execute(user.id(), "POST", "/api/blogs/me/posts/scheduled", idempotencyKey, hash,
+			() -> new CommandResponse(201, scheduling.scheduleBlog(user.id().value(),
+				new com.socialcoisa.rede.feed.application.ScheduledPostService.BlogScheduleCommand(request.title(),
+					request.body(), request.format(), request.notifySubscribers() == null
+						|| request.notifySubscribers(), instante(request.scheduledAt())),
+				blogService)));
+	}
+
+	@GetMapping("/me/posts/scheduled")
+	List<com.socialcoisa.rede.feed.application.ScheduledPostService.ScheduledBlogPost> scheduled(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		return scheduling.listBlog(user.id().value());
 	}
 
 	@PatchMapping("/me/posts/{postId}")
@@ -192,5 +220,21 @@ class BlogController {
 
 	record BlogPostRequest(String title, String body, BlogPostFormat format, Boolean notifySubscribers,
 			java.util.List<String> mediaIds) {
+	}
+
+	record ScheduledBlogPostRequest(String title, String body, BlogPostFormat format, Boolean notifySubscribers,
+			String scheduledAt) {
+	}
+
+	private static java.time.Instant instante(String valor) {
+		if (valor == null || valor.isBlank()) {
+			return null;
+		}
+		try {
+			return java.time.Instant.parse(valor.trim());
+		}
+		catch (java.time.format.DateTimeParseException error) {
+			throw new ApiException(400, "DATA_INVALIDA", "Data do agendamento inválida (use ISO 8601).");
+		}
 	}
 }

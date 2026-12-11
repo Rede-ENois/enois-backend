@@ -17,4 +17,7 @@ public interface NotificationPreferenceRepository {
 
 	/** Assinantes de projetos após o cursor exclusivo, em ordem de id, com teto de 200 por página. */
 	List<String> findCommunityProjectSubscriberIds(String afterUserId, int limit);
+
+	/** Quem ligou o aviso de publicações em comunidades favoritas após o cursor, em ordem de id. */
+	List<String> findFavoriteCommunityPostSubscriberIds(String afterUserId, int limit);
 }
