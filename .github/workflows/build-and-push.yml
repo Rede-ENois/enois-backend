@@ -1204,10 +1204,20 @@ jobs:
 
           echo "==> Gerar docker-compose da stack com a imagem/secrets atuais"
           # Stack file and payload carry every secret: private temp files, removed however the step ends.
+          # As linhas do compose abaixo também. Lidas pelo shell (here-doc sem aspas), uma aspa
+          # dupla que sobra no valor comia a quebra da linha e a interpolação seguinte — o `""` do
+          # comentário do Didit virava `"" $(int)` e o `cat` lia comentário como comando: foi o
+          # deploy de 2026-12-11, "line 54: int: command not found". Por dois motivos:
+          #   - delimitador entre aspas ('END_OF_COMPOSE'): o texto sai literal do arquivo, comando
+          #     nenhum roda; o Portainer ({{ }}) e o Compose do container (${...}) expandem depois,
+          #     com o env deles, e cada ${...} terminando a linha isola a linha seguinte;
+          #   - valores com aspa, saltos de linha ou que o YAML leria como número/booleano agora
+          #     vão entre aspas ("${X}"). Sem isso, o limite "850.00" do Didit virava 850 (número)
+          #     no YAML e o boot recebe um valor que não é o do teto da conta.
           STACK_YML=$(mktemp)
           STACK_PAYLOAD=$(mktemp)
           trap 'rm -f "$STACK_YML" "$STACK_PAYLOAD"' EXIT
-          cat > "$STACK_YML" <<EOF
+          cat > "$STACK_YML" <<'END_OF_COMPOSE'
           version: "3.8"
           services:
             backend:
@@ -1242,7 +1252,7 @@ jobs:
                 # custo ~2-3x apenas no decode Base64 (cursors/challenges curtos). Ver SECURITY.md.
                 JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError -XX:-UseBASE64Intrinsics"
                 SPRING_PROFILES_ACTIVE: prd
-                DB_PASSWORD: ${DB_PASSWORD}
+                DB_PASSWORD: "${DB_PASSWORD}"
                 REDE_FRONTEND_URL: https://enois.ia.br
                 REDE_BACKEND_URL: https://api.enois.ia.br
                 FRONTEND_URL: https://enois.ia.br
@@ -1252,10 +1262,10 @@ jobs:
                 # repositório PROD_REDE_DECEPTION_ENABLED). Sem ela a Portainer não renderiza nada
                 # e o container fica com o padrão da imagem (desligado).
                 {{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}REDE_DECEPTION_ENABLED: "true"{{ end }}
-                REDE_SECURITY_ENCRYPTION_KEY: ${REDE_SECURITY_ENCRYPTION_KEY}
-                REDE_MEDIA_ATTACHMENTS_SECRET: ${REDE_MEDIA_ATTACHMENTS_SECRET}
-                TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY}
-                TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY}
+                REDE_SECURITY_ENCRYPTION_KEY: "${REDE_SECURITY_ENCRYPTION_KEY}"
+                REDE_MEDIA_ATTACHMENTS_SECRET: "${REDE_MEDIA_ATTACHMENTS_SECRET}"
+                TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY}"
+                TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY}"
                 REDE_AUTH_SIGNUP_ENABLED: "true"
                 SIGNUP_CAPTCHA_ENABLED: "true"
                 # SMTP do dominio (mail.b7cloud.tech) na 465, que e a porta de saida liberada para
@@ -1267,23 +1277,23 @@ jobs:
                 SPRING_MAIL_HOST: mail.b7cloud.tech
                 SPRING_MAIL_PORT: "465"
                 SPRING_MAIL_USERNAME: suporte@enois.ia.br
-                SPRING_MAIL_PASSWORD: ${MAIL_PASSWORD}
+                SPRING_MAIL_PASSWORD: "${MAIL_PASSWORD}"
                 SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_ENABLE: "true"
                 SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "false"
                 SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: "false"
-                LINKEDIN_CLIENT_ID: ${LINKEDIN_CLIENT_ID}
-                LINKEDIN_CLIENT_SECRET: ${LINKEDIN_CLIENT_SECRET}
-                LINKEDIN_REDIRECT_URI: ${LINKEDIN_REDIRECT_URI}
-                REDE_MEDIA_STORAGE: ${REDE_MEDIA_STORAGE}
+                LINKEDIN_CLIENT_ID: "${LINKEDIN_CLIENT_ID}"
+                LINKEDIN_CLIENT_SECRET: "${LINKEDIN_CLIENT_SECRET}"
+                LINKEDIN_REDIRECT_URI: "${LINKEDIN_REDIRECT_URI}"
+                REDE_MEDIA_STORAGE: "${REDE_MEDIA_STORAGE}"
                 REDE_MEDIA_S3_BUCKET: ${REDE_MEDIA_S3_BUCKET}
                 REDE_MEDIA_S3_REGION: ${REDE_MEDIA_S3_REGION}
                 REDE_MEDIA_S3_ENDPOINT: ${REDE_MEDIA_S3_ENDPOINT}
                 REDE_MEDIA_S3_FORCE_PATH_STYLE: ${REDE_MEDIA_S3_FORCE_PATH_STYLE}
                 REDE_MEDIA_S3_PUBLIC_BASE_URL: ${REDE_MEDIA_S3_PUBLIC_BASE_URL}
-                AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
-                AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
-                GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
-                GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+                AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID}"
+                AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY}"
+                GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID}"
+                GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET}"
                 GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID}"
                 GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET}"
                 GITHUB_REDIRECT_URI: "https://api.enois.ia.br/api/auth/oauth/github/callback"
@@ -1295,10 +1305,10 @@ jobs:
                 GITHUB_QUALIFIED_ISSUE_LABELS: "${GITHUB_QUALIFIED_ISSUE_LABELS}"
                 GITHUB_SYNC_ENABLED: "true"
                 GITHUB_SYNC_CRON: "0 */10 * * * *"
-                MANAGEMENT_ENDPOINTS: ${MANAGEMENT_ENDPOINTS}
-                TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS}
-                MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: ${MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT}
-                TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY}
+                MANAGEMENT_ENDPOINTS: "${MANAGEMENT_ENDPOINTS}"
+                TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS}"
+                MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: "${MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT}"
+                TRACING_SAMPLING_PROBABILITY: "${TRACING_SAMPLING_PROBABILITY}"
                 IMAGEKIT_URL_ENDPOINT: "${IMAGEKIT_URL_ENDPOINT}"
                 IMAGEKIT_PUBLIC_KEY: "${IMAGEKIT_PUBLIC_KEY}"
                 IMAGEKIT_PRIVATE_KEY: "${IMAGEKIT_PRIVATE_KEY}"
@@ -1338,17 +1348,19 @@ jobs:
                 # desligada; /network/nodes/me/config responde signed:false e o no recusa config.
                 REDE_NETWORK_CONFIG_SIGNING_KEY: "${REDE_NETWORK_CONFIG_SIGNING_KEY}"
                 REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: "${REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY}"
-          EOF
+          END_OF_COMPOSE
 
           echo "==> Montar payload JSON (python escapa o YAML certo pro body)"
-          python3 -c "
+          # O `$` daqui e do Compose, nao deste shell: e ele que preenche ${CHAVE:-padrao}
+          # com o env do container na hora do deploy (e no `{{ }}` acima, com o env da stack).
+          python3 - <<'PY' "$STACK_YML" "$STACK_PAYLOAD"
           import json, sys
           with open(sys.argv[1]) as f:
               content = f.read()
           payload = {'stackFileContent': content, 'env': [], 'prune': True, 'pullImage': True}
           with open(sys.argv[2], 'w') as f:
               json.dump(payload, f)
-          " "$STACK_YML" "$STACK_PAYLOAD"
+          PY
 
           echo "==> PUT /stacks/${PROD_STACK_ID} (endpointId=${PORTAINER_ENDPOINT_ID_PROD})"
           curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
