@@ -46,7 +46,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
  * linka direto para o post sem guardar nada a mais.
  */
 @Service
-public class BlogService {
+public class BlogService implements com.socialcoisa.rede.blog.application.port.in.ScheduleBlogPostUseCase {
 
 	private static final int MAX_BLOG_TITLE = 160;
 	private static final int MAX_DESCRIPTION = 500;
@@ -181,6 +181,15 @@ public class BlogService {
 
 	public BlogPostView publish(String userId, String title, String body, BlogPostFormat format, boolean notify,
 			List<String> mediaIds) {
+		return publish(userId, title, body, format, notify, mediaIds, null);
+	}
+
+	/**
+	 * A mesma publicação, com a hora que o autor marcou (agendamento): os inscritos são avisados
+	 * agora, mas a data do post é a marcada, não a do tick do worker.
+	 */
+	private BlogPostView publish(String userId, String title, String body, BlogPostFormat format, boolean notify,
+			List<String> mediaIds, Instant publishedAt) {
 		String cleanTitle = requireText(title, MAX_POST_TITLE, "titulo", "Post precisa de um titulo.");
 		String cleanBody = cleanBody(body, format);
 		Blog blog = ensureBlog(userId);
@@ -192,7 +201,7 @@ public class BlogService {
 		String postId = pointer.id();
 		coins.recordPresence(userId);
 		BlogPost saved = posts.save(BlogPost.publish(postId, blog.id(), userId, cleanTitle, cleanBody, format,
-			cleanMedia, Instant.now(clock)));
+			cleanMedia, publishedAt != null ? publishedAt : Instant.now(clock)));
 		if (notify) {
 			notifySubscribers(blog, saved);
 			// O fan-out de e-mail escuta DEPOIS do commit: nada sai se a transacao reverter.
@@ -200,6 +209,21 @@ public class BlogService {
 				saved.id(), cleanTitle, cleanBody));
 		}
 		return BlogPostView.from(saved);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public String validate(String userId, String title, String body, BlogPostFormat format) {
+		String cleanTitle = requireText(title, MAX_POST_TITLE, "titulo", "Post precisa de um titulo.");
+		cleanBody(body, format);
+		return cleanTitle;
+	}
+
+	@Override
+	@Transactional
+	public void publishScheduled(String userId, String title, String body, BlogPostFormat format, boolean notify,
+			Instant scheduledAt) {
+		publish(userId, title, body, format, notify, null, scheduledAt);
 	}
 
 	@Transactional
