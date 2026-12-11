@@ -5,10 +5,8 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
@@ -79,43 +77,33 @@ public class DailyBlocksService {
 			d, user);
 	}
 
+	/**
+	 * The board is the action sequence in arrival order: the client already simulated every action on
+	 * its own tick loop, so arrival timestamps are not ticks and must not run gravity (issue #1357).
+	 */
 	private BlocksEngine.Result replay(Date d, String user) {
-		var challenge = jdbc.queryForMap("select seed,target_lines from daily_blocks_challenges where challenge_date=?", d);
+		var challenge = jdbc.queryForMap("select seed,target_lines from daily_blocks_challenges where challenge_date=?",
+			d);
 		long seed = ((Number) challenge.get("seed")).longValue();
 		int target = ((Number) challenge.get("target_lines")).intValue();
+		List<BlocksEngine.Action> actions = jdbc.query("select action from daily_blocks_actions where challenge_date=? "
+			+ "and user_id=? order by action_no", (r, n) -> BlocksEngine.Action.valueOf(r.getString(1)), d, user);
+		BlocksEngine.Result result = BlocksEngine.replay(seed, target, actions);
+		// The 6000-tick window is the session age on the server clock.
+		long elapsed = elapsedMillis(d, user);
+		if (result.status() == BlocksEngine.Status.PLAYING
+				&& elapsed >= BlocksEngine.MAX_TICKS * (long) BlocksEngine.TICK_MILLIS) {
+			return new BlocksEngine.Result(BlocksEngine.Status.TIMED_OUT, result.score(), result.lines(),
+				result.actions(), (int) BlocksEngine.MAX_TICKS, result.board(), result.activeCells(),
+				result.nextCells(), result.rulesVersion(), result.piecesSpawned());
+		}
+		return result;
+	}
+
+	private long elapsedMillis(Date d, String user) {
 		Timestamp started = jdbc.queryForObject("select started_at from daily_blocks_sessions where challenge_date=? "
 			+ "and user_id=?", Timestamp.class, d, user);
-		Instant t0 = started.toInstant();
-		// The server clock owns the tick: 1 tick = 100 ms since the session started. Each action lands
-		// on the tick of its timestamp; gravity runs in real time, like the client.
-		var actions = jdbc.query("select action,created_at from daily_blocks_actions where challenge_date=? "
-			+ "and user_id=? order by action_no",
-			(r, n) -> new Object[] { BlocksEngine.Action.valueOf(r.getString(1)), r.getTimestamp(2).toInstant() }, d,
-			user);
-		List<BlocksEngine.Event> events = new ArrayList<>();
-		// Actions past the 6000-tick window no longer belong to the match (TIMED_OUT): ignored in the replay.
-		int previousTick = 0;
-		for (Object[] row : actions) {
-			int tick = tickOf(t0, (Instant) row[1]);
-			if (tick > previousTick && tick < BlocksEngine.MAX_TICKS) {
-				events.add(new BlocksEngine.Event(tick, (BlocksEngine.Action) row[0]));
-				previousTick = tick;
-			}
-		}
-		int elapsed = Math.max(ticksSince(t0, clock.instant()), events.isEmpty() ? 0 : events.get(events.size() - 1).tick());
-		return BlocksEngine.replay(seed, target, events, elapsed);
-	}
-
-	private static int clampTicks(long millis) {
-		return (int) Math.min(BlocksEngine.MAX_TICKS, Math.max(0, millis / BlocksEngine.TICK_MILLIS));
-	}
-
-	private static int tickOf(Instant t0, Instant at) {
-		return Math.max(1, clampTicks(Duration.between(t0, at).toMillis()));
-	}
-
-	private static int ticksSince(Instant t0, Instant at) {
-		return clampTicks(Duration.between(t0, at).toMillis());
+		return Duration.between(started.toInstant(), clock.instant()).toMillis();
 	}
 
 	private State stateFor(LocalDate day, String user) {
@@ -182,8 +170,7 @@ public class DailyBlocksService {
 		if (!s.status().equals("PLAYING")) {
 			throw new ApiException(409, "GAME_FINISHED", "Desafio encerrado.");
 		}
-		if (Duration.between(s.started().toInstant(), clock.instant()).toMillis()
-				>= BlocksEngine.MAX_TICKS * (long) BlocksEngine.TICK_MILLIS) {
+		if (elapsedMillis(d, user) >= BlocksEngine.MAX_TICKS * (long) BlocksEngine.TICK_MILLIS) {
 			jdbc.update("update daily_blocks_sessions set completed_at=?,status=? where challenge_date=? and user_id=?",
 				Timestamp.from(clock.instant()), BlocksEngine.Status.TIMED_OUT.name(), d, user);
 			throw new ApiException(409, "GAME_FINISHED", "Janela de tempo do desafio encerrada.");
