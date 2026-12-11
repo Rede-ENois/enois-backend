@@ -97,13 +97,15 @@ public class BlogService {
 		this.clock = clock;
 	}
 
-	/** Vitrine: os blogs criados, mais recentes primeiro. */
+	/** Vitrine: os blogs que publicaram por ultimo primeiro, blogs sem post no fim. */
 	@Transactional(readOnly = true)
 	public List<BlogSummaryView> directory(String query, int limit) {
-		List<Blog> page = blogs.findAll(query, limit);
+		List<BlogRepository.DirectoryEntry> page = blogs.findAll(query, limit);
 		// Bans, authors and post counts of the page in one query each, instead of one per blog.
-		Set<String> banned = sanctionGate.bannedAmong(page.stream().map(Blog::userId).collect(Collectors.toSet()));
+		Set<String> banned = sanctionGate.bannedAmong(
+			page.stream().map(entry -> entry.blog().userId()).collect(Collectors.toSet()));
 		List<Blog> listed = page.stream()
+			.map(BlogRepository.DirectoryEntry::blog)
 			// Blog de conta banida sai da vitrine (o perfil já dá 404).
 			.filter(blog -> !banned.contains(blog.userId()))
 			.filter(blog -> !suspiciousText.matches(blog.title(), blog.slug()))

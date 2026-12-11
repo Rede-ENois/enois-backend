@@ -1004,6 +1004,11 @@ encontros não online (`IN_PERSON`, `HYBRID`) daquele lugar, com a cidade compar
 `limit`. Uma busca em branco mantém a listagem sem filtro. Os caracteres `%`, `_` e `!` são
 tratados como texto literal, assim como na busca de mentorias.
 
+A vitrine sai ordenada pela **última publicação** de cada blog (#1283): quem publicou há menos tempo
+vem primeiro, e blog que ainda não publicou fica no fim (mesmo que tenha sido criado agora). Posts
+apagados não contam. O empate é resolvido pela data de criação do blog e depois pelo id, então a
+mesma consulta devolve a mesma página.
+
 ## Feed RSS/Atom do blog
 
 `GET /api/blogs/{slug}/feed.xml` devolve o feed Atom 1.0 de um blog (`application/atom+xml`), um

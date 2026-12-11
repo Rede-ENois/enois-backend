@@ -1,9 +1,11 @@
 package com.socialcoisa.rede.blog.adapters.out.persistence;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 
 import com.socialcoisa.rede.blog.application.port.out.BlogRepository;
@@ -38,11 +40,25 @@ class BlogPersistenceAdapter implements BlogRepository {
 		return springData.findBySlug(slug).map(BlogJpaEntity::toDomain);
 	}
 
+	/**
+	 * Vitrine ordenada pela ultima publicacao (#1283): a consulta de posts enxerga todos os blogs que
+	 * casam com a busca, para quem publicou ha menos tempo subir mesmo que tenha criado o blog
+	 * depois; a posicao de blog sem post (data nula) fica pelo {@link BlogRepository.DirectoryEntry}.
+	 */
 	@Override
-	public List<Blog> findAll(String query, int limit) {
+	public List<BlogRepository.DirectoryEntry> findAll(String query, int limit) {
 		String like = com.socialcoisa.rede.shared.web.LikePattern.contains(query);
-		return springData.findDirectory(like, PageRequest.of(0, limit)).stream()
-			.map(BlogJpaEntity::toDomain)
+		List<BlogJpaEntity> found = springData.findDirectory(like);
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		Map<String, Instant> lastPublished = springData.lastPublishedByBlog(found.stream().map(BlogJpaEntity::id).toList())
+			.stream()
+			.collect(Collectors.toMap(row -> (String) row[0], row -> ((Instant) row[1])));
+		return found.stream()
+			.map(blog -> new BlogRepository.DirectoryEntry(blog.toDomain(), lastPublished.get(blog.id())))
+			.sorted(BlogRepository.DirectoryEntry.SHOWN_FIRST)
+			.limit(limit)
 			.toList();
 	}
 }

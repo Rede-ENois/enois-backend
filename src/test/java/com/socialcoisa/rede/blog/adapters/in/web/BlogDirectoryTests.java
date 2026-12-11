@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -55,6 +56,9 @@ class BlogDirectoryTests {
 	@MockitoSpyBean
 	private SanctionGateReader sanctionGate;
 
+	@Autowired
+	private JdbcTemplate jdbc;
+
 	private TestAuthHelper auth;
 
 	@BeforeEach
@@ -73,14 +77,22 @@ class BlogDirectoryTests {
 		return objectMapper.readTree(saved.getResponse().getContentAsString()).get("slug").asText();
 	}
 
-	private void publish(TestAuthHelper.AuthSession author, String title) throws Exception {
-		mockMvc.perform(post("/blogs/me/posts")
+	/**
+	 * Publica e devolve o id: o post volta a ter a data que "agora" daria a ele (quem publicou por
+	 * ultimo encabeca a vitrine, e um post desses nao pode mudar a ordem do banco compartilhado).
+	 */
+	private String publish(TestAuthHelper.AuthSession author, String title) throws Exception {
+		MvcResult published = mockMvc.perform(post("/blogs/me/posts")
 				.header("X-Session-Token", author.token())
 				.header("Idempotency-Key", "dir-post-" + title + "-" + author.userId())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(
 					Map.of("title", title, "body", "Texto do post " + title, "format", "MARKDOWN"))))
-			.andExpect(status().isCreated());
+			.andExpect(status().isCreated())
+			.andReturn();
+		String id = objectMapper.readTree(published.getResponse().getContentAsString()).get("id").asText();
+		jdbc.update("update blog_posts set published_at = ? where id = ?", Instant.now().minusSeconds(7_200), id);
+		return id;
 	}
 
 	@Test
