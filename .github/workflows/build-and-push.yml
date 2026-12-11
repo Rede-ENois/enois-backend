@@ -1258,10 +1258,11 @@ jobs:
                 FRONTEND_URL: https://enois.ia.br
                 CORS_ALLOWED_ORIGINS: https://enois.ia.br,https://isweee.com
                 SITE_DOMAINS: enois.ia.br,isweee.com
-                # Camada de deception: só entra quando o passo exportou "true" (a variável do
-                # repositório PROD_REDE_DECEPTION_ENABLED). Sem ela a Portainer não renderiza nada
-                # e o container fica com o padrão da imagem (desligado).
-                {{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}REDE_DECEPTION_ENABLED: "true"{{ end }}
+                # Camada de deception: liga pela variável do repositório PROD_REDE_DECEPTION_ENABLED
+                # (o passo exporta "true"/"false"). Um gancho de template do Portainer numa linha do
+                # compose chegou ao cat com as aspas desalinhadas, quebrou o YAML, o PUT voltou 400 e
+                # prod não subiu (2026-12-11). Variável vazia = o padrão da imagem (desligado).
+                REDE_DECEPTION_ENABLED: "${REDE_DECEPTION_ENABLED}"
                 REDE_SECURITY_ENCRYPTION_KEY: "${REDE_SECURITY_ENCRYPTION_KEY}"
                 REDE_MEDIA_ATTACHMENTS_SECRET: "${REDE_MEDIA_ATTACHMENTS_SECRET}"
                 TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY}"
