@@ -29,11 +29,14 @@ public class NotificationPlaces {
 
 	private final NotificationPlaceRepository repository;
 	private final WeeklyDigestRepository digests;
+	private final com.socialcoisa.rede.communities.application.port.out.CommunityRepository communities;
 	private final Clock clock;
 
-	public NotificationPlaces(NotificationPlaceRepository repository, WeeklyDigestRepository digests, Clock clock) {
+	public NotificationPlaces(NotificationPlaceRepository repository, WeeklyDigestRepository digests,
+			com.socialcoisa.rede.communities.application.port.out.CommunityRepository communities, Clock clock) {
 		this.repository = repository;
 		this.digests = digests;
+		this.communities = communities;
 		this.clock = clock;
 	}
 
@@ -64,6 +67,28 @@ public class NotificationPlaces {
 			});
 		}
 		return resolved;
+	}
+
+	/**
+	 * Community indicator for the menu: the places a page of hrefs resolves to, plus the person's
+	 * FAVORITE communities with unread favorites-post notices (#1282). Those notices point at the
+	 * community list, so without this they lit the total and nobody knew which community to open.
+	 */
+	public java.util.Map<String, Integer> unreadByCommunity(
+			com.socialcoisa.rede.notifications.application.NotificationService.UnreadSummary summary, String userId) {
+		java.util.Map<String, Integer> byCommunity = new java.util.TreeMap<>(summary.byCommunity());
+		java.util.Set<String> favoritas = communities.findFavorites(userId, 200).stream()
+			.map(com.socialcoisa.rede.communities.domain.Community::id)
+			.collect(java.util.stream.Collectors.toSet());
+		if (favoritas.isEmpty()) {
+			return byCommunity;
+		}
+		for (var row : repository.unreadFavoritePostNotices(userId, favoritas)) {
+			if (!byCommunity.containsKey(row.communityId())) {
+				byCommunity.merge(row.communityId(), Math.toIntExact(row.count()), Integer::sum);
+			}
+		}
+		return byCommunity;
 	}
 
 	/** Events happening today (Brazil) whose attendance the person confirmed. */

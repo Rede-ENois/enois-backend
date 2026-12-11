@@ -11,4 +11,6 @@ interface SpringDataFavoriteCommunityJpaRepository extends JpaRepository<Favorit
 	void deleteByUserIdAndCommunityId(String userId, String communityId);
 
 	List<FavoriteCommunityJpaEntity> findByUserIdOrderByCreatedAtDesc(String userId);
+
+	List<FavoriteCommunityJpaEntity> findByCommunityId(String communityId);
 }

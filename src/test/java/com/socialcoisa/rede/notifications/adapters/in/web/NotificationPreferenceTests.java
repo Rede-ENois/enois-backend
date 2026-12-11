@@ -165,6 +165,32 @@ class NotificationPreferenceTests {
 	}
 
 	@Test
+	void favoriteCommunityPostsStartDisabledAndSurviveOtherUpdates() throws Exception {
+		var user = auth.authenticate("npref_favoritas");
+		projectPreferenceUsers.add(user.userId());
+
+		mockMvc.perform(get("/me/notification-preferences").header("X-Session-Token", user.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.favoriteCommunityPosts").value(false));
+
+		mockMvc.perform(put("/me/notification-preferences").header("X-Session-Token", user.token())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"favoriteCommunityPosts\":true}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.favoriteCommunityPosts").value(true));
+
+		mockMvc.perform(put("/me/notification-preferences").header("X-Session-Token", user.token())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"communityProjects\":true}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.favoriteCommunityPosts").value(true))
+			.andExpect(jsonPath("$.communityProjects").value(true));
+
+		mockMvc.perform(get("/me/notification-preferences").header("X-Session-Token", user.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.favoriteCommunityPosts").value(true));
+		assertThat(preferencias.of(user.userId()).favoriteCommunityPosts()).isTrue();
+	}
+
+	@Test
 	void atualizacoesConcorrentesPreservamAssinaturaEOutraCategoria() throws Exception {
 		var conta = auth.authenticate("npref_concorrente_676");
 		projectPreferenceUsers.add(conta.userId());
@@ -175,11 +201,11 @@ class NotificationPreferenceTests {
 				var inicio = new CountDownLatch(1);
 				var projetos = executor.submit(() -> {
 					if (!inicio.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Atualização não iniciou no prazo");
-					return preferencias.update(conta.userId(), null, null, null, null, null, null, true, null, null);
+					return preferencias.update(conta.userId(), null, null, null, null, null, null, true, null, null, null);
 				});
 				var social = executor.submit(() -> {
 					if (!inicio.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Atualização não iniciou no prazo");
-					return preferencias.update(conta.userId(), null, false, null, null, null, null, null, null, null);
+					return preferencias.update(conta.userId(), null, false, null, null, null, null, null, null, null, null);
 				});
 				inicio.countDown();
 				projetos.get(20, TimeUnit.SECONDS);

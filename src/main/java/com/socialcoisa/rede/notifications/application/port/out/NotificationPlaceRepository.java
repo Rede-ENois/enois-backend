@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.notifications.application.port.out;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 import com.socialcoisa.rede.notifications.domain.NotificationPlace;
@@ -22,4 +23,13 @@ public interface NotificationPlaceRepository {
 
 	/** The event's date as stored (free text, ISO or dd/MM/yyyy) by event id. */
 	Map<String, String> eventDatesByIds(Collection<String> eventIds);
+
+	/**
+	 * Unread favorites-post notices (#1282) per one of {@code communityIds}, read from the notice's
+	 * community group key — the notice points at the community list, not at one community.
+	 */
+	List<UnreadByCommunity> unreadFavoritePostNotices(String userId, Collection<String> communityIds);
+
+	record UnreadByCommunity(String communityId, long count) {
+	}
 }

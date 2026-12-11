@@ -174,6 +174,13 @@ class CommunityPersistenceAdapter implements CommunityRepository {
 	}
 
 	@Override
+	public List<String> favoriteMemberIds(String communityId) {
+		return favoriteRepo.findByCommunityId(communityId).stream()
+			.map(FavoriteCommunityJpaEntity::getUserId)
+			.toList();
+	}
+
+	@Override
 	public void removeMember(String communityId, String userId) {
 		memberRepo.deleteByCommunityIdAndUserId(communityId, userId);
 	}

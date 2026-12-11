@@ -95,6 +95,14 @@ public class NotificationService {
 	@Transactional
 	public Notification createCounted(String userId, String kind, String groupKey, String actorId, String title,
 			String body, java.util.function.IntFunction<String> countedBody, String href, String ctaLabel) {
+		return createCounted(userId, kind, groupKey, actorId, title, body, countedBody, href, ctaLabel, null);
+	}
+
+	/** Como acima, com o trecho da publicação de origem que a lista mostra (issue #392). */
+	@Transactional
+	public Notification createCounted(String userId, String kind, String groupKey, String actorId, String title,
+			String body, java.util.function.IntFunction<String> countedBody, String href, String ctaLabel,
+			String preview) {
 		var unread = repository.findUnreadGroup(userId, groupKey);
 		if (unread.isPresent()) {
 			Notification current = unread.get();
@@ -103,7 +111,7 @@ public class NotificationService {
 			repository.save(joined);
 			return joined;
 		}
-		return createFirstOfGroup(userId, kind, groupKey, actorId, title, body, href, ctaLabel);
+		return createFirstOfGroup(userId, kind, groupKey, actorId, title, body, href, ctaLabel, null, preview);
 	}
 
 	/**

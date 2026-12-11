@@ -57,6 +57,13 @@ class NotificationCategoryTests {
 						kinds.add(literal.group(1));
 					}
 				}
+				if (file.getFileName().toString().equals("NotificadorPublicacaoComunidadeFavorita.java")) {
+					// O notificador de comunidade favorita passa a constante KIND: os literais são os kinds.
+					Matcher literal = Pattern.compile("\"([A-Z][A-Z_]+)\"\\s*=").matcher(source);
+					while (literal.find()) {
+						kinds.add(literal.group(1));
+					}
+				}
 				if (file.getFileName().toString().equals("GroupNotifier.java")) {
 					// The group notifier passes the kind through a variable: its literals are the kinds.
 					Matcher literal = Pattern.compile("\"(GROUP_[A-Z_]+)\"").matcher(source);
@@ -71,7 +78,8 @@ class NotificationCategoryTests {
 		assertThat(kinds).allSatisfy(kind -> assertThat(NotificationCategory.isMapped(kind))
 			.as("kind %s needs a push category in NotificationCategory", kind).isTrue());
 		// A new call site with a computed kind must be read here too, or it escapes this check.
-		assertThat(variableKindSites).containsOnly("GroupNotifier.java:kind", "MessagingService.java:messageNotificationKind(conversation)");
+		assertThat(variableKindSites).containsOnly("GroupNotifier.java:kind", "MessagingService.java:messageNotificationKind(conversation)",
+			"NotificadorPublicacaoComunidadeFavorita.java:KIND");
 	}
 
 	@Test
@@ -79,16 +87,35 @@ class NotificationCategoryTests {
 		assertThat(NotificationCategory.isMapped("NEW_COMMUNITY_PROJECT")).isTrue();
 		assertThat(NotificationCategory.of("NEW_COMMUNITY_PROJECT").name()).isEqualTo("PROJECTS");
 		assertThat(NotificationPreferences.DEFAULTS.allowsPush("NEW_COMMUNITY_PROJECT")).isFalse();
-		var projectsOnly = new NotificationPreferences(false, false, false, false, false, false, true, false, false, null);
+		var projectsOnly = new NotificationPreferences(false, false, false, false, false, false, true, false, false, false, null);
 		assertThat(projectsOnly.allowsPush("NEW_COMMUNITY_PROJECT")).isTrue();
 		assertThat(projectsOnly.allowsPush("NEW_GAME")).isFalse();
 		assertThat(projectsOnly.allowsPush("MICROPROJETO")).isFalse();
 	}
 
 	@Test
+	void favoriteCommunityPostsAreAnOptInThatTheCommentSilenceAlsoTurnsOff() {
+		assertThat(NotificationCategory.of("FAVORITE_COMMUNITY_POST").name()).isEqualTo("PROJECTS");
+		assertThat(NotificationModule.of("FAVORITE_COMMUNITY_POST").name()).isEqualTo("GROUPS");
+		assertThat(NotificationPreferences.DEFAULTS.favoriteCommunityPosts()).isFalse();
+		assertThat(NotificationPreferences.DEFAULTS.silences("FAVORITE_COMMUNITY_POST")).isFalse();
+
+		var comAviso = NotificationPreferences.DEFAULTS.with(null, null, null, null, null, null, null, null, null,
+			true, null);
+		assertThat(comAviso.favoriteCommunityPosts()).isTrue();
+		// Desligar "comentários em publicações" desliga também este opt-in, que some da caixa e do push.
+		var semPublicacoes = comAviso.with(null, null, null, null, null, null, null, null, true, null, null);
+		assertThat(semPublicacoes.favoriteCommunityPosts()).isTrue();
+		assertThat(semPublicacoes.silences("FAVORITE_COMMUNITY_POST")).isTrue();
+		// Outro campo não mexe nele.
+		var outroCampo = comAviso.with(null, null, null, false, null, null, null, null, null, null, null);
+		assertThat(outroCampo.favoriteCommunityPosts()).isTrue();
+	}
+
+	@Test
 	void securityModerationAndSanctionsAreAlwaysPushed() {
 		NotificationPreferences everythingOff = new NotificationPreferences(false, false, false, false, false, false, false, false, false,
-			null);
+			false, null);
 		assertThat(everythingOff.allowsPush("SEGURANCA")).isTrue();
 		assertThat(everythingOff.allowsPush("MODERACAO")).isTrue();
 		assertThat(everythingOff.allowsPush("SANCAO")).isTrue();
