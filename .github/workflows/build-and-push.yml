@@ -1349,10 +1349,21 @@ jobs:
                 REDE_NETWORK_CONFIG_SIGNING_KEY: "${REDE_NETWORK_CONFIG_SIGNING_KEY}"
                 REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: "${REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY}"
           END_OF_COMPOSE
+          # O PUT abaixo desfaz a atualizacao por inteiro quando o boot novo falha e deixa o
+          # container antigo. KOF_AGENT_CHAT_ID vazio chega no core como @NotBlank e e reprovado
+          # no boot (o TokenRefreshWorker depende dele); o limite da Didit vazio, por outro motivo, ja derrubou
+          # prod assim em 2026-12-01. Recusa aqui, antes de tocar na stack.
+          KOF_AGENT_CHAT_ID="${KOF_AGENT_CHAT_ID:-}"
+          if [ -z "$(printf '%s' "${KOF_AGENT_CHAT_ID}" | tr -d '[:space:]')" ]; then
+            echo "::error::KOF_AGENT_CHAT_ID vazio (secret PROD_KOF_AGENT_CHAT_ID): o boot novo reprova no @NotBlank, o Portainer desfaz a atualizacao e prod fica na imagem antiga. Defina o secret e rode o deploy de novo."
+            exit 1
+          fi
 
           echo "==> Montar payload JSON (python escapa o YAML certo pro body)"
           # O `$` daqui e do Compose, nao deste shell: e ele que preenche ${CHAVE:-padrao}
           # com o env do container na hora do deploy (e no `{{ }}` acima, com o env da stack).
+          # Os limites da Didit sao os unicos ${CHAVE:-padrao} do compose, e o passo sempre os
+          # define com valor: o python grava o texto literal.
           python3 - <<'PY' "$STACK_YML" "$STACK_PAYLOAD"
           import json, sys
           with open(sys.argv[1]) as f:
