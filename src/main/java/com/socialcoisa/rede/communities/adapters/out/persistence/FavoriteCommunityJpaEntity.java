@@ -39,4 +39,6 @@ class FavoriteCommunityJpaEntity {
 	}
 
 	String getCommunityId() { return communityId; }
+
+	String getUserId() { return userId; }
 }

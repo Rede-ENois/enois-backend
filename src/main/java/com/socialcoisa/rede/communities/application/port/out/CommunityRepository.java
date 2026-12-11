@@ -56,6 +56,9 @@ public interface CommunityRepository {
 	/** Comunidades favoritadas pelo usuario, mais recentes primeiro. */
 	List<Community> findFavorites(String userId, int limit);
 
+	/** Quem favoritou a comunidade — o aviso de publicação em favorita (#1282) vai só para eles. */
+	List<String> favoriteMemberIds(String communityId);
+
 	void removeMember(String communityId, String userId);
 
 	boolean isMember(String communityId, String userId);

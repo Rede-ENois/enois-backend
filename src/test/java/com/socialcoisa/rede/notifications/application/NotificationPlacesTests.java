@@ -29,8 +29,30 @@ class NotificationPlacesTests {
 	private final NotificationPlaceRepository repository = mock(NotificationPlaceRepository.class);
 	private final WeeklyDigestRepository digests = mock(WeeklyDigestRepository.class);
 	/** 01:30 UTC on Nov 3 is still Nov 2 in Brazil. */
-	private final NotificationPlaces places = new NotificationPlaces(repository, digests,
+	private final com.socialcoisa.rede.communities.application.port.out.CommunityRepository communities =
+		mock(com.socialcoisa.rede.communities.application.port.out.CommunityRepository.class);
+	private final NotificationPlaces places = new NotificationPlaces(repository, digests, communities,
 		Clock.fixed(Instant.parse("2026-11-03T01:30:00Z"), ZoneOffset.UTC));
+
+	/** O aviso de publicação em favorita aponta para a lista: o indicador entra na comunidade favorita. */
+	@Test
+	void favoriteCommunityGetsTheUnreadFavoritePostNotices() {
+		var summary = new com.socialcoisa.rede.notifications.application.NotificationService.UnreadSummary(3,
+			java.util.Map.of(), java.util.Map.of("c1", 1), java.util.Map.of(), 0);
+		when(communities.findFavorites("u1", 200)).thenReturn(List.of(
+			com.socialcoisa.rede.communities.domain.Community.create("c1", "Roda", null, null, null, null, null,
+				"dono", Instant.parse("2026-01-01T00:00:00Z")),
+			com.socialcoisa.rede.communities.domain.Community.create("c2", "Só leitura", null, null, null, null,
+				null, "dono", Instant.parse("2026-01-01T00:00:00Z"))));
+		when(repository.unreadFavoritePostNotices("u1", java.util.Set.of("c1", "c2"))).thenReturn(
+			List.of(new NotificationPlaceRepository.UnreadByCommunity("c2", 2)));
+
+		assertThat(places.unreadByCommunity(summary, "u1")).containsExactly(
+			java.util.Map.entry("c1", 1), java.util.Map.entry("c2", 2));
+		// Sem favoritas, não há consulta e o mapa é o que a página de hrefs já resolveu.
+		when(communities.findFavorites("u2", 200)).thenReturn(List.of());
+		assertThat(places.unreadByCommunity(summary, "u2")).isEqualTo(java.util.Map.of("c1", 1));
+	}
 
 	@Test
 	void hrefsAreReadInTheFormatsTheModulesWrite() {

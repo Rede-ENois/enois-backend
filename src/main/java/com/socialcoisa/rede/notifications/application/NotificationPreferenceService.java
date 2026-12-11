@@ -8,7 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.socialcoisa.rede.notifications.application.port.out.NotificationPreferenceRepository;
 import com.socialcoisa.rede.notifications.domain.NotificationPreferences;
 
-/** Push categories, weekly digest, project opt-in and the reaction/comment silence (GET/PUT /me/notification-preferences). */
+/** Push categories, weekly digest, the opt-in notices and the reaction/comment silence (GET/PUT /me/notification-preferences). */
 @Service
 public class NotificationPreferenceService {
 
@@ -27,10 +27,11 @@ public class NotificationPreferenceService {
 	@Transactional
 	public NotificationPreferences update(String userId, Boolean weeklyDigest, Boolean pushSocial,
 			Boolean pushMessages, Boolean pushGroups, Boolean pushJobs, Boolean pushSystem, Boolean communityProjects,
-			Boolean muteReactions, Boolean mutePostComments) {
+			Boolean muteReactions, Boolean mutePostComments, Boolean favoriteCommunityPosts) {
 		repository.lockForUpdate(userId);
 		NotificationPreferences updated = of(userId).with(weeklyDigest, pushSocial, pushMessages, pushGroups,
-			pushJobs, pushSystem, communityProjects, muteReactions, mutePostComments, clock.instant());
+			pushJobs, pushSystem, communityProjects, muteReactions, mutePostComments, favoriteCommunityPosts,
+			clock.instant());
 		repository.save(userId, updated);
 		return updated;
 	}

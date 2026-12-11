@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.notifications.adapters.out.persistence;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -51,6 +52,20 @@ class NotificationPlacePersistenceAdapter implements NotificationPlaceRepository
 				(RowCallbackHandler) rs -> dates.put(rs.getString(1), rs.getString(2)));
 		}
 		return dates;
+	}
+
+	@Override
+	public List<UnreadByCommunity> unreadFavoritePostNotices(String userId, Collection<String> communityIds) {
+		if (communityIds.isEmpty()) {
+			return List.of();
+		}
+		return jdbc.query("select group_key, count(*) from notifications"
+				+ " where user_id = :user and kind = 'FAVORITE_COMMUNITY_POST' "
+				+ " and group_key in (:keys) and is_read = false group by group_key",
+			Map.of("user", userId, "keys", communityIds.stream().map(id -> "FAVORITE_COMMUNITY_POST:community:" + id)
+				.toList()),
+			(rs, row) -> new UnreadByCommunity(rs.getString(1).substring("FAVORITE_COMMUNITY_POST:community:".length()),
+				rs.getLong(2)));
 	}
 
 	/** Rows are {@code [key, placeId, name]}; an empty key set runs no query. */
