@@ -66,11 +66,13 @@ public class FreelanceService {
 		if (!StringUtils.hasText(title) || title.trim().length() < 3) {
 			throw new ApiException(400, "INVALID_TITLE", "Título do freela precisa de pelo menos 3 caracteres.");
 		}
-		// Os mesmos tetos das colunas (`freelances.title varchar(200)`, `scope varchar(4000)`...):
+		// Os mesmos tetos das colunas (`freelances.title varchar(200)`, `scope varchar(10000)`...):
 		// sem esta checagem o banco recusava a gravacao com "Data too long" e a pessoa recebia 409
 		// "Operacao conflita com o estado atual dos dados" — que nao diz qual campo passou do limite.
+		// O escopo e o texto mais longo do formulario (o projeto inteiro): sobe para o teto de texto
+		// do post de projeto (10.000) — vira o `content` do post auto-publicado.
 		TextFieldLimit.check("FREELANCE_FIELD_TOO_LONG", "titulo", title, 200);
-		TextFieldLimit.check("FREELANCE_FIELD_TOO_LONG", "escopo", scope, 4000);
+		TextFieldLimit.check("FREELANCE_FIELD_TOO_LONG", "escopo", scope, 10_000);
 		if (!StringUtils.hasText(scope) || scope.trim().length() < 20) {
 			throw new ApiException(400, "INVALID_SCOPE",
 				"Descreva o escopo fechado em pelo menos 20 caracteres.");

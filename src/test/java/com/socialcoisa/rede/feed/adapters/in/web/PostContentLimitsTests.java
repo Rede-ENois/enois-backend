@@ -76,12 +76,13 @@ class PostContentLimitsTests {
 		MvcResult created = publish(author, PostType.QUESTION, "Uma duvida curta", "plimits-edit").andReturn();
 		String postId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
 
-		// O texto que caberia num tutorial não cabe numa dúvida — nem na edição.
+		// Um caractere acima da dúvida não cabe — nem na edição.
 		mockMvc.perform(patch("/feed/posts/" + postId)
 				.header("X-Session-Token", author.token())
 				.header("Idempotency-Key", "plimits-edit-long")
 				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(Map.of("content", "x".repeat(PostContentLimits.of(PostType.TUTORIAL))))))
+				.content(objectMapper.writeValueAsString(
+					Map.of("content", "x".repeat(PostContentLimits.of(PostType.QUESTION) + 1)))))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("CONTENT_TOO_LONG"));
 

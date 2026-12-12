@@ -112,10 +112,12 @@ public class MicroProjectService {
 		if (!StringUtils.hasText(acceptanceCriteria)) {
 			throw new ApiException(400, "INVALID_ACCEPTANCE", "Criterios de aceite sao obrigatorios.");
 		}
-		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "problema", problem, 4000);
-		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "escopo", scope, 4000);
-		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "entregaveis", deliverables, 4000);
-		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "criterios de aceite", acceptanceCriteria, 4000);
+		// As colunas sao `text`: o teto aqui e o do POST de projeto (10.000), que e para onde o
+		// microprojeto vai quando a empresa o publica. Texto de projeto precisa de contexto de verdade.
+		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "problema", problem, 10_000);
+		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "escopo", scope, 10_000);
+		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "entregaveis", deliverables, 10_000);
+		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "criterios de aceite", acceptanceCriteria, 10_000);
 		TextFieldLimit.check("COMPANY_FIELD_TOO_LONG", "orcamento", budget, 160);
 	}
 
