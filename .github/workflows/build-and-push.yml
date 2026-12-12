@@ -1209,16 +1209,16 @@ jobs:
           # comentário do Didit virava `"" $(int)` e o `cat` lia comentário como comando: foi o
           # deploy de 2026-12-11, "line 54: int: command not found". Por dois motivos:
           #   - delimitador entre aspas ('END_OF_COMPOSE'): o texto sai literal do arquivo, comando
-          #     nenhum roda; o Portainer ({{ }}) e o Compose do container (${...}) expandem depois,
-          #     com o env deles, e cada ${...} terminando a linha isola a linha seguinte;
+          #     nenhum roda; o Portainer ({{ }}) e o Compose do container ($VAR) expandem depois,
+          #     com o env deles, e cada $VAR terminando a linha isola a linha seguinte;
           #   - valores com aspa, saltos de linha ou que o YAML leria como número/booleano agora
-          #     vão entre aspas ("${X}"). Sem isso, o limite "850.00" do Didit virava 850 (número)
+          #     vão entre aspas ("$X"). Sem isso, o limite "850.00" do Didit virava 850 (número)
           #     no YAML e o boot recebe um valor que não é o do teto da conta.
           STACK_YML=$(mktemp)
           STACK_PAYLOAD=$(mktemp)
           trap 'rm -f "$STACK_YML" "$STACK_PAYLOAD"' EXIT
-          # O que o COMPOSE lê das ${...} é o ambiente do processo `docker-compose` do Portainer —
-          # vazio para a stack. Medido em 2026-12-12 contra a stack 350: `image: ${IMAGE_REF}` chega ao
+          # O que o COMPOSE lê das $VAR é o ambiente do processo `docker-compose` do Portainer —
+          # vazio para a stack. Medido em 2026-12-12 contra a stack 350: `image: IMAGE_REF` chega ao
           # Compose como vazio e ele recusa a stack inteira ("service \"backend\" has neither an image
           # nor a build context"). Por isso a imagem entra aqui, interpolada pelo shell.
           cat > "$STACK_YML" <<END_OF_COMPOSE
@@ -1263,7 +1263,7 @@ jobs:
                 CORS_ALLOWED_ORIGINS: https://enois.ia.br,https://isweee.com
                 SITE_DOMAINS: enois.ia.br,isweee.com
                 # Camada de deception: o valor chega do env do passo, interpolado aqui; dentro do
-                # container ele não pode ficar como "${...}" (o Compose vazio o deixaria "false").
+                # container ele não pode ficar como "$VAR" (o Compose vazio o deixaria "false").
                 # Um gancho de template do Portainer numa linha do compose chegou ao cat com as
                 # aspas desalinhadas, quebrou o YAML e o PUT voltou 400 (2026-12-11): nunca usar
                 # {{ }} no compose de produção.
@@ -1332,7 +1332,7 @@ jobs:
                 # variável presente e vazia chega como "" e o `int` do DiditConfig estoura
                 # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
                 # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25). O valor é
-                # interpolado aqui: dentro do container, "${...}" dele não vale para nada.
+                # interpolado aqui: dentro do container, "$VAR" dele não vale para nada.
                 DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25}"
                 # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
                 # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
