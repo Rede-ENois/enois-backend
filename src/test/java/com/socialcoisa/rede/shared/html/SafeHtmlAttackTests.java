@@ -39,7 +39,7 @@ class SafeHtmlAttackTests {
 		"<link rel=\"stylesheet\" href=\"https://malicioso.test/x.css\">",
 		"<meta http-equiv=\"refresh\" content=\"0;url=https://malicioso.test\">",
 		"<base href=\"https://malicioso.test/\">",
-		"<form action=\"https://malicioso.test\"><input name=senha></form>",
+		"<form action=\"https://malicioso.test\"><input family=\"senha\"></form>",
 		"<object data=\"https://malicioso.test/x.swf\"></object>",
 		"<embed src=\"https://malicioso.test/x.swf\">",
 		"<iframe src=\"https://malicioso.test\"></iframe>",
@@ -71,8 +71,10 @@ class SafeHtmlAttackTests {
 				.as("quadro de host desconhecido em: %s", payload).isFalse();
 			assertThat(checked.contains("<object") || checked.contains("<embed")).as("plugin em: %s", payload)
 				.isFalse();
-			assertThat(checked.contains("<form") || checked.contains("<input")).as("formulario em: %s", payload)
-				.isFalse();
+			// A tag formulario NAO morre na pagina: o quadro de Kof interativo recebe o envio por `ui`,
+			// e a CSP do quadro barra a navegacao — o que morre e o `action` que apontaria para fora.
+			assertThat(checked.contains("action=") || checked.matches("(?s).*\\sformaction\\s*=.*"))
+				.as("envio do formulario para fora em: %s", payload).isFalse();
 			assertThat(checked.contains("<meta") || checked.contains("<base") || checked.contains("<link"))
 				.as("cabeca injetada em: %s", payload).isFalse();
 			assertThat(checked.contains("javascript:")).as("esquema javascript em: %s", payload).isFalse();

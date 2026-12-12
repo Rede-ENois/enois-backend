@@ -5,10 +5,13 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Attribute;
+import org.jsoup.nodes.Attributes;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.parser.Parser;
@@ -134,6 +137,14 @@ public final class SafeHtml {
 		.compile("(?is)url\\s*\\(\\s*(?:\"([^\"]*+)\"|'([^']*+)'|([^'\"()]*+))\\s*\\)");
 	private static final Pattern STYLE_ATTRIBUTE = Pattern.compile("(?is)\\sstyle\\s*=\\s*(\"([^\"]*)\"|'([^']*)')");
 
+	/**
+	 * Os tipos de controle que ficam: nenhum abre dialogo do sistema (`file`) e nenhum navega. O
+	 * `email`/`url`/`tel` sao so dica de teclado (o quadro nao tem rede).
+	 */
+	private static final Set<String> TIPOS_DE_CONTROLE = Set.of(
+		"button", "submit", "reset", "checkbox", "radio", "text", "number", "range", "color", "date",
+		"time", "month", "week", "search", "email", "url", "tel", "password", "hidden");
+
 	/** Tag de embed de terceiro (quadro/objeto) com o endereco numa das duas formas usadas. */
 	private static final Pattern EMBED_TAG = Pattern
 		.compile("(?is)<(?:iframe|embed|object)\\b[^>]*?(?:src|data)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')[^>]*>");
@@ -220,17 +231,17 @@ public final class SafeHtml {
 	 * texto, que continua existindo ao lado).
 	 */
 	public static String sanitizeProfileHtml(String raw) {
-		return sanitize(raw, MAX_PROFILE_HTML, "PROFILE_HTML_TOO_LONG", "HTML do perfil", true);
+		return sanitize(raw, MAX_PROFILE_HTML, "PROFILE_HTML_TOO_LONG", "HTML do perfil", false);
 	}
 
 	/** HTML obrigatório do card de projeto: mesma limpeza da família, teto próprio. */
 	public static String sanitizeProjectHtml(String raw) {
-		return sanitize(raw, MAX_PROJECT_HTML, "PROJECT_HTML_TOO_LONG", "HTML do projeto", true);
+		return sanitize(raw, MAX_PROJECT_HTML, "PROJECT_HTML_TOO_LONG", "HTML do projeto", false);
 	}
 
 	/** HTML da página do portfólio: mesma limpeza da família, teto de página inteira. */
 	public static String sanitizePortfolioHtml(String raw) {
-		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio", true);
+		return sanitize(raw, MAX_PORTFOLIO_HTML, "PORTFOLIO_HTML_TOO_LONG", "HTML do portfólio", false);
 	}
 
 	public static String requireProfileHtml(String raw) {
@@ -247,7 +258,7 @@ public final class SafeHtml {
 	 * de blog em vez de pagina/perfil.
 	 */
 	public static String sanitizeBlogHtml(String raw) {
-		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", true);
+		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", false);
 	}
 
 	public static String requireBlogHtml(String raw) {
@@ -263,11 +274,17 @@ public final class SafeHtml {
 	 * restritos, CSS sem import/expression/url remota, e teto aplicado sobre o RESULTADO (que e o
 	 * valor guardado e renderizado).
 	 *
-	 * @param keepKofScripts quando true, os `<script type="text/kof">` saem da limpeza por marcador
-	 *        e voltam verbatim no fim; qualquer outra tag `<script>` continua morrendo na allowlist.
+	 * Limpeza em si, compartilhada entre pagina e bio: allowlist de tags/atributos, protocolos
+	 * restritos, CSS sem import/expression/url remota, e teto aplicado sobre o RESULTADO (que e o
+	 * valor guardado e renderizado). O script Kof e mantido em toda superficie HTML; os controles de
+	 * formulario e os `data-*` do autor, so na pagina.
+	 *
+	 * @param controlesInterativos quando true (a pagina do Kof interativo), os controles de
+	 *        formulario ficam, os `data-*` do autor voltam e o `type` dos controles e filtrado.
 	 */
 	private static String sanitize(String raw, int maxLength, String tooLongCode, String label,
-		boolean keepKofScripts) {
+		boolean controlesInterativos) {
+		final boolean keepKofScripts = true;
 		if (!StringUtils.hasText(raw)) {
 			return null;
 		}
@@ -313,11 +330,16 @@ public final class SafeHtml {
 		// acesso ao app. Host desconhecido sai fora.
 		String withMarkers = EMBED_TAG.matcher(withoutStyles)
 			.replaceAll(match -> keepProviderEmbed(match.group(1) != null ? match.group(1) : match.group(2)));
-		Document clean = new Cleaner(PAGE_ALLOWLIST).clean(Jsoup.parse(withMarkers));
+		CleanerPages cleanerPages = new CleanerPages(controlesInterativos);
+		Document clean = cleanerPages.clean(Jsoup.parse(withMarkers));
 		clean.outputSettings().prettyPrint(false);
 		normalizeAutoplay(clean);
+		if (controlesInterativos) {
+			filtrarTiposDeControle(clean);
+		}
 
-		String markup = hardenSvgReferences(hardenLinks(dropUnknownIframes(clean.body().html().trim())));
+		String markup = hardenSvgReferences(
+			hardenLinks(dropUnknownIframes(clean.body().html().trim())));
 		String result = (css.isEmpty() ? "" : "<style>" + css + "</style>") + sanitizeStyleAttributes(markup);
 		// Os scripts Kof voltam DEPOIS de tudo, verbatim, no lugar dos marcadores — o texto do
 		// programa nao e markup e nenhuma passagem acima podia tocá-lo.
@@ -432,6 +454,23 @@ public final class SafeHtml {
 				? match.group(0)
 				: "";
 		});
+	}
+
+	/**
+	 * Filtra o `type` dos controles na arvore JA limpa. `input[type=file]` abre o seletor de arquivos
+	 * do sistema e o quadro nao tem como enviar nada; o tipo que nao for um controle conhecido sai e
+	 * o controle fica com o tipo padrao (o mesmo que o navegador faria com um `type` invalido). E na
+	 * arvore, e nao no texto: o jsoup reescreve o HTML (quebras de linha, aspas), e um filtro por
+	 * regex sobre o texto cortava atributos `type` legitimos junto com `>` vizinhos.
+	 */
+	private static void filtrarTiposDeControle(Document clean) {
+		for (Element controle : clean.select("input[type], button[type]")) {
+			String tipo = controle.attr("type").trim();
+			controle.removeAttr("type");
+			if (TIPOS_DE_CONTROLE.contains(tipo.toLowerCase(Locale.ROOT))) {
+				controle.attr("type", tipo.toLowerCase(Locale.ROOT));
+			}
+		}
 	}
 
 	/**
@@ -730,23 +769,59 @@ public final class SafeHtml {
 			// `video`, `audio` e `picture` entram porque sao a forma de midia que roda no navegador
 			// SEM script: o player e o proprio navegador (controles nativos), entao a promessa de
 			// "nenhum script executa" continua valendo com midia embutida.
-			addTags("a", "abbr", "article", "aside", "audio", "b", "blockquote", "br", "caption", "cite", "code",
-				"iframe",
+			addTags("a", "abbr", "article", "aside", "audio", "b", "blockquote", "br", "button", "caption", "cite",
+				"code",
 				"col", "colgroup", "dd", "del", "details", "dfn", "div", "dl", "dt", "em", "figcaption", "figure",
-				"footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "img", "ins", "kbd", "li",
+				"footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "i", "iframe", "img", "ins", "kbd",
+				"li",
 				"main", "mark", "ol", "p", "picture", "pre", "q", "s", "samp", "section", "small", "source",
 				"span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "time",
 				"tr", "track", "u", "ul", "video", "wbr");
+			// Os controles de formulario entram por causa do KofScript INTERATIVO: o `ui` liga ouvintes
+			// em elementos com `data-kof-id` (a pagina do autor), e sem `button`/`form`/`input`/
+			// `select`/`textarea`/`label` o quadro nao tinha o que clicar nem o que digitar. Nada disso
+			// executa script; o envio do formulario navega, mas a CSP do quadro o barra (`form-action
+			// 'none'`), e o `action`/`method`/`enctype`/`target`/`formaction`/`form` NAO estao na
+			// lista de atributos — um formulario do autor nunca aponta para fora.
+			addTags("button", "datalist", "fieldset", "form", "input", "label", "legend", "meter", "optgroup",
+				"option", "output", "progress", "select", "textarea");
 			// `id` entra porque e ALVO de estilizacao: `#hero{...}` no <style>, `url(#grad)` no SVG e
 			// `href="#secao"` nos links. Sem ele o CSS e as referencias sobreviviam apontando para um
 			// elemento que nao existia mais — a bio saia sem o estilo que a pessoa escreveu, e o
 			// gradiente do SVG perdia o preenchimento. O jsoup reserializa o valor como atributo entre
 			// aspas, entao ele nao escapa do atributo.
+			// `data-*` entra pela passada da limpeza (CleanerPages): e o canal do KofScript interativo
+			// (`data-kof-id` no elemento que o script altera, `data-kof-grupo` nos grupos de abas e
+			// acordeao). Um `data-*` e so atributo de texto: nada nele executa, carrega ou navega.
 			addAttributes(":all", "class", "id", "style", "title", "dir", "lang", "align", "width", "height",
 				EMBED_MARKER_ATTRIBUTE);
 			addAttributes("a", "href");
 			addAttributes("img", "src", "alt", "loading");
 			addAttributes("iframe", "src", "allow", "allowfullscreen", "loading", "referrerpolicy");
+			// Estado de controle, ARIA e texto dos campos: o que o `ui` le, escreve e anuncia. Nada de
+			// `action`/`method`/`enctype`/`target`/`formaction`/`form` (o formulario nao aponta para fora,
+			// e nao escapa do proprio), nada de `on*` e nada de `srcdoc`.
+			addAttributes(":all", "aria-label", "aria-hidden", "aria-pressed", "aria-expanded", "aria-checked",
+				"aria-disabled", "aria-selected", "aria-current", "aria-live", "aria-valuenow", "aria-valuemin",
+				"aria-valuemax", "aria-busy", "role", "name", "disabled", "checked", "selected", "hidden", "open",
+				"readonly", "required", "multiple", "placeholder", "min", "max", "step", "maxlength", "minlength",
+				"tabindex", "for", "cols", "rows", "autocomplete", "inputmode", "pattern", "accept");
+			addAttributes("form", "novalidate");
+			addAttributes("button", "type", "value");
+			addAttributes("input", "type", "value", "src", "alt", "list");
+			addAttributes("select", "size");
+			addAttributes("option", "value");
+			addAttributes("textarea", "wrap");
+			addAttributes("label", "for");
+			addAttributes("output", "for");
+			addAttributes("meter", "value", "min", "max", "low", "high", "optimum");
+			addAttributes("progress", "value", "max");
+			addAttributes("fieldset", "disabled");
+			// `input[type=file]` abre o seletor de arquivos do sistema, e o quadro nao tem como enviar
+			// nada: o tipo `file` e o unico recusado por um corte no entregar (o jsoup nao sabe validar
+			// VALOR de atributo na allowlist).
+			addTags("button", "input", "select", "textarea", "option", "label", "form", "fieldset", "legend",
+				"datalist", "optgroup", "output", "meter", "progress");
 			addAttributes("video", "src", "poster", "controls", "autoplay", "preload", "loop", "muted",
 				"playsinline");
 			addAttributes("audio", "src", "controls", "autoplay", "preload", "loop", "muted");
@@ -823,6 +898,61 @@ public final class SafeHtml {
 			addAttributes("mpath", "href", "xlink:href");
 			addProtocols("image", "href", "https", "data");
 			addProtocols("image", "xlink:href", "https", "data");
+		}
+	}
+
+	/**
+	 * A limpeza da pagina do Kof. Depois do corte padrao, os `data-*` do autor voltam na mesma
+	 * posicao: eles sao o canal do quadro interativo (`data-kof-id` no elemento que o script altera,
+	 * `data-kof-grupo` nos grupos de abas/acordeao), e o `Cleaner` do jsoup nao tem curinga para
+	 * atributo. O corte e o mesmo dele — o valor entra so como VALOR DE ATRIBUTO, a arvore nao e
+	 * reparsada nem reescrita —, por isso atributos de evento (`data-onclick`) e `data:` continuam
+	 * saindo. O nome com ponto garante que o `data-*` literal do saflist nao confunda esta passada.
+	 */
+	private static final class CleanerPages extends Cleaner {
+
+		private static final Pattern ATRIBUTO_DATA = Pattern.compile("(?i)data-[a-z0-9_.:-]+");
+
+		private final boolean controlesInterativos;
+
+		CleanerPages(boolean controlesInterativos) {
+			super(PAGE_ALLOWLIST);
+			this.controlesInterativos = controlesInterativos;
+		}
+
+		@Override
+		public Document clean(Document dirtyDocument) {
+			Document clean = super.clean(dirtyDocument);
+			if (!controlesInterativos) {
+				clean.select("form, input, button, select, textarea, option, optgroup, label, fieldset, legend, "
+					+ "datalist, output, meter, progress").remove();
+			}
+			if (controlesInterativos) {
+				restaurarData(dirtyDocument.body(), clean.body());
+			}
+			return clean;
+		}
+
+		/**
+		 * Cada `data-*` volta pelo endereco do PAI: o elemento limpo com o mesmo caminho de indices
+		 * entre irmaos do original (quinta `<div>` continua quinta `<div>`). Uma caminhada lado a lado
+		 * nao serve — a limpeza troca tag por texto (`<meta>` vira vazio, `</p>` desbalanceado
+		 * some) e a lista desalinha, despejando os `data-*` no elemento errado. Quando um caminho nao
+		 * existe do outro lado, nada e restaurado ali: no pior caso volta MENOS `data-*`, nunca um
+		 * valor no elemento errado.
+		 */
+		private static void restaurarData(Element de, Element para) {
+			for (Attribute atributo : de.attributes()) {
+				String nome = atributo.getKey();
+				if (ATRIBUTO_DATA.matcher(nome).matches() && !para.hasAttr(nome)) {
+					para.attributes().put(atributo);
+				}
+			}
+			for (int i = 0; i < de.childrenSize(); i++) {
+				if (i < para.childrenSize()) {
+					restaurarData(de.child(i), para.child(i));
+				}
+			}
 		}
 	}
 
