@@ -24,6 +24,9 @@ import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 @RestController
 class E2eKeyController {
 
+	/** Teto de geracoes recifradas num envio: cada uma e um envelope de ate 8 KB. */
+	private static final int MAX_REENCRYPT_BATCH = 50;
+
 	private final E2eKeyService e2eKeys;
 	private final CurrentUserResolver currentUserResolver;
 
@@ -63,6 +66,30 @@ class E2eKeyController {
 			.map(kp -> new KeypairHistoryView(kp.id(), kp.publicKey(), kp.encryptedPrivateKey(),
 				kp.algorithm(), kp.active(), kp.createdAt().toString()))
 			.toList();
+	}
+
+	/**
+	 * Recifra o historico inteiro com a senha nova, de uma vez.
+	 *
+	 * Uma troca ou um reset de senha muda o envelope de TODAS as geracoes: a ativa abre as mensagens
+	 * de agora e as antigas so abrem com a privada da geracao da epoca. Recifrar so a ativa deixava o
+	 * historico preso atras da senha antiga — e quem esqueceu a senha nunca mais abria o passado em
+	 * outro aparelho. E o mesmo envio por geracao do {@code POST /e2e/keypair}; em lote para nao
+	 * fazer um round-trip por geracao.
+	 */
+	@PostMapping("/e2e/keypairs/reencrypt")
+	Map<String, String> reencryptKeypairs(@RequestHeader("X-Session-Token") String sessionToken,
+			@RequestBody List<KeypairRequest> requests) {
+		String userId = currentUserResolver.resolve(sessionToken).id().value();
+		if (requests == null || requests.size() > MAX_REENCRYPT_BATCH) {
+			throw new ApiException(400, "INVALID_REQUEST",
+				"Maximo " + MAX_REENCRYPT_BATCH + " keypairs por envio.");
+		}
+		e2eKeys.reencryptKeypairs(userId, requests.stream()
+			.map(r -> new E2eKeyService.KeypairEnvelope(r.publicKey(), r.encryptedPrivateKey(),
+				r.algorithm()))
+			.toList());
+		return Map.of("status", "REENCRYPTED");
 	}
 
 	@GetMapping("/e2e/keypair/{userId}")

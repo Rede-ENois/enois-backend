@@ -103,6 +103,61 @@ class E2eKeyServiceTests {
 	}
 
 	@Test
+	void reencryptTrocaSoOEnvelopeDoHistoricoInteiro() {
+		service.uploadKeypair("u1", "pub1", "priv1-senha-antiga", null);
+		Instant criadoAntes = keyRepo.findActiveKeypair("u1").orElseThrow().createdAt();
+		service = new E2eKeyService(keyRepo, participantReader,
+			Clock.fixed(Instant.parse("2026-11-05T00:01:00Z"), ZoneId.of("UTC")));
+		service.uploadKeypair("u1", "pub2", "priv2-senha-antiga", null);
+
+		// Reset de senha: o cliente recifra TODAS as geracoes de uma vez.
+		service.reencryptKeypairs("u1", List.of(
+			new E2eKeyService.KeypairEnvelope("pub1", "priv1-senha-nova", null),
+			new E2eKeyService.KeypairEnvelope("pub2", "priv2-senha-nova", "RSA-OAEP")));
+
+		List<UserKeypair> history = service.keypairHistory("u1");
+		assertThat(history).hasSize(2);
+		UserKeypair ativa = history.get(0);
+		assertThat(ativa.publicKey()).isEqualTo("pub2");
+		assertThat(ativa.active()).isTrue();
+		assertThat(ativa.encryptedPrivateKey()).isEqualTo("priv2-senha-nova");
+		UserKeypair antigaKp = history.get(1);
+		assertThat(antigaKp.publicKey()).isEqualTo("pub1");
+		assertThat(antigaKp.active()).isFalse();
+		assertThat(antigaKp.encryptedPrivateKey()).isEqualTo("priv1-senha-nova");
+		// A geracao nao virou outra: a data de criacao continua a da epoca.
+		assertThat(antigaKp.createdAt()).isEqualTo(criadoAntes);
+	}
+
+	@Test
+	void reencryptIgnoraPublicaIgnoradaPeloServidor() {
+		service.uploadKeypair("u1", "pub-atual", "priv-senha-antiga", null);
+
+		service.reencryptKeypairs("u1", List.of(
+			new E2eKeyService.KeypairEnvelope("pub-que-nao-e-mais-do-servidor", "x", null),
+			new E2eKeyService.KeypairEnvelope("pub-atual", "priv-senha-nova", null)));
+
+		// A publica desconhecida nao ressuscita como par ATIVO nem entra no historico.
+		assertThat(service.keypairHistory("u1")).hasSize(1);
+		assertThat(keyRepo.findActiveKeypair("u1").orElseThrow().publicKey()).isEqualTo("pub-atual");
+		assertThat(keyRepo.findActiveKeypair("u1").orElseThrow().encryptedPrivateKey())
+			.isEqualTo("priv-senha-nova");
+	}
+
+	@Test
+	void reencryptNaoEnxergaAsChavesDeOutroUsuario() {
+		service.uploadKeypair("u1", "pub1", "priv1", null);
+		service.uploadKeypair("u2", "pub-do-u2", "priv-do-u2", null);
+
+		service.reencryptKeypairs("u1", List.of(
+			new E2eKeyService.KeypairEnvelope("pub-do-u2", "tentativa", null)));
+
+		assertThat(keyRepo.findActiveKeypair("u2").orElseThrow().encryptedPrivateKey())
+			.isEqualTo("priv-do-u2");
+		assertThat(keyRepo.findActiveKeypair("u1").orElseThrow().encryptedPrivateKey()).isEqualTo("priv1");
+	}
+
+	@Test
 	void uploadKeypairRefusesNullKeys() {
 		assertThatThrownBy(() -> service.uploadKeypair("u1", null, "priv", null))
 			.isInstanceOf(ApiException.class)
