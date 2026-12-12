@@ -1211,7 +1211,8 @@ jobs:
           # inteira ("service \"backend\" has neither an image nor a build context", 2026-12-12).
           # Por isso as variaveis do environment vem do ambiente do passo e entram aqui como
           # marcador. Convencao (a do template do Portainer): __VARIAVEL:NOME__, ou
-          # __VARIAVEL:NOME:-x__ para NOME vazio usar x; o valor entra entre aspas, entao aspa,
+          # __VARIAVEL:NOME:-=x__ para NOME vazio usar x (vazio depois do = e o proprio vazio); o
+          # valor entra entre aspas, entao aspa,
           # crase ou dolar de um segredo nao mudam o YAML. A imagem e __IMAGE_REF__. O que nao
           # tem marcador (o literal) sai como esta. Um marcador sem valor derruba o passo com o
           # nome dele, em vez de mandar ao Portainer um container sem segredo.
@@ -1262,9 +1263,11 @@ jobs:
                 SITE_DOMAINS: enois.ia.br,isweee.com
                 # Camada de deception: o valor chega do env do passo, ja resolvido; no Compose a
                 # referencia resolveria como vazio e nao como o padrao da imagem.
+                # REDE_MEDIA_ATTACHMENTS_SECRET segue como no deploy que funcionava ate 3/12: o
+                # secret PROD_* nao existe mais no repositorio, e vazio o backend so avisa.
                 REDE_DECEPTION_ENABLED: __VARIAVEL:REDE_DECEPTION_ENABLED__
                 REDE_SECURITY_ENCRYPTION_KEY: __VARIAVEL:REDE_SECURITY_ENCRYPTION_KEY__
-                REDE_MEDIA_ATTACHMENTS_SECRET: __VARIAVEL:REDE_MEDIA_ATTACHMENTS_SECRET__
+                REDE_MEDIA_ATTACHMENTS_SECRET: ""
                 TURNSTILE_SITE_KEY: __VARIAVEL:TURNSTILE_SITE_KEY__
                 TURNSTILE_SECRET_KEY: __VARIAVEL:TURNSTILE_SECRET_KEY__
                 REDE_AUTH_SIGNUP_ENABLED: "true"
@@ -1329,10 +1332,10 @@ jobs:
                 # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
                 # Por isso o limite vem do step ja com valor (2.500; o python fallback usa 25 se
                 # algum dia vier vazio): dentro do container uma referência não vale para nada.
-                DIDIT_MONTHLY_VERIFICATION_LIMIT: __VARIAVEL:PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25__
+                DIDIT_MONTHLY_VERIFICATION_LIMIT: __VARIAVEL:PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-=25__
                 # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
                 # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
-                DIDIT_MONTHLY_BUDGET_USD: __VARIAVEL:PROD_DIDIT_MONTHLY_BUDGET_USD:-10.00__
+                DIDIT_MONTHLY_BUDGET_USD: __VARIAVEL:PROD_DIDIT_MONTHLY_BUDGET_USD:-=10.00__
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"
@@ -1370,13 +1373,16 @@ jobs:
               if alvo.startswith('LIT:'):
                   return yaml_valor(alvo[4:])
               if alvo.startswith('VARIAVEL:'):
-                  nome, _, padrao = alvo[9:].partition(':-')
+                  nome, _, padrao = alvo[9:].partition(':-=')
                   if nome == 'REDE_DECEPTION_ENABLED':
                       # Ligada so com a variavel de repositorio em "true"; sem ela vale o padrao
                       # da imagem (desligada). A QA entra ligada no proprio workflow dela.
                       return yaml_valor('true' if os.environ.get('PROD_REDE_DECEPTION_ENABLED') == 'true' else 'false')
-                  valor = os.environ.get(nome) or padrao
+                  valor = os.environ.get(nome)
                   if not valor:
+                      # padrao None = marcador sem default: para com o nome dele
+                      valor = padrao if padrao is not None else None
+                  if valor is None:
                       sys.exit(f'marcador __VARIAVEL:{nome}__ sem valor no ambiente do passo')
                   return yaml_valor(valor)
               # IMAGE_REF: a tag que este run acabou de enviar ao Harbor
@@ -1392,7 +1398,7 @@ jobs:
               linha = template[:sobra.start()].count('\n') + 1
               sys.exit(f'referencia do Compose viva na linha {linha} do compose: o Portainer a resolveria como vazio')
           with open(sys.argv[2], 'w') as f:
-              f.write(re.sub(r'__(LIT:[^_\s]+|VARIAVEL:[A-Z0-9_]+(?::-\S+)?|IMAGE_REF)__', marcador, template))
+              f.write(re.sub(r'__(LIT:[^_\s]+|VARIAVEL:[A-Z0-9_]+(?::-=[^_\s]*)?|IMAGE_REF)__', marcador, template))
           PY
 
           echo "==> Montar payload JSON"
