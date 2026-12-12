@@ -18,6 +18,9 @@ import org.springframework.test.web.servlet.MockMvc;
  * <p>O OPTIONS não executa nada nem devolve dado; a operação real continua barrada pelo gate de
  * origem. Recusar o preflight não protege nada e só troca a recusa por uma falha de CORS no
  * navegador, que aparece para a pessoa como "sem conexão" numa ação que nunca chegou ao servidor.</p>
+ *
+ * <p>A exceção é admin/moderação, que só aceitam a origem explícita do app: ali o preflight segue
+ * a mesma regra do portão (ver {@link #adminPreflightOutsideTheAppOriginIsRefused()}).</p>
  */
 @Tag("critico")
 @SpringBootTest
@@ -56,6 +59,35 @@ class OptionsAlwaysAllowedTests {
 				.header("Origin", "https://enois.ia.br")
 				.header("Access-Control-Request-Method", "POST")
 				.header("Access-Control-Request-Headers", "content-type"))
+			.andExpect(status().is2xxSuccessful())
+			.andExpect(header().string("Access-Control-Allow-Origin", "https://enois.ia.br"))
+			.andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+	}
+
+	/**
+	 * Admin e moderação: o preflight de outra origem é recusado no portão, em vez de ser respondido
+	 * "pode" e falhar depois como CORS. Foi a origem desconhecida que passou a devolver uma página
+	 * 403 sem CORS em produção — o navegador mostrava "NetworkError" e o GET com cookie das abas
+	 * do painel nem saía.
+	 */
+	@Test
+	void adminPreflightOutsideTheAppOriginIsRefused() throws Exception {
+		mockMvc.perform(options("/moderation/applications")
+				.header("Origin", "https://exemplo-nao-cadastrado.test")
+				.header("Access-Control-Request-Method", "GET")
+				.header("Access-Control-Request-Headers", "x-client-origin"))
+			.andExpect(status().isForbidden())
+			.andExpect(header().doesNotExist("Access-Control-Allow-Origin"))
+			.andExpect(header().string("Cache-Control", "no-store"));
+	}
+
+	/** A origem explícita do app continua levando o preflight de admin, com a credencial. */
+	@Test
+	void adminPreflightFromTheAppOriginCarriesCredentials() throws Exception {
+		mockMvc.perform(options("/moderation/applications")
+				.header("Origin", "https://enois.ia.br")
+				.header("Access-Control-Request-Method", "GET")
+				.header("Access-Control-Request-Headers", "x-client-origin"))
 			.andExpect(status().is2xxSuccessful())
 			.andExpect(header().string("Access-Control-Allow-Origin", "https://enois.ia.br"))
 			.andExpect(header().string("Access-Control-Allow-Credentials", "true"));
