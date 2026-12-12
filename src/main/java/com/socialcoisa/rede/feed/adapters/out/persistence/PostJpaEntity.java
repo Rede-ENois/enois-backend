@@ -47,10 +47,11 @@ class PostJpaEntity {
 	private PostType type;
 
 	/**
-	 * Guarda o maior limite do PostContentLimits (TUTORIAL, 5.000). Ficou menor uma vez
-	 * (V32, 1200) e o MariaDB de produção recusava o INSERT que a validação tinha deixado passar.
+	 * Guarda o maior limite do PostContentLimits (PostContentLimits.TETO, 10.000; V401). Ficou menor
+	 * duas vezes (V32, 1200; V100, 5.000) e o MariaDB de produção recusava o INSERT que a validação
+	 * tinha deixado passar.
 	 */
-	@Column(nullable = false, length = 5000)
+	@Column(nullable = false, length = 10000)
 	private String content;
 
 	/**
