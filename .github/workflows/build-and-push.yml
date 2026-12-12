@@ -1148,11 +1148,9 @@ jobs:
           # vira o teto: 2.500 verificações custariam mais que o orçamento.
           PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
           PROD_DIDIT_MONTHLY_BUDGET_USD: "850.00"
-          # Camada de deception em produção: desligada por padrão. Ligar = criar a variável de
-          # repositório PROD_REDE_DECEPTION_ENABLED=true e rodar o deploy de produção de novo (o
-          # compose só recebe a chave quando o valor é "true"; sem ela o padrão da imagem, desligada,
-          # continua valendo). A QA entra ligada a partir deste deploy.
-          REDE_DECEPTION_ENABLED: ${{ vars.PROD_REDE_DECEPTION_ENABLED || 'false' }}
+          # Deception em producao: liga so com a variavel de repositorio em "true"; sem ela o
+          # compose leva "false" (padrao da imagem). Quem decide e o resolver, abaixo.
+          PROD_REDE_DECEPTION_ENABLED: ${{ vars.PROD_REDE_DECEPTION_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
@@ -1203,25 +1201,29 @@ jobs:
           fi
 
           echo "==> Gerar docker-compose da stack com a imagem/secrets atuais"
-          # Stack file and payload carry every secret: private temp files, removed however the step ends.
-          # As linhas do compose abaixo também. Lidas pelo shell (here-doc sem aspas), uma aspa
-          # dupla que sobra no valor comia a quebra da linha e a interpolação seguinte — o `""` do
-          # comentário do Didit virava `"" $(int)` e o `cat` lia comentário como comando: foi o
-          # deploy de 2026-12-11, "line 54: int: command not found". Por dois motivos:
-          #   - delimitador entre aspas ('END_OF_COMPOSE'): o texto sai literal do arquivo, comando
-          #     nenhum roda; o Portainer ({{ }}) e o Compose do container (${...}) expandem depois,
-          #     com o env deles, e cada ${...} terminando a linha isola a linha seguinte;
-          #   - valores com aspa, saltos de linha ou que o YAML leria como número/booleano agora
-          #     vão entre aspas ("${X}"). Sem isso, o limite "850.00" do Didit virava 850 (número)
-          #     no YAML e o boot recebe um valor que não é o do teto da conta.
+          # Stack file, template e payload carregam segredo: temporarios privados, removidos em
+          # qualquer desfecho do passo. O template abaixo vai por here-doc COM aspas ('END_OF_COMPOSE'),
+          # entao aspas, crase ou dolar de um valor ou de um comentario dele nao sao shell. Isso
+          # ja derrubou o deploy duas vezes com heredoc sem aspas: um comando entre crase no
+          # comentario do compose rodou (2026-12-11) e uma referencia de comentario caia sob set -u
+          # (2026-12-12). E o Compose do Portainer le o ambiente do processo dele, vazio
+          # para a stack: uma referencia que chegue ate ele vira vazio e o PUT recusa a stack
+          # inteira ("service \"backend\" has neither an image nor a build context", 2026-12-12).
+          # Por isso as variaveis do environment vem do ambiente do passo e entram aqui como
+          # marcador. Convencao (a do template do Portainer): __VARIAVEL:NOME__, ou
+          # __VARIAVEL:NOME:-x__ para NOME vazio usar x; o valor entra entre aspas, entao aspa,
+          # crase ou dolar de um segredo nao mudam o YAML. A imagem e __IMAGE_REF__. O que nao
+          # tem marcador (o literal) sai como esta. Um marcador sem valor derruba o passo com o
+          # nome dele, em vez de mandar ao Portainer um container sem segredo.
           STACK_YML=$(mktemp)
           STACK_PAYLOAD=$(mktemp)
-          trap 'rm -f "$STACK_YML" "$STACK_PAYLOAD"' EXIT
-          cat > "$STACK_YML" <<'END_OF_COMPOSE'
+          STACK_COMPOSE=$(mktemp)
+          trap 'rm -f "$STACK_YML" "$STACK_PAYLOAD" "$STACK_COMPOSE"' EXIT
+          cat > "$STACK_COMPOSE" <<'END_OF_COMPOSE'
           version: "3.8"
           services:
             backend:
-              image: ${IMAGE_REF}
+              image: __IMAGE_REF__
               container_name: enois-prod-backend
               network_mode: host
               restart: unless-stopped
@@ -1229,7 +1231,7 @@ jobs:
               # ele, um redeploy que nao recriou nada valeria como deploy verde servindo a imagem
               # antiga. A mudanca de imagem/secrets ja obriga o compose a recriar o container.
               labels:
-                com.enois.deploy.imagem: ${IMAGE_REF}
+                com.enois.deploy.imagem: __IMAGE_REF__
               # enois-node2 (6 vCPU/11.68GB) e dedicado so a este projeto (so compartilha host
               # com o MariaDB bare-metal). Limite anterior era 0 (sem cap, risco de a JVM
               # engolir toda a RAM e sufocar o MariaDB). mem_limit/mem_reservation/memswap_limit
@@ -1252,21 +1254,19 @@ jobs:
                 # custo ~2-3x apenas no decode Base64 (cursors/challenges curtos). Ver SECURITY.md.
                 JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError -XX:-UseBASE64Intrinsics"
                 SPRING_PROFILES_ACTIVE: prd
-                DB_PASSWORD: "${DB_PASSWORD}"
+                DB_PASSWORD: __VARIAVEL:DB_PASSWORD__
                 REDE_FRONTEND_URL: https://enois.ia.br
                 REDE_BACKEND_URL: https://api.enois.ia.br
                 FRONTEND_URL: https://enois.ia.br
                 CORS_ALLOWED_ORIGINS: https://enois.ia.br,https://isweee.com
                 SITE_DOMAINS: enois.ia.br,isweee.com
-                # Camada de deception: liga pela variável do repositório PROD_REDE_DECEPTION_ENABLED
-                # (o passo exporta "true"/"false"). Um gancho de template do Portainer numa linha do
-                # compose chegou ao cat com as aspas desalinhadas, quebrou o YAML, o PUT voltou 400 e
-                # prod não subiu (2026-12-11). Variável vazia = o padrão da imagem (desligado).
-                REDE_DECEPTION_ENABLED: "${REDE_DECEPTION_ENABLED}"
-                REDE_SECURITY_ENCRYPTION_KEY: "${REDE_SECURITY_ENCRYPTION_KEY}"
-                REDE_MEDIA_ATTACHMENTS_SECRET: "${REDE_MEDIA_ATTACHMENTS_SECRET}"
-                TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY}"
-                TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY}"
+                # Camada de deception: o valor chega do env do passo, ja resolvido; no Compose a
+                # referencia resolveria como vazio e nao como o padrao da imagem.
+                REDE_DECEPTION_ENABLED: __VARIAVEL:REDE_DECEPTION_ENABLED__
+                REDE_SECURITY_ENCRYPTION_KEY: __VARIAVEL:REDE_SECURITY_ENCRYPTION_KEY__
+                REDE_MEDIA_ATTACHMENTS_SECRET: __VARIAVEL:REDE_MEDIA_ATTACHMENTS_SECRET__
+                TURNSTILE_SITE_KEY: __VARIAVEL:TURNSTILE_SITE_KEY__
+                TURNSTILE_SECRET_KEY: __VARIAVEL:TURNSTILE_SECRET_KEY__
                 REDE_AUTH_SIGNUP_ENABLED: "true"
                 SIGNUP_CAPTCHA_ENABLED: "true"
                 # SMTP do dominio (mail.b7cloud.tech) na 465, que e a porta de saida liberada para
@@ -1278,90 +1278,132 @@ jobs:
                 SPRING_MAIL_HOST: mail.b7cloud.tech
                 SPRING_MAIL_PORT: "465"
                 SPRING_MAIL_USERNAME: suporte@enois.ia.br
-                SPRING_MAIL_PASSWORD: "${MAIL_PASSWORD}"
+                SPRING_MAIL_PASSWORD: __VARIAVEL:MAIL_PASSWORD__
                 SPRING_MAIL_PROPERTIES_MAIL_SMTP_SSL_ENABLE: "true"
                 SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: "false"
                 SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED: "false"
-                LINKEDIN_CLIENT_ID: "${LINKEDIN_CLIENT_ID}"
-                LINKEDIN_CLIENT_SECRET: "${LINKEDIN_CLIENT_SECRET}"
-                LINKEDIN_REDIRECT_URI: "${LINKEDIN_REDIRECT_URI}"
-                REDE_MEDIA_STORAGE: "${REDE_MEDIA_STORAGE}"
-                REDE_MEDIA_S3_BUCKET: ${REDE_MEDIA_S3_BUCKET}
-                REDE_MEDIA_S3_REGION: ${REDE_MEDIA_S3_REGION}
-                REDE_MEDIA_S3_ENDPOINT: ${REDE_MEDIA_S3_ENDPOINT}
-                REDE_MEDIA_S3_FORCE_PATH_STYLE: ${REDE_MEDIA_S3_FORCE_PATH_STYLE}
-                REDE_MEDIA_S3_PUBLIC_BASE_URL: ${REDE_MEDIA_S3_PUBLIC_BASE_URL}
-                AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID}"
-                AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY}"
-                GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID}"
-                GOOGLE_CLIENT_SECRET: "${GOOGLE_CLIENT_SECRET}"
-                GITHUB_CLIENT_ID: "${GITHUB_CLIENT_ID}"
-                GITHUB_CLIENT_SECRET: "${GITHUB_CLIENT_SECRET}"
+                LINKEDIN_CLIENT_ID: __VARIAVEL:LINKEDIN_CLIENT_ID__
+                LINKEDIN_CLIENT_SECRET: __VARIAVEL:LINKEDIN_CLIENT_SECRET__
+                LINKEDIN_REDIRECT_URI: __VARIAVEL:LINKEDIN_REDIRECT_URI__
+                REDE_MEDIA_STORAGE: __VARIAVEL:REDE_MEDIA_STORAGE__
+                REDE_MEDIA_S3_BUCKET: __VARIAVEL:REDE_MEDIA_S3_BUCKET__
+                REDE_MEDIA_S3_REGION: __VARIAVEL:REDE_MEDIA_S3_REGION__
+                REDE_MEDIA_S3_ENDPOINT: __VARIAVEL:REDE_MEDIA_S3_ENDPOINT__
+                REDE_MEDIA_S3_FORCE_PATH_STYLE: __VARIAVEL:REDE_MEDIA_S3_FORCE_PATH_STYLE__
+                REDE_MEDIA_S3_PUBLIC_BASE_URL: __VARIAVEL:REDE_MEDIA_S3_PUBLIC_BASE_URL__
+                AWS_ACCESS_KEY_ID: __VARIAVEL:AWS_ACCESS_KEY_ID__
+                AWS_SECRET_ACCESS_KEY: __VARIAVEL:AWS_SECRET_ACCESS_KEY__
+                GOOGLE_CLIENT_ID: __VARIAVEL:GOOGLE_CLIENT_ID__
+                GOOGLE_CLIENT_SECRET: __VARIAVEL:GOOGLE_CLIENT_SECRET__
+                GITHUB_CLIENT_ID: __VARIAVEL:GITHUB_CLIENT_ID__
+                GITHUB_CLIENT_SECRET: __VARIAVEL:GITHUB_CLIENT_SECRET__
                 GITHUB_REDIRECT_URI: "https://api.enois.ia.br/api/auth/oauth/github/callback"
-                GITHUB_CONTRIBUTIONS_TOKEN: "${GITHUB_CONTRIBUTIONS_TOKEN}"
-                SUGGESTIONS_GITHUB_TOKEN: "${SUGGESTIONS_GITHUB_TOKEN}"
-                GITHUB_SUGGESTIONS_REPO_BACKEND: "${GITHUB_SUGGESTIONS_REPO_BACKEND}"
-                GITHUB_SUGGESTIONS_REPO_FRONTEND: "${GITHUB_SUGGESTIONS_REPO_FRONTEND}"
-                GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: "${GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM}"
-                GITHUB_QUALIFIED_ISSUE_LABELS: "${GITHUB_QUALIFIED_ISSUE_LABELS}"
+                GITHUB_CONTRIBUTIONS_TOKEN: __VARIAVEL:GITHUB_CONTRIBUTIONS_TOKEN__
+                SUGGESTIONS_GITHUB_TOKEN: __VARIAVEL:SUGGESTIONS_GITHUB_TOKEN__
+                GITHUB_SUGGESTIONS_REPO_BACKEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_BACKEND__
+                GITHUB_SUGGESTIONS_REPO_FRONTEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_FRONTEND__
+                GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM__
+                GITHUB_QUALIFIED_ISSUE_LABELS: __VARIAVEL:GITHUB_QUALIFIED_ISSUE_LABELS__
                 GITHUB_SYNC_ENABLED: "true"
                 GITHUB_SYNC_CRON: "0 */10 * * * *"
-                MANAGEMENT_ENDPOINTS: "${MANAGEMENT_ENDPOINTS}"
-                TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS}"
-                MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: "${MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT}"
-                TRACING_SAMPLING_PROBABILITY: "${TRACING_SAMPLING_PROBABILITY}"
-                IMAGEKIT_URL_ENDPOINT: "${IMAGEKIT_URL_ENDPOINT}"
-                IMAGEKIT_PUBLIC_KEY: "${IMAGEKIT_PUBLIC_KEY}"
-                IMAGEKIT_PRIVATE_KEY: "${IMAGEKIT_PRIVATE_KEY}"
-                REDE_GIFS_GIPHY_KEY: "${REDE_GIFS_GIPHY_KEY}"
-                MODERATION_LLM_API_KEY: "${MODERATION_LLM_API_KEY}"
-                VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY}"
-                VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY}"
-                # Verificação de identidade (Didit). Sem a chave e o workflow, o provedor fica
-                # INDISPONÍVEL e a verificação some do painel — não quebra nada. Limites e orçamento
-                # só entram quando definidos: vazio cai no padrão do application.properties.
-                DIDIT_API_KEY: "${PROD_DIDIT_API_KEY}"
-                DIDIT_WORKFLOW_ID: "${PROD_DIDIT_WORKFLOW_ID}"
-                DIDIT_WEBHOOK_SECRET: "${PROD_DIDIT_WEBHOOK_SECRET}"
+                MANAGEMENT_ENDPOINTS: __VARIAVEL:MANAGEMENT_ENDPOINTS__
+                TRUSTED_PROXY_IPS: __VARIAVEL:TRUSTED_PROXY_IPS__
+                MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: __VARIAVEL:MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT__
+                TRACING_SAMPLING_PROBABILITY: __VARIAVEL:TRACING_SAMPLING_PROBABILITY__
+                IMAGEKIT_URL_ENDPOINT: __VARIAVEL:IMAGEKIT_URL_ENDPOINT__
+                IMAGEKIT_PUBLIC_KEY: __VARIAVEL:IMAGEKIT_PUBLIC_KEY__
+                IMAGEKIT_PRIVATE_KEY: __VARIAVEL:IMAGEKIT_PRIVATE_KEY__
+                REDE_GIFS_GIPHY_KEY: __VARIAVEL:REDE_GIFS_GIPHY_KEY__
+                MODERATION_LLM_API_KEY: __VARIAVEL:MODERATION_LLM_API_KEY__
+                VAPID_PUBLIC_KEY: __VARIAVEL:VAPID_PUBLIC_KEY__
+                VAPID_PRIVATE_KEY: __VARIAVEL:VAPID_PRIVATE_KEY__
+                # Verificação de identidade (Didit). A chave existe; um dia sem ela o deploy para
+                # aqui com o nome do marcador, em vez de subir um container com segredo vazio.
+                # Limites e orçamento entram sempre: vazio aqui vira o padrao abaixo (25 /
+                # US$ 10,00), e nao o do application.properties.
+                DIDIT_API_KEY: __VARIAVEL:PROD_DIDIT_API_KEY__
+                DIDIT_WORKFLOW_ID: __VARIAVEL:PROD_DIDIT_WORKFLOW_ID__
+                DIDIT_WEBHOOK_SECRET: __VARIAVEL:PROD_DIDIT_WEBHOOK_SECRET__
                 # O default do application.properties só vale quando a variável NÃO existe. Uma
-                # variável presente e vazia chega como "" e o `int` do DiditConfig estoura
+                # variável presente e vazia chega como vazio e o int do DiditConfig estoura
                 # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
-                # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25).
-                DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25}"
+                # Por isso o limite vem do step ja com valor (2.500; o python fallback usa 25 se
+                # algum dia vier vazio): dentro do container uma referência não vale para nada.
+                DIDIT_MONTHLY_VERIFICATION_LIMIT: __VARIAVEL:PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-25__
                 # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
                 # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
-                DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD:-10.00}"
+                DIDIT_MONTHLY_BUDGET_USD: __VARIAVEL:PROD_DIDIT_MONTHLY_BUDGET_USD:-10.00__
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"
-                VAPID_SUBJECT: "${VAPID_SUBJECT}"
-                KOF_AGENT_API_TOKEN: "${KOF_AGENT_API_TOKEN}"
-                KOF_AGENT_CHAT_ID: "${KOF_AGENT_CHAT_ID}"
+                VAPID_SUBJECT: __VARIAVEL:VAPID_SUBJECT__
+                KOF_AGENT_API_TOKEN: __VARIAVEL:KOF_AGENT_API_TOKEN__
+                KOF_AGENT_CHAT_ID: __VARIAVEL:KOF_AGENT_CHAT_ID__
                 # Chamadas e salas de mentoria (Epapo). Vazio = desligado, com 503 explícito.
-                REDE_CALLS_EPAPO_URL: "${REDE_CALLS_EPAPO_URL}"
-                REDE_CALLS_EPAPO_GATEWAY_URL: "${REDE_CALLS_EPAPO_GATEWAY_URL}"
-                REDE_CALLS_EPAPO_INTERNAL_TOKEN: "${REDE_CALLS_EPAPO_INTERNAL_TOKEN}"
-                REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN: "${REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN}"
+                REDE_CALLS_EPAPO_URL: __VARIAVEL:PROD_REDE_CALLS_EPAPO_URL__
+                REDE_CALLS_EPAPO_GATEWAY_URL: __VARIAVEL:PROD_REDE_CALLS_EPAPO_GATEWAY_URL__
+                REDE_CALLS_EPAPO_INTERNAL_TOKEN: __VARIAVEL:PROD_REDE_CALLS_EPAPO_INTERNAL_TOKEN__
+                REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN: __VARIAVEL:PROD_REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN__
                 # "Novidades" automaticas do deploy (issue #622): mesmo valor que o passo de
-                # publicacao usa. Vazio = rota interna desligada (fail-closed, 503).
-                REDE_RELEASE_NOTES_DEPLOY_TOKEN: "${REDE_RELEASE_NOTES_DEPLOY_TOKEN}"
-                # Config assinada da rede distribuida (par de PRODUCAO). Vazio = assinatura
-                # desligada; /network/nodes/me/config responde signed:false e o no recusa config.
-                REDE_NETWORK_CONFIG_SIGNING_KEY: "${REDE_NETWORK_CONFIG_SIGNING_KEY}"
-                REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: "${REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY}"
+                # publicacao usa. O token existe; sem ele o deploy para aqui, com o nome do
+                # marcador, em vez de subir a rota interna aberta com segredo vazio.
+                REDE_RELEASE_NOTES_DEPLOY_TOKEN: __VARIAVEL:REDE_RELEASE_NOTES_DEPLOY_TOKEN__
+                # Config assinada da rede distribuida (par de PRODUCAO): troca entre deploys
+                # invalida o pino de todo no cadastrado. Mantem o par fixo.
+                REDE_NETWORK_CONFIG_SIGNING_KEY: __VARIAVEL:REDE_NETWORK_CONFIG_SIGNING_KEY__
+                REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY: __VARIAVEL:REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY__
           END_OF_COMPOSE
 
-          echo "==> Montar payload JSON (python escapa o YAML certo pro body)"
-          # O `$` daqui e do Compose, nao deste shell: e ele que preenche ${CHAVE:-padrao}
-          # com o env do container na hora do deploy (e no `{{ }}` acima, com o env da stack).
-          python3 - <<'PY' "$STACK_YML" "$STACK_PAYLOAD"
+          echo "==> Resolver os marcadores do template"
+          python3 - "$STACK_COMPOSE" "$STACK_YML" <<'PY'
+          import json, os, re, sys
+          DOLAR = chr(36)
+
+          # String JSON e YAML valido entre aspas: um valor com aspa, crase ou dolar nao muda a
+          # leitura do arquivo. Com a aspa, ate um limite vira texto do jeito que saiu do workflow
+          # ("850.00" nao volta a ser 850).
+          def yaml_valor(valor):
+              return json.dumps(valor)
+
+          def marcador(m):
+              alvo = m.group(1)
+              if alvo.startswith('LIT:'):
+                  return yaml_valor(alvo[4:])
+              if alvo.startswith('VARIAVEL:'):
+                  nome, _, padrao = alvo[9:].partition(':-')
+                  if nome == 'REDE_DECEPTION_ENABLED':
+                      # Ligada so com a variavel de repositorio em "true"; sem ela vale o padrao
+                      # da imagem (desligada). A QA entra ligada no proprio workflow dela.
+                      return yaml_valor('true' if os.environ.get('PROD_REDE_DECEPTION_ENABLED') == 'true' else 'false')
+                  valor = os.environ.get(nome) or padrao
+                  if not valor:
+                      sys.exit(f'marcador __VARIAVEL:{nome}__ sem valor no ambiente do passo')
+                  return yaml_valor(valor)
+              # IMAGE_REF: a tag que este run acabou de enviar ao Harbor
+              valor = os.environ.get(alvo, '')
+              if not valor:
+                  sys.exit(f'marcador __{alvo}__ sem valor no ambiente do passo')
+              return yaml_valor(valor)
+
+          with open(sys.argv[1]) as f:
+              template = f.read()
+          sobra = re.search(re.escape(DOLAR + '{'), template)
+          if sobra:
+              linha = template[:sobra.start()].count('\n') + 1
+              sys.exit(f'referencia do Compose viva na linha {linha} do compose: o Portainer a resolveria como vazio')
+          with open(sys.argv[2], 'w') as f:
+              f.write(re.sub(r'__(LIT:[^_\s]+|VARIAVEL:[A-Z0-9_]+(?::-\S+)?|IMAGE_REF)__', marcador, template))
+          PY
+
+          echo "==> Montar payload JSON"
+          python3 - "$STACK_YML" "$STACK_PAYLOAD" <<'PYBODY'
           import json, sys
           with open(sys.argv[1]) as f:
               content = f.read()
           payload = {'stackFileContent': content, 'env': [], 'prune': True, 'pullImage': True}
           with open(sys.argv[2], 'w') as f:
               json.dump(payload, f)
-          PY
+          PYBODY
 
           echo "==> PUT /stacks/${PROD_STACK_ID} (endpointId=${PORTAINER_ENDPOINT_ID_PROD})"
           curl -sf -X PUT "${AUTH[@]}" -H "Content-Type: application/json" \
