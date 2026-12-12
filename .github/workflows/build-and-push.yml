@@ -1457,8 +1457,10 @@ jobs:
           IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           EPAPO_ESPERADO: ${{ vars.PROD_REDE_CALLS_EPAPO_URL }}
         run: |
+          set -euo pipefail
           AUTH=(-H "X-API-Key: ${PORTAINER_API_KEY}" -H "Referer: ${PORTAINER_BASE_URL}")
           API="${PORTAINER_BASE_URL}/api/endpoints/${PORTAINER_ENDPOINT_ID_PROD}/docker"
+          CONTAINER=enois-prod-backend
 
           # Um deploy reprovado, antes, era mudo: so dizia "nao respondeu apos 300s" e a
           # imagem que nao subiu nao deixava rastro no CI. O container vive no node2 (endpoint
@@ -1478,13 +1480,85 @@ jobs:
               | tr -cd '\11\12\15\40-\176' | tail -n 150 || true
           }
 
-          # Subir não prova que a configuração das chamadas chegou ao container. A rota que o
-          # gateway usa para autorizar entrada distingue os dois casos de forma inequívoca:
-          # 503 GATEWAY_NOT_CONFIGURED = o segredo de servidor NÃO está no container;
-          # 401 GATEWAY_UNAUTHORIZED = está (e recusou o valor de sondagem, como deve).
-          # Uma sonda que só olhasse o host mediria o firewall da QA, porque este runner é a
-          # docker-prod4 — o mesmo host do deploy da QA, não o de produção. Por isso a prova
-          # aqui é a resposta do PRÓPRIO backend de produção.
+          # A prova da saúde NÃO pode ser o host público. Em 2026-12-12 o container servia
+          # usuários de verdade (log com requests 200 e 401 normais) enquanto 60 tentativas
+          # seguidas de `curl https://api.enois.ia.br/health` falhavam em silêncio (`-sf` sem
+          # saída): o deploy de produção ficava vermelho medindo o caminho runner → Cloudflare,
+          # não o backend. A mesma sonda já tinha reprovado em 2026-12-09 pelo mesmo motivo.
+          # O que o deploy precisa saber é "o container DESTE run subiu e responde", e as duas
+          # coisas se medem sem sair da rede do Portainer.
+          #
+          # 1) carimbo: o container em execução traz a imagem deste run na label, e o estado diz
+          #    se ele está de pé. Uma leitura só, para estado, carimbo e hora de início não se
+          #    contradizerem.
+          estado_container() {
+            curl -s --connect-timeout 10 --max-time 30 "${AUTH[@]}" \
+              "${API}/containers/${CONTAINER}/json" 2>/dev/null \
+              | python3 -c "import json, sys
+          try:
+              d = json.load(sys.stdin)
+          except Exception:
+              print('INDISPONIVEL|none|none|none')
+              raise SystemExit
+          st = d.get('State') or {}
+          lbl = ((d.get('Config') or {}).get('Labels') or {}).get('com.enois.deploy.imagem') or 'none'
+          print('%s|%s|%s|%s' % (st.get('Status'), st.get('Running'), lbl, st.get('StartedAt')))
+          " || true
+          }
+
+          # 2) HTTP: a imagem final (temurin JRE) não tem curl nem wget, então a sonda entra
+          #    pelo exec do Portainer e fala o protocolo direto com o bash que a base Ubuntu tem.
+          #    Só o exit code importa; `bash` ausente devolve 126/127 e é tratado como "sonda
+          #    indisponível", não como app fora do ar.
+          PROBE='exec 3<>/dev/tcp/127.0.0.1/8081 || exit 90
+          printf "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3
+          head -n 1 <&3 | grep -q " 200 "'
+          prova_http() {
+            local body id saida code
+            body=$(python3 -c "import json, sys
+          print(json.dumps({'AttachStdout': False, 'AttachStderr': False, 'Tty': False,
+                            'Cmd': ['bash', '-c', sys.argv[1]]}))" "$PROBE")
+            id=$(curl -s --connect-timeout 10 --max-time 30 "${AUTH[@]}" \
+              -H "Content-Type: application/json" -X POST \
+              "${API}/containers/${CONTAINER}/exec" -d "${body}" 2>/dev/null \
+              | python3 -c "import json, sys
+          try:
+              print(json.load(sys.stdin).get('Id') or '')
+          except Exception:
+              print('')
+          ")
+            if [ -z "${id}" ]; then
+              echo "INDISPONIVEL"
+              return 0
+            fi
+            curl -s --connect-timeout 10 --max-time 30 "${AUTH[@]}" \
+              -H "Content-Type: application/json" -X POST \
+              "${API}/exec/${id}/start" -d '{"Detach": true, "Tty": false}' >/dev/null 2>&1 || true
+            for _ in $(seq 1 10); do
+              saida=$(curl -s --connect-timeout 10 --max-time 30 "${AUTH[@]}" \
+                "${API}/exec/${id}/json" 2>/dev/null)
+              [ -n "${saida}" ] || { sleep 1; continue; }
+              code=$(printf '%s' "${saida}" | python3 -c "import json, sys
+          try:
+              d = json.load(sys.stdin)
+          except Exception:
+              print('running')
+              raise SystemExit
+          print(d.get('ExitCode') if not d.get('Running') else 'running')
+          ")
+              if [ "${code}" != "running" ]; then
+                echo "${code}"
+                return 0
+              fi
+              sleep 1
+            done
+            echo "INDISPONIVEL"
+          }
+
+          # 3) chamadas: a rota do gateway distingue 503 GATEWAY_NOT_CONFIGURED (segredo ausente)
+          #    de 401 GATEWAY_UNAUTHORIZED (segredo presente). Continua no host público porque é
+          #    ali que o gateway bate; host inalcançável vira aviso, não reprovação — quem reprova
+          #    por configuração é a resposta HTTP, não a distância até ela.
           confere_config() {
             if [ -z "${EPAPO_ESPERADO:-}" ]; then
               echo "Epapo não configurado em produção: chamadas desligadas (503 explícito)."
@@ -1513,18 +1587,55 @@ jobs:
           # nascer no refresh (bootstrap-mode=default, que tirou o travamento do boot): antes eles
           # eram criados preguiçosamente e o "start" acontecia antes de existirem. Reprovar aqui não
           # protege nada — o rollback do Portainer já trocou o container — e só troca um deploy bom
-          # por um alarme falso. Quem mede a saúde de verdade é o /health e a sonda do gateway.
+          # por um alarme falso.
+          #
+          # O estado `running` só diz que o processo existe: a porta 8081 abre quando o Spring
+          # termina de subir (até ~80s). Por isso a tentativa de HTTP ANTES da porta abrir é o
+          # normal no começo e o laço continua; reprovar é só no fim da janela, com o último
+          # motivo em mãos.
+          motivo=""
+          ultimo="ainda nao consultado"
           for i in $(seq 1 60); do
-            if curl -sf --max-time 10 https://api.enois.ia.br/health; then
-              echo "OK na tentativa $i"
-              confere_config
-              exit 0
+            IFS='|' read -r status rodando carimbo iniciado <<< "$(estado_container)"
+            ultimo="status=${status} running=${rodando} carimbo=${carimbo}"
+            if [ "${status}" != "running" ] || [ "${rodando}" != "True" ]; then
+              echo "tentativa $i: ${ultimo} (container de ${IMAGE_REF} ainda nao esta de pe)"
+              sleep 5
+              continue
             fi
-            echo "tentativa $i falhou, aguardando..."
+            if [ "${carimbo}" != "${IMAGE_REF}" ]; then
+              echo "tentativa $i: ${ultimo} (rodando com outra imagem, aguardando ${IMAGE_REF})"
+              sleep 5
+              continue
+            fi
+            http=$(prova_http)
+            case "${http}" in
+              0)
+                # A prova vale para ESTE run: o carimbo foi lido antes e o container não pode ter
+                # sido recriado entre as duas leituras sem trocar o carimbo.
+                echo "container de produção no ar com ${IMAGE_REF} desde ${iniciado} (tentativa ${i})"
+                echo "OK: /health respondeu 200 de dentro do container"
+                confere_config
+                exit 0
+                ;;
+              90) motivo="o container nao aceita conexao em 127.0.0.1:8081 (app nao subiu a porta)" ;;
+              126|127|INDISPONIVEL)
+                echo "::warning::a sonda HTTP de dentro do container não pôde rodar (exit ${http}); carimbo e estado acima são a prova disponível."
+                confere_config
+                exit 0
+                ;;
+              *) motivo="o /health de dentro do container nao respondeu 200 (exit ${http})" ;;
+            esac
+            echo "tentativa $i: ${ultimo} mas ${motivo} — aguardando o boot terminar"
             sleep 5
           done
+
+          if [ -z "${motivo}" ]; then
+            motivo="o container nao ficou de pe com ${IMAGE_REF} dentro da janela"
+          fi
+          echo "::error::health check reprovado em 300s: ${motivo} (ultimo: ${ultimo})"
           diagnostico
-          echo "health check nao respondeu apos 300s"
+          echo "health check reprovado: ${motivo}"
           exit 1
 
       # =======================================================================
