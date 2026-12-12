@@ -41,8 +41,8 @@ public final class SafeHtml {
 	 * Teto de HTML renderizado por pagina, em caracteres, para TODO MUNDO: nao ha excecao por
 	 * reputacao, tipo de conta ou idade da conta, e o mesmo numero vale na publicacao e na edicao.
 	 * O front usa o mesmo valor no campo de escrita (`PAGE_HTML_MAX_LENGTH`), para ninguem digitar
-	 * algo que o servidor vai recusar depois. O numero e o MESMO da bio do perfil, de proposito:
-	 * um teto unico para "HTML colado" e mais facil de explicar do que um por superficie.
+	 * algo que o servidor vai recusar depois. Pagina, card de projeto, blog e portfolio usam o mesmo
+	 * teto (HTML colado); a bio fica em 20k porque aparece em muito mais telas.
 	 */
 	/**
 	 * Teto do HTML de uma pagina. Subiu de 20k para 200k porque um SVG colado (ilustracao com
@@ -59,10 +59,6 @@ public final class SafeHtml {
 	public static final int MAX_PROFILE_HTML = 20_000;
 
 	/**
-	 * Teto do HTML de um card de projeto. O mesmo número da bio e da página: um teto
-	 * único para "HTML colado" continua sendo o mais fácil de explicar e de conferir.
-	 */
-	/**
 	 * Teto do HTML do card de projeto. Mesmo motivo do teto da pagina: um SVG colado passa de
 	 * 20 mil caracteres e era recusado antes do sanitizador olhar as tags.
 	 */
@@ -77,7 +73,7 @@ public final class SafeHtml {
 
 	/**
 	 * Teto do HTML do portfólio. É uma página inteira de apresentação, aberta em uma tela própria
-	 * como o post de página e o card de projeto, então usa o mesmo número dos dois.
+	 * como o post de página, o card de projeto e o blog, então usa o mesmo número dos três.
 	 */
 	public static final int MAX_PORTFOLIO_HTML = 200_000;
 
