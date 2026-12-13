@@ -247,6 +247,20 @@ class SuggestionFlowTests {
 	}
 
 	@Test
+	void suporteDoAcessoNaoAbrePelaTelaDestinoQuePublicaPelaApi() throws Exception {
+		var user = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_user16");
+		var admin = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_admin");
+		String id = submit(user.token(), "FRONTEND");
+
+		mockMvc.perform(post("/admin/suggestions/" + id + "/approve-prefilled").header("X-Session-Token", admin.token()))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("SUGGESTION_NOT_PRIVATE"));
+		mockMvc.perform(get("/suggestions/mine").header("X-Session-Token", user.token()))
+			.andExpect(jsonPath("$[?(@.id == '" + id + "')].status").value("PENDING"));
+		verify(gateway, never()).prefilledIssueUrl(any(), anyString(), anyString());
+	}
+
+	@Test
 	void rejeitarNaoPublicaEPessoaComumNaoModera() throws Exception {
 		var user = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_user7");
 		var admin = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_admin");

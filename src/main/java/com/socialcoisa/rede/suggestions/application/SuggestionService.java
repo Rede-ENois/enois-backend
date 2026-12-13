@@ -64,7 +64,7 @@ public class SuggestionService {
 			target, cleanTitle, cleanBody, clock.instant());
 		if (!target.publico() && ticketTextLength(suggestion) > MAX_TICKET_TEXT) {
 			throw new ApiException(400, "INVALID_SUGGESTION", "Para o suporte, resuma em até " + MAX_TICKET_TEXT
-				+ " caracteres (título e descrição juntos).");
+				+ " caracteres (título, descrição e a assinatura que a issue leva juntos).");
 		}
 		if (!repository.insertWithinLimit(suggestion, clock.instant().minus(Duration.ofDays(1)), MAX_PER_DAY)) {
 			throw new ApiException(429, "TOO_MANY_SUGGESTIONS",
@@ -106,6 +106,10 @@ public class SuggestionService {
 	 */
 	public Prefilled approvePrefilled(String id, String moderatorId) {
 		Suggestion suggestion = find(id);
+		if (suggestion.target().publico()) {
+			throw new ApiException(400, "SUGGESTION_NOT_PRIVATE",
+				"Este destino publica pela API: use a aprovação normal.");
+		}
 		String url = gateway.prefilledIssueUrl(suggestion.target(), issueTitle(suggestion), issueBody(suggestion))
 			.orElseThrow(() -> new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
 				"O repositório de destino desta sugestão ainda não foi configurado."));
