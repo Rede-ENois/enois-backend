@@ -20,4 +20,7 @@ public interface CoinDisputeRepository {
 	List<CoinDispute> findPending(int limit);
 
 	List<CoinDispute> findBySender(String senderId);
+
+	/** Contestações RECEBIDAS por uma conta (quando ela foi o receptor), mais recentes primeiro. */
+	List<CoinDispute> findByReceiver(String receiverId);
 }

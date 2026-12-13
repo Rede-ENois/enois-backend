@@ -52,6 +52,12 @@ class CoinDisputeJpaEntity {
 	@Column(name = "created_at", nullable = false)
 	private Instant createdAt;
 
+	@Column(name = "investigating_by")
+	private String investigatingBy;
+
+	@Column(name = "investigating_since")
+	private Instant investigatingSince;
+
 	static CoinDisputeJpaEntity from(CoinDispute d) {
 		CoinDisputeJpaEntity e = new CoinDisputeJpaEntity();
 		e.id = d.id();
@@ -67,11 +73,14 @@ class CoinDisputeJpaEntity {
 		e.reviewedBy = d.reviewedBy();
 		e.reviewedAt = d.reviewedAt();
 		e.createdAt = d.createdAt();
+		e.investigatingBy = d.investigatingBy();
+		e.investigatingSince = d.investigatingSince();
 		return e;
 	}
 
 	CoinDispute toDomain() {
 		return CoinDispute.restore(id, entryRef, senderId, receiverId, amount, reason, description,
-			CoinDispute.State.valueOf(state), reportId, reviewNote, reviewedBy, reviewedAt, createdAt);
+			CoinDispute.State.valueOf(state), reportId, reviewNote, reviewedBy, reviewedAt, createdAt,
+			investigatingBy, investigatingSince);
 	}
 }

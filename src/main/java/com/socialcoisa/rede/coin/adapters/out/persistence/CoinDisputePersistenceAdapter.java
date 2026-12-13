@@ -26,7 +26,11 @@ interface SpringDataCoinDisputeRepository
 
 	List<CoinDisputeJpaEntity> findByStateOrderByCreatedAtAsc(String state, Pageable pageable);
 
+	List<CoinDisputeJpaEntity> findByStateInOrderByCreatedAtAsc(List<String> states, Pageable pageable);
+
 	List<CoinDisputeJpaEntity> findBySenderIdOrderByCreatedAtDesc(String senderId);
+
+	List<CoinDisputeJpaEntity> findByReceiverIdOrderByCreatedAtDesc(String receiverId);
 }
 
 @Repository
@@ -61,13 +65,21 @@ class CoinDisputePersistenceAdapter implements CoinDisputeRepository {
 
 	@Override
 	public List<CoinDispute> findPending(int limit) {
-		return disputes.findByStateOrderByCreatedAtAsc(CoinDispute.State.OPEN.name(), Pageable.ofSize(Math.min(limit, 200)))
-			.stream().map(CoinDisputeJpaEntity::toDomain).toList();
+		// "Pendente" inclui INVESTIGATING: quem pegou a contestação não tira ela da fila.
+		return disputes.findByStateInOrderByCreatedAtAsc(
+			List.of(CoinDispute.State.OPEN.name(), CoinDispute.State.INVESTIGATING.name()),
+			Pageable.ofSize(Math.min(limit, 200))).stream().map(CoinDisputeJpaEntity::toDomain).toList();
 	}
 
 	@Override
 	public List<CoinDispute> findBySender(String senderId) {
 		return disputes.findBySenderIdOrderByCreatedAtDesc(senderId).stream()
+			.map(CoinDisputeJpaEntity::toDomain).toList();
+	}
+
+	@Override
+	public List<CoinDispute> findByReceiver(String receiverId) {
+		return disputes.findByReceiverIdOrderByCreatedAtDesc(receiverId).stream()
 			.map(CoinDisputeJpaEntity::toDomain).toList();
 	}
 }
