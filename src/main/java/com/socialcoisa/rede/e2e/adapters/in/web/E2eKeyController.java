@@ -76,6 +76,12 @@ class E2eKeyController {
 	 * historico preso atras da senha antiga — e quem esqueceu a senha nunca mais abria o passado em
 	 * outro aparelho. E o mesmo envio por geracao do {@code POST /e2e/keypair}; em lote para nao
 	 * fazer um round-trip por geracao.
+	 *
+	 * <p>Contrato do lote: no maximo {@value #MAX_REENCRYPT_BATCH} envelopes por envio; acima disso
+	 * o pedido INTEIRO volta 400 e nada e gravado. O servidor nao divide o lote — quem tem mais
+	 * geracoes (o cliente) manda em lotes, de preferencia com a ativa no primeiro: cada lote e uma
+	 * transacao propria, entao um lote que falha nao desfaz os anteriores e o proximo envio
+	 * recomeca do que ficou. Publica desconhecida no lote e ignorada (nao derruba o resto).
 	 */
 	@PostMapping("/e2e/keypairs/reencrypt")
 	Map<String, String> reencryptKeypairs(@RequestHeader("X-Session-Token") String sessionToken,

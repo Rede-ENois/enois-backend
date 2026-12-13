@@ -47,6 +47,10 @@ class UserKeypairJpaEntity {
 		this.createdAt = keypair.createdAt();
 	}
 
+	String getEncryptedPrivateKey() {
+		return encryptedPrivateKey;
+	}
+
 	UserKeypair toDomain() {
 		return new UserKeypair(id, userId, publicKey, encryptedPrivateKey, algorithm, active, createdAt);
 	}
