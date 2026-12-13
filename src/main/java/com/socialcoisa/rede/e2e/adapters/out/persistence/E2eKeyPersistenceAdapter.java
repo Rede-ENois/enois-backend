@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.socialcoisa.rede.e2e.application.port.out.E2eKeyRepository;
 import com.socialcoisa.rede.e2e.domain.ConversationKey;
@@ -19,6 +20,20 @@ class E2eKeyPersistenceAdapter implements E2eKeyRepository {
 			SpringDataConversationKeyRepository conversationKeys) {
 		this.keypairs = keypairs;
 		this.conversationKeys = conversationKeys;
+	}
+
+	/**
+	 * Grava o lote inteiro numa transacao. Usado pela recifragem do historico: um erro no meio
+	 * (banco, conexao, timeout) desfaz os itens ja gravados em vez de deixar o servidor MISTO —
+	 * parte do historico na senha nova, parte na antiga que acabou de ser abandonada. A unicidade
+	 * de (user, publicKey) torna o reenvio idempotente: gravar de novo so reescreve o envelope.
+	 */
+	@Override
+	@Transactional
+	public void saveKeypairs(List<UserKeypair> batch) {
+		for (UserKeypair keypair : batch) {
+			keypairs.save(new UserKeypairJpaEntity(keypair));
+		}
 	}
 
 	@Override

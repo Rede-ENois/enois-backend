@@ -145,6 +145,23 @@ class E2eKeyServiceTests {
 	}
 
 	@Test
+	void reencryptNaoDeixaServidorMistoQuandoOBancoFalhaNoMeio() {
+		service.uploadKeypair("u1", "pub-velha", "priv-velha-senha-antiga", null);
+		service.uploadKeypair("u1", "pub-atual", "priv-atual-senha-antiga", null);
+
+		keyRepo.falharNoLote = true;
+		assertThatThrownBy(() -> service.reencryptKeypairs("u1", List.of(
+			new E2eKeyService.KeypairEnvelope("pub-atual", "priv-atual-senha-nova", null),
+			new E2eKeyService.KeypairEnvelope("pub-velha", "priv-velha-senha-nova", null))))
+			.isInstanceOf(RuntimeException.class);
+
+		// Nada gravado: a ativa continua com o envelope da senha antiga junto com o historico —
+		// misturar parte na nova e parte na antiga deixaria o passado sem senha nenhuma.
+		assertThat(keyRepo.findKeypairsByUser("u1"))
+			.allSatisfy(kp -> assertThat(kp.encryptedPrivateKey()).endsWith("senha-antiga"));
+	}
+
+	@Test
 	void reencryptNaoDeixaUmaPublicaDesconhecidaDerrubarOLoteInteiro() {
 		service.uploadKeypair("u1", "pub-atual", "priv-senha-antiga", null);
 
@@ -257,6 +274,22 @@ class E2eKeyServiceTests {
 			keypairs.removeIf(k -> k.id().equals(keypair.id()));
 			keypairs.add(keypair);
 		}
+
+		@Override
+		public void saveKeypairs(List<UserKeypair> batch) {
+			// Transacao de verdade: aplica tudo ou nada.
+			List<UserKeypair> antes = new ArrayList<>(keypairs);
+			for (UserKeypair keypair : batch) {
+				saveKeypair(keypair);
+			}
+			if (falharNoLote) {
+				keypairs.clear();
+				keypairs.addAll(antes);
+				throw new RuntimeException("banco caiu no meio do lote");
+			}
+		}
+
+		boolean falharNoLote;
 
 		@Override
 		public Optional<UserKeypair> findActiveKeypair(String userId) {

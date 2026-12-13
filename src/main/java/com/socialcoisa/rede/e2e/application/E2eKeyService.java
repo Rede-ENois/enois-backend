@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.e2e.application;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +76,9 @@ public class E2eKeyService {
 	 * (mesmo id, mesmo {@code createdAt}, mesmo {@code active}) e troca apenas a copia cifrada. Por
 	 * {@code publicKey}, e nao por geracao, porque o cliente nunca armazena o id. Uma publica que o
 	 * servidor nao conhece (o envio chegou depois de a geracao ser substituida) e ignorada: recriar
-	 * como ATIVA ressuscitaria um par que ja foi desativado.
+	 * como ATIVA ressuscitaria um par que ja foi desativado. O lote inteiro e gravado numa transacao
+	 * ({@link E2eKeyRepository#saveKeypairs}); refazer o envio e idempotente (mesma publica, mesmo
+	 * envelope, so reescreve).
 	 */
 	public void reencryptKeypairs(String userId, List<KeypairEnvelope> envelopes) {
 		if (envelopes == null) {
@@ -85,6 +88,7 @@ public class E2eKeyService {
 		for (UserKeypair kp : keys.findKeypairsByUser(userId)) {
 			known.put(kp.publicKey(), kp);
 		}
+		List<UserKeypair> updates = new ArrayList<>();
 		for (KeypairEnvelope envelope : envelopes) {
 			// Geracao que o servidor nao conhece e so ignorada — antes da validacao: o cliente pede
 			// o historico e o envia de volta, e uma publica que chegou no meio do caminho faria o
@@ -100,9 +104,12 @@ public class E2eKeyService {
 				throw new ApiException(400, "KEY_TOO_LARGE", "Chave excede o tamanho maximo permitido.");
 			}
 			String alg = envelope.algorithm() != null ? envelope.algorithm() : current.algorithm();
-			keys.saveKeypair(new UserKeypair(current.id(), userId, current.publicKey(),
+			updates.add(new UserKeypair(current.id(), userId, current.publicKey(),
 				envelope.encryptedPrivateKey(), alg, current.active(), current.createdAt()));
 		}
+		// Uma gravacao so. Se o banco falhar no meio, a transacao desfaz tudo: nunca fica parte do
+		// historico na senha nova e parte na antiga, que a troca acabou de abandonar.
+		keys.saveKeypairs(updates);
 	}
 
 	/** A privada de uma geracao, recifrada com outra senha. */
