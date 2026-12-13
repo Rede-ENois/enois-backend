@@ -38,7 +38,7 @@ class IdentityRateLimitFilter extends OncePerRequestFilter {
 	private static final Map<String, String> RULES = Map.ofEntries(
 		Map.entry("/auth/signup", IpRateLimiter.SIGNUP),
 		Map.entry("/auth/login", IpRateLimiter.LOGIN),
-		Map.entry("/auth/password/forgot", IpRateLimiter.PASSWORD),
+		Map.entry("/auth/password/forgot", IpRateLimiter.PASSWORD_RESET_REQUEST),
 		Map.entry("/auth/password/reset", IpRateLimiter.PASSWORD),
 		Map.entry("/auth/email/resend", IpRateLimiter.EMAIL),
 		Map.entry("/auth/2fa/resend", IpRateLimiter.EMAIL),

@@ -33,6 +33,11 @@ on:
         required: false
         type: boolean
         default: false
+      no_runner:
+        description: "Não criar container (só comando no runner hospedado)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -89,6 +94,7 @@ jobs:
               echo "endpoint=${EP}"                    >> "$GITHUB_OUTPUT"
               echo "rotulo=api do Portainer"            >> "$GITHUB_OUTPUT"
               echo "portainer=1"                       >> "$GITHUB_OUTPUT"
+              [ "${NO_RUNNER:-false}" = "true" ] && echo "norunner=1" >> "$GITHUB_OUTPUT"
               ;;
             front)
               # enois-node1: o host do FRONT de produção (stack 352). Ficava sem alvo aqui, então
@@ -106,9 +112,10 @@ jobs:
           echo "alvo=${ALVO} endpoint=${EP}"
         env:
           ALVO: ${{ inputs.alvo }}
+          NO_RUNNER: ${{ inputs.no_runner }}
 
       - name: 🌐 Sondar a API do Portainer (sem container)
-        if: steps.alvo.outputs.portainer == '1'
+        if: steps.alvo.outputs.portainer == '1' && steps.alvo.outputs.norunner != '1'
         env:
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
@@ -123,7 +130,25 @@ jobs:
           bash -c "${COMANDO}" || echo "::error::o comando terminou com codigo $?"
           echo "--- fim ---"
 
+      - name: 🏭 Executar no runner (api)
+        if: steps.alvo.outputs.norunner == '1'
+        env:
+          PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
+          PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
+          HARBOR_REGISTRY: harbor.b7cloud.top
+          HARBOR_USER: ${{ secrets.HARBOR_USER }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+          COMANDO: ${{ github.event.inputs.comando }}
+        run: |
+          set -uo pipefail
+          echo "host=runner hospedado solicitante=${GITHUB_ACTOR} execucao=${GITHUB_RUN_ID}"
+          echo "credenciais: portainer=$([ -n "${PORTAINER_API_KEY:-}" ] && echo sim || echo nao) harbor=$([ -n "${HARBOR_USER:-}" ] && echo sim || echo nao)"
+          echo "--- saida ---"
+          bash -c "${COMANDO}" || echo "::error::o comando terminou com codigo $?"
+          echo "--- fim ---"
+
       - name: 🐚 Abrir o container de acesso
+        if: steps.alvo.outputs.norunner != '1'
         id: abrir
         env:
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
@@ -275,6 +300,7 @@ jobs:
           done
 
       - name: 💻 Executar no host
+        if: steps.alvo.outputs.norunner != '1'
         env:
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
@@ -394,7 +420,7 @@ jobs:
           fi
 
       - name: 🧹 Remover o container de acesso
-        if: always() && steps.abrir.outputs.id != ''
+        if: always() && steps.abrir.outputs.id != '' && steps.alvo.outputs.norunner != '1'
         env:
           PORTAINER_BASE_URL: ${{ secrets.PORTAINER_BASE_URL }}
           PORTAINER_API_KEY: ${{ secrets.PORTAINER_API_KEY }}
