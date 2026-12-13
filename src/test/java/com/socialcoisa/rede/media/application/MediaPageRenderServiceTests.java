@@ -206,26 +206,26 @@ class MediaPageRenderServiceTests {
 	}
 
 	@Test
-	void oPdfRecebePedidoDeRemocaoAntesDeSerRenderizado() throws Exception {
+	void oPdfValidoNaoRecebePedidoDeRemocaoAoSerRenderizado() throws Exception {
 		byte[] pdf = PdfBoxPageRendererTests.pdfCom(1, false);
 		mediaStore.put("uploads/media_pdf/file.pdf", pdf);
 
 		renderizar(pdf("media_pdf", "user_1"));
 
-		// O documento sai do ar mesmo que alguma página seja barrada: a remoção já está pedida, e o
-		// worker só apaga depois que o render leu o arquivo.
-		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+		// A leitura pública já fica bloqueada até as páginas serem conferidas; agendar remoção no
+		// worker faria o arquivo e as folhas serem apagados do bucket logo após o envio.
+		verify(deletions, never()).request(anyString(), eq("media_pdf"), any(), any(), any());
 	}
 
 	@Test
-	void paginaGravadaTambemEntraNoWorkerDeRemocao() throws Exception {
+	void paginaGravadaDePdfValidoNaoEntraNoWorkerDeRemocao() throws Exception {
 		byte[] pdf = PdfBoxPageRendererTests.pdfCom(2, false);
 		mediaStore.put("uploads/media_pdf/file.pdf", pdf);
 
 		renderizar(pdf("media_pdf", "user_1"));
 
 		for (MediaAsset page : pageAssets) {
-			verify(deletions).request(anyString(), eq(page.id()), any(), any(), any());
+			verify(deletions, never()).request(anyString(), eq(page.id()), any(), any(), any());
 		}
 	}
 
@@ -338,8 +338,7 @@ class MediaPageRenderServiceTests {
 		assertThat(job.status()).isEqualTo(MediaRenderJobStatus.PENDING);
 		verify(jobs, never()).save(any());
 		assertThat(pageAssets).isEmpty();
-		// Ainda sem página: o documento também não fica servível.
-		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+		verify(deletions, never()).request(anyString(), eq("media_pdf"), any(), any(), any());
 	}
 
 	@Test
