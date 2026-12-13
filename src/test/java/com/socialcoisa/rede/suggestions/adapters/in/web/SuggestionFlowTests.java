@@ -96,10 +96,28 @@ class SuggestionFlowTests {
 	@Test
 	void suporteDoAcessoRecusaTextoQueNaoCabeNoFormularioDoGithub() throws Exception {
 		var user = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_user13");
+		// 2.900 no cru passam no teto do campo; o link ainda acrescenta o rodapé do corpo.
 		mockMvc.perform(post("/suggestions").header("X-Session-Token", user.token())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content(objectMapper.writeValueAsString(Map.of("target", "SUPPORT", "title", "Não consigo entrar",
-				"body", "x".repeat(2_790)))))
+				"body", "x".repeat(2_950)))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_SUGGESTION"));
+		mockMvc.perform(post("/suggestions").header("X-Session-Token", user.token())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(objectMapper.writeValueAsString(Map.of("target", "SUPPORT", "title", "Não consigo entrar",
+				"body", "x".repeat(2_700)))))
+			.andExpect(status().isCreated());
+	}
+
+	@Test
+	void suporteDoAcessoMedeOTetoSobreOTextoQueOLinkCarrega() throws Exception {
+		var user = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_user14");
+		// 2.880 no cru passam; cada @ vira dois caracteres, e 150 deles levam o link acima de 3.000.
+		mockMvc.perform(post("/suggestions").header("X-Session-Token", user.token())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(objectMapper.writeValueAsString(Map.of("target", "SUPPORT", "title", "Não consigo entrar",
+				"body", "@".repeat(150) + "x".repeat(2_730)))))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("INVALID_SUGGESTION"));
 	}
@@ -207,6 +225,25 @@ class SuggestionFlowTests {
 			.andExpect(jsonPath("$.code").value("SUGGESTIONS_GITHUB_DISABLED"));
 		mockMvc.perform(get("/suggestions/mine").header("X-Session-Token", user.token()))
 			.andExpect(jsonPath("$[?(@.id == '" + id + "')].status").value("PENDING"));
+	}
+
+	@Test
+	void suporteDoAcessoComLinkVazioDepoisDoClaimNaoFicaAnalisada() throws Exception {
+		var user = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_user15");
+		var admin = new TestAuthHelper(mockMvc, objectMapper).authenticate("sgg_admin");
+		when(gateway.prefilledIssueUrl(any(), anyString(), anyString())).thenReturn(Optional.empty());
+		when(gateway.prefilledIssueUrl(any(), eq(""), eq("")))
+			.thenReturn(Optional.of("https://github.com/org/private/issues/new"));
+		String id = submit(user.token(), "SUPPORT");
+
+		mockMvc.perform(post("/admin/suggestions/" + id + "/approve-prefilled").header("X-Session-Token", admin.token()))
+			.andExpect(status().isServiceUnavailable())
+			.andExpect(jsonPath("$.code").value("SUGGESTIONS_GITHUB_DISABLED"));
+		mockMvc.perform(get("/suggestions/mine").header("X-Session-Token", user.token()))
+			.andExpect(jsonPath("$[?(@.id == '" + id + "')].status").value("PENDING"));
+		mockMvc.perform(post("/admin/suggestions/" + id + "/reject").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("REJECTED"));
 	}
 
 	@Test
