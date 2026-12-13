@@ -9,6 +9,8 @@ import com.socialcoisa.rede.e2e.domain.UserKeypair;
 public interface E2eKeyRepository {
 
 	void saveKeypair(UserKeypair keypair);
+	/** Grava vário keypairs numa transação única: ou todos entram, ou nenhum. */
+	void saveKeypairs(List<UserKeypair> keypairs);
 	Optional<UserKeypair> findActiveKeypair(String userId);
 	List<UserKeypair> findKeypairsByUser(String userId);
 	void deactivateKeypairs(String userId);

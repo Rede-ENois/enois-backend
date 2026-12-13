@@ -205,4 +205,66 @@ class E2eKeyControllerTests {
 					"publicKey", "pub", "encryptedPrivateKey", "priv"))))
 			.andExpect(status().isUnauthorized());
 	}
+
+	@Test
+	void reencryptRewrapsTheWholeHistoryAtOnce() throws Exception {
+		var user = auth.authenticate("e2e_rewrap_all_" + System.nanoTime());
+
+		mockMvc.perform(post("/e2e/keypair")
+				.header("X-Session-Token", user.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of(
+					"publicKey", "gen-1", "encryptedPrivateKey", "gen-1-senha-antiga"))))
+			.andExpect(status().isOk());
+		// Uma segunda geracao (rotacao): a recifragem precisa alcancar as duas.
+		mockMvc.perform(post("/e2e/keypair")
+				.header("X-Session-Token", user.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of(
+					"publicKey", "gen-2", "encryptedPrivateKey", "gen-2-senha-antiga"))))
+			.andExpect(status().isOk());
+
+		mockMvc.perform(post("/e2e/keypairs/reencrypt")
+				.header("X-Session-Token", user.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(List.of(
+					Map.of("publicKey", "gen-1", "encryptedPrivateKey", "gen-1-senha-nova"),
+					Map.of("publicKey", "gen-2", "encryptedPrivateKey", "gen-2-senha-nova")))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("REENCRYPTED"));
+
+		mockMvc.perform(get("/e2e/keypair/history")
+				.header("X-Session-Token", user.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.length()").value(2))
+			.andExpect(jsonPath("$[0].publicKey").value("gen-2"))
+			.andExpect(jsonPath("$[0].active").value(true))
+			.andExpect(jsonPath("$[0].encryptedPrivateKey").value("gen-2-senha-nova"))
+			.andExpect(jsonPath("$[1].publicKey").value("gen-1"))
+			.andExpect(jsonPath("$[1].active").value(false))
+			.andExpect(jsonPath("$[1].encryptedPrivateKey").value("gen-1-senha-nova"));
+	}
+
+	@Test
+	void reencryptRefusesABatchAboveTheLimit() throws Exception {
+		var user = auth.authenticate("e2e_rewrap_big_" + System.nanoTime());
+		List<Map<String, String>> tooMany = java.util.stream.IntStream.rangeClosed(1, 51)
+			.mapToObj(i -> Map.of("publicKey", "pub-" + i, "encryptedPrivateKey", "priv-" + i))
+			.toList();
+
+		mockMvc.perform(post("/e2e/keypairs/reencrypt")
+				.header("X-Session-Token", user.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(tooMany)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+	}
+
+	@Test
+	void reencryptRequiresSession() throws Exception {
+		mockMvc.perform(post("/e2e/keypairs/reencrypt")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("[]"))
+			.andExpect(status().isUnauthorized());
+	}
 }

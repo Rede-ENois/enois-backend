@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.e2e.application;
 
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +65,55 @@ public class E2eKeyService {
 		String id = UUID.randomUUID().toString();
 		keys.saveKeypair(new UserKeypair(id, userId, publicKey, encryptedPrivateKey, alg, true, clock.instant()));
 		return id;
+	}
+
+	/**
+	 * Grava varias versoes cifradas da MESMA privada — a recifragem depois de uma troca ou de um
+	 * reset de senha.
+	 *
+	 * A senha protege so o envelope da privada; a publica de cada geracao nunca muda (as chaves de
+	 * conversa e as chaves por mensagem foram cifradas com ela). Entao a recifragem mantem a geracao
+	 * (mesmo id, mesmo {@code createdAt}, mesmo {@code active}) e troca apenas a copia cifrada. Por
+	 * {@code publicKey}, e nao por geracao, porque o cliente nunca armazena o id. Uma publica que o
+	 * servidor nao conhece (o envio chegou depois de a geracao ser substituida) e ignorada: recriar
+	 * como ATIVA ressuscitaria um par que ja foi desativado. O lote inteiro e gravado numa transacao
+	 * ({@link E2eKeyRepository#saveKeypairs}); refazer o envio e idempotente (mesma publica, mesmo
+	 * envelope, so reescreve).
+	 */
+	public void reencryptKeypairs(String userId, List<KeypairEnvelope> envelopes) {
+		if (envelopes == null) {
+			throw new ApiException(400, "INVALID_KEYPAIR", "Keypairs sao obrigatorios.");
+		}
+		Map<String, UserKeypair> known = new LinkedHashMap<>();
+		for (UserKeypair kp : keys.findKeypairsByUser(userId)) {
+			known.put(kp.publicKey(), kp);
+		}
+		List<UserKeypair> updates = new ArrayList<>();
+		for (KeypairEnvelope envelope : envelopes) {
+			// Geracao que o servidor nao conhece e so ignorada — antes da validacao: o cliente pede
+			// o historico e o envia de volta, e uma publica que chegou no meio do caminho faria o
+			// lote INTEIRO voltar 400, perdendo a recifragem das outras geracoes do mesmo aparelho.
+			UserKeypair current = known.get(envelope.publicKey());
+			if (current == null) {
+				continue;
+			}
+			if (envelope.encryptedPrivateKey() == null) {
+				throw new ApiException(400, "INVALID_KEYPAIR", "Chave publica e privada cifrada sao obrigatorias.");
+			}
+			if (envelope.encryptedPrivateKey().length() > MAX_KEY_SIZE) {
+				throw new ApiException(400, "KEY_TOO_LARGE", "Chave excede o tamanho maximo permitido.");
+			}
+			String alg = envelope.algorithm() != null ? envelope.algorithm() : current.algorithm();
+			updates.add(new UserKeypair(current.id(), userId, current.publicKey(),
+				envelope.encryptedPrivateKey(), alg, current.active(), current.createdAt()));
+		}
+		// Uma gravacao so. Se o banco falhar no meio, a transacao desfaz tudo: nunca fica parte do
+		// historico na senha nova e parte na antiga, que a troca acabou de abandonar.
+		keys.saveKeypairs(updates);
+	}
+
+	/** A privada de uma geracao, recifrada com outra senha. */
+	public record KeypairEnvelope(String publicKey, String encryptedPrivateKey, String algorithm) {
 	}
 
 	public Optional<UserKeypair> activeKeypair(String userId) {
