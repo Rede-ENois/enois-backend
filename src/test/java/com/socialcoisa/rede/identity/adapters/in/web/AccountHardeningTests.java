@@ -58,10 +58,8 @@ class AccountHardeningTests {
 		when(emailService.sendVerificationEmail(anyString(), anyString(), anyString())).thenReturn(true);
 		when(emailService.sendSignupAttemptNotice(anyString(), anyString())).thenReturn(true);
 		when(emailService.sendEmailChangeConfirmation(anyString(), anyString(), anyString())).thenReturn(true);
-		org.mockito.Mockito.doAnswer(invocation -> {
-			resetTokens.add(invocation.getArgument(2, String.class));
-			return null;
-		}).when(emailService).sendPasswordResetEmail(anyString(), anyString(), anyString());
+		when(emailService.sendPasswordResetEmail(anyString(), anyString(), anyString()))
+			.thenAnswer(invocation -> resetTokens.add(invocation.getArgument(2, String.class)));
 	}
 
 	@Test
@@ -127,6 +125,33 @@ class AccountHardeningTests {
 				.content(objectMapper.writeValueAsString(Map.of("token", token, "password", "Another456!"))))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("TOKEN_ALREADY_USED"));
+	}
+
+	/** Um pedido repetido não mata o link anterior: ele continua valendo até alguém trocar a senha. */
+	@Test
+	void anOlderLinkStillWorksAfterANewerRequest() throws Exception {
+		new TestAuthHelper(mockMvc, objectMapper).authenticate("acch_links");
+		for (String key : List.of("acch-links-1", "acch-links-2")) {
+			mockMvc.perform(post("/auth/password/forgot").header("Idempotency-Key", key)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(objectMapper.writeValueAsString(Map.of("email", "acch_links@test.com"))))
+				.andExpect(status().isAccepted());
+		}
+		assertThat(resetTokens).hasSize(2);
+
+		mockMvc.perform(post("/auth/password/reset").header("Idempotency-Key", "acch-links-reset")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("token", resetTokens.get(0),
+					"password", "Another123!"))))
+			.andExpect(status().isOk());
+
+		// Depois da troca, o outro link do pedido repetido morre junto com ela.
+		mockMvc.perform(post("/auth/password/reset").header("Idempotency-Key", "acch-links-reset-2")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("token", resetTokens.get(1),
+					"password", "Another456!"))))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
 	}
 
 	@Test

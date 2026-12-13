@@ -32,6 +32,13 @@ public class IpRateLimiter {
 	public static final String LOGIN = "login";
 	public static final String PASSWORD = "password";
 	public static final String EMAIL = "email";
+	/**
+	 * Pedido de link de redefinição de senha ({@code password/forgot}), contado só aqui. Antes ele
+	 * gastava o balde {@link #PASSWORD}, que também guarda as tentativas de ENTRAR com senha: quem
+	 * errava a senha algumas vezes e então pedia o link era recusado antes do e-mail sair, e o
+	 * silêncio neutro da rota escondia isso. Cota por conta continua em {@code requestReset}.
+	 */
+	public static final String PASSWORD_RESET_REQUEST = "password-reset-request";
 	public static final String TWO_FACTOR = "2fa";
 	public static final String CONTRIBUTION = "contribution";
 	public static final String REFRESH = "refresh";
@@ -76,6 +83,7 @@ public class IpRateLimiter {
 	private final int loginLimit;
 	private final int passwordLimit;
 	private final int emailLimit;
+	private final int passwordResetRequestLimit;
 	private final int twoFactorLimit;
 	private final int contributionLimit;
 	private final int refreshLimit;
@@ -89,6 +97,7 @@ public class IpRateLimiter {
 	private final long loginWindowMs;
 	private final long passwordWindowMs;
 	private final long emailWindowMs;
+	private final long passwordResetRequestWindowMs;
 	private final long twoFactorWindowMs;
 	private final long contributionWindowMs;
 	private final long refreshWindowMs;
@@ -108,6 +117,8 @@ public class IpRateLimiter {
 			@Value("${rede.security.rate-limit.password.window-minutes:15}") long passwordWindowMinutes,
 			@Value("${rede.security.rate-limit.email.limit:5}") int emailLimit,
 			@Value("${rede.security.rate-limit.email.window-minutes:15}") long emailWindowMinutes,
+			@Value("${rede.security.rate-limit.password-reset-request.limit:10}") int passwordResetRequestLimit,
+			@Value("${rede.security.rate-limit.password-reset-request.window-minutes:15}") long passwordResetRequestWindowMinutes,
 			@Value("${rede.security.rate-limit.2fa.limit:20}") int twoFactorLimit,
 			@Value("${rede.security.rate-limit.2fa.window-minutes:15}") long twoFactorWindowMinutes,
 			@Value("${rede.security.rate-limit.contribution.limit:5}") int contributionLimit,
@@ -136,12 +147,14 @@ public class IpRateLimiter {
 		this.loginLimit = loginLimit;
 		this.passwordLimit = passwordLimit;
 		this.emailLimit = emailLimit;
+		this.passwordResetRequestLimit = passwordResetRequestLimit;
 		this.twoFactorLimit = twoFactorLimit;
 		this.contributionLimit = contributionLimit;
 		this.signupWindowMs = signupWindowMinutes * 60_000L;
 		this.loginWindowMs = loginWindowMinutes * 60_000L;
 		this.passwordWindowMs = passwordWindowMinutes * 60_000L;
 		this.emailWindowMs = emailWindowMinutes * 60_000L;
+		this.passwordResetRequestWindowMs = passwordResetRequestWindowMinutes * 60_000L;
 		this.twoFactorWindowMs = twoFactorWindowMinutes * 60_000L;
 		this.contributionWindowMs = contributionWindowMinutes * 60_000L;
 		this.refreshLimit = refreshLimit;
@@ -194,6 +207,7 @@ public class IpRateLimiter {
 			case LOGIN -> loginWindowMs;
 			case PASSWORD -> passwordWindowMs;
 			case EMAIL -> emailWindowMs;
+			case PASSWORD_RESET_REQUEST -> passwordResetRequestWindowMs;
 			case TWO_FACTOR -> twoFactorWindowMs;
 			case CONTRIBUTION -> contributionWindowMs;
 			case REFRESH -> refreshWindowMs;
@@ -213,6 +227,7 @@ public class IpRateLimiter {
 			case LOGIN -> loginLimit;
 			case PASSWORD -> passwordLimit;
 			case EMAIL -> emailLimit;
+			case PASSWORD_RESET_REQUEST -> passwordResetRequestLimit;
 			case TWO_FACTOR -> twoFactorLimit;
 			case CONTRIBUTION -> contributionLimit;
 			case REFRESH -> refreshLimit;
