@@ -66,6 +66,49 @@ public class E2eKeyService {
 		return id;
 	}
 
+	/**
+	 * Grava varias versoes cifradas da MESMA privada — a recifragem depois de uma troca ou de um
+	 * reset de senha.
+	 *
+	 * A senha protege so o envelope da privada; a publica de cada geracao nunca muda (as chaves de
+	 * conversa e as chaves por mensagem foram cifradas com ela). Entao a recifragem mantem a geracao
+	 * (mesmo id, mesmo {@code createdAt}, mesmo {@code active}) e troca apenas a copia cifrada. Por
+	 * {@code publicKey}, e nao por geracao, porque o cliente nunca armazena o id. Uma publica que o
+	 * servidor nao conhece (o envio chegou depois de a geracao ser substituida) e ignorada: recriar
+	 * como ATIVA ressuscitaria um par que ja foi desativado.
+	 */
+	public void reencryptKeypairs(String userId, List<KeypairEnvelope> envelopes) {
+		if (envelopes == null) {
+			throw new ApiException(400, "INVALID_KEYPAIR", "Keypairs sao obrigatorios.");
+		}
+		Map<String, UserKeypair> known = new LinkedHashMap<>();
+		for (UserKeypair kp : keys.findKeypairsByUser(userId)) {
+			known.put(kp.publicKey(), kp);
+		}
+		for (KeypairEnvelope envelope : envelopes) {
+			// Geracao que o servidor nao conhece e so ignorada — antes da validacao: o cliente pede
+			// o historico e o envia de volta, e uma publica que chegou no meio do caminho faria o
+			// lote INTEIRO voltar 400, perdendo a recifragem das outras geracoes do mesmo aparelho.
+			UserKeypair current = known.get(envelope.publicKey());
+			if (current == null) {
+				continue;
+			}
+			if (envelope.encryptedPrivateKey() == null) {
+				throw new ApiException(400, "INVALID_KEYPAIR", "Chave publica e privada cifrada sao obrigatorias.");
+			}
+			if (envelope.encryptedPrivateKey().length() > MAX_KEY_SIZE) {
+				throw new ApiException(400, "KEY_TOO_LARGE", "Chave excede o tamanho maximo permitido.");
+			}
+			String alg = envelope.algorithm() != null ? envelope.algorithm() : current.algorithm();
+			keys.saveKeypair(new UserKeypair(current.id(), userId, current.publicKey(),
+				envelope.encryptedPrivateKey(), alg, current.active(), current.createdAt()));
+		}
+	}
+
+	/** A privada de uma geracao, recifrada com outra senha. */
+	public record KeypairEnvelope(String publicKey, String encryptedPrivateKey, String algorithm) {
+	}
+
 	public Optional<UserKeypair> activeKeypair(String userId) {
 		return keys.findActiveKeypair(userId);
 	}
