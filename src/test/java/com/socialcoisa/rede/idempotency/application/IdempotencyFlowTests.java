@@ -123,4 +123,30 @@ class IdempotencyFlowTests {
 		assertThat(idempotency.hash(input)).isEqualTo(idempotency.hash(input));
 		assertThat(idempotency.hash(input)).isNotEqualTo(idempotency.hash(Map.of("amount", 999, "to", "someone")));
 	}
+
+	/**
+	 * Um post de blog no teto (200.000 caracteres, #1315) tem o corpo publicado no JSON salvo. Em
+	 * `text` o MariaDB recusava com "Data too long" e a publicacao virava 409; o H2 em MODE=MySQL
+	 * nao tem esse limite: aqui o teste prova que a resposta inteira e gravada e volta igual no
+	 * replay (no MariaDB ele quebrava ao salvar). A coluna em si fica no V402.
+	 */
+	@Test
+	void largeBodyIsStoredWholeAndReplayed() {
+		String corpo = "a".repeat(200_000);
+		var counter = new AtomicInteger();
+		String hash = idempotency.hash(Map.of("type", "BLOG"));
+
+		ResponseEntity<String> first = idempotency.execute(
+			"idemp_flow_user6", "POST", "/api/test/blog", "key-large-1", hash,
+			() -> { counter.incrementAndGet(); return new CommandResponse(201, Map.of("id", "large", "body", corpo)); });
+
+		ResponseEntity<String> replayed = idempotency.execute(
+			"idemp_flow_user6", "POST", "/api/test/blog", "key-large-1", hash,
+			() -> { counter.incrementAndGet(); return new CommandResponse(201, Map.of("id", "large", "body", corpo)); });
+
+		assertThat(counter.get()).isEqualTo(1);
+		assertThat(replayed.getStatusCode().value()).isEqualTo(201);
+		assertThat(replayed.getBody()).isEqualTo(first.getBody());
+		assertThat(replayed.getBody()).contains(corpo);
+	}
 }

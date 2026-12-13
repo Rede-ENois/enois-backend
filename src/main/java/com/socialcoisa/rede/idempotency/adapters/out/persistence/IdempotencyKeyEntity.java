@@ -12,7 +12,6 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
-import jakarta.persistence.Lob;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
@@ -49,7 +48,10 @@ public class IdempotencyKeyEntity {
 	@Column(name = "response_status")
 	private Integer responseStatus;
 
-	@Column(name = "response_body", length = 10000)
+	// A resposta guardada e o corpo inteiro do comando (o `body` de um post de blog, o
+	// `pageHtml` de uma pagina): cabe nos mesmos tetos das colunas de conteudo (200.000 no
+	// blog), entao nao pode ter tamanho proprio.
+	@Column(name = "response_body", columnDefinition = "longtext")
 	private String responseBody;
 
 	@Column(name = "created_at", nullable = false)
