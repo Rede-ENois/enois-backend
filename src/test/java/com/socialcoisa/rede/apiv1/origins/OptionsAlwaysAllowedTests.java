@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.apiv1.origins;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -27,7 +28,11 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 @TestPropertySource(properties = {
 	"rede.origins.enforce=true",
-	"rede.cors.allowed-origins=https://enois.ia.br"
+	"rede.cors.allowed-origins=https://enois.ia.br",
+	// O perfil de QA permite subdominio de curinga: e nele que a lista de credencial e a do portao
+	// divergem, e o preflight de admin precisa seguir a do portao.
+	"rede.origins.trusted=https://*.b7cloud.tech",
+	"rede.origins.wildcards-allowed=true"
 })
 class OptionsAlwaysAllowedTests {
 
@@ -91,6 +96,49 @@ class OptionsAlwaysAllowedTests {
 			.andExpect(status().is2xxSuccessful())
 			.andExpect(header().string("Access-Control-Allow-Origin", "https://enois.ia.br"))
 			.andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+	}
+
+	/**
+	 * O painel chama `/admin/...`: e essa a rota que o preflight novo tem que acompanhar, nao so
+	 * `/moderation`. Fora da origem do app, a recusa e do portao, com o mesmo codigo.
+	 */
+	@Test
+	void adminPathPreflightOutsideTheAppOriginIsRefused() throws Exception {
+		mockMvc.perform(options("/admin/appeals")
+				.header("Origin", "https://exemplo-nao-cadastrado.test")
+				.header("Access-Control-Request-Method", "GET")
+				.header("Access-Control-Request-Headers", "x-client-origin"))
+			.andExpect(status().isForbidden())
+			.andExpect(header().doesNotExist("Access-Control-Allow-Origin"))
+			.andExpect(header().string("Cache-Control", "no-store"))
+			.andExpect(content().string(org.hamcrest.Matchers.containsString("ORIGIN_NOT_TRUSTED")));
+	}
+
+	/** E a origem do app leva o preflight de `/admin` com a credencial. */
+	@Test
+	void adminPathPreflightFromTheAppOriginCarriesCredentials() throws Exception {
+		mockMvc.perform(options("/admin/appeals")
+				.header("Origin", "https://enois.ia.br")
+				.header("Access-Control-Request-Method", "GET")
+				.header("Access-Control-Request-Headers", "x-client-origin"))
+			.andExpect(status().is2xxSuccessful())
+			.andExpect(header().string("Access-Control-Allow-Origin", "https://enois.ia.br"))
+			.andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+	}
+
+	/**
+	 * Subdominio do curinga passa o portao de admin (estruturalmente confiavel, sem cookie de
+	 * terceiro): o preflight nao pode recusa-lo por nao estar na lista de credencial, senao troca
+	 * o erro de CORS por outro. Continua sem a credencial, como no preflight comum.
+	 */
+	@Test
+	void adminPreflightFromWildcardSubdomainFollowsTheGate() throws Exception {
+		mockMvc.perform(options("/admin/appeals")
+				.header("Origin", "https://outro.b7cloud.tech")
+				.header("Access-Control-Request-Method", "GET"))
+			.andExpect(status().is2xxSuccessful())
+			.andExpect(header().string("Access-Control-Allow-Origin", "https://outro.b7cloud.tech"))
+			.andExpect(header().doesNotExist("Access-Control-Allow-Credentials"));
 	}
 
 	/** Origem de terceiro cadastrada (ou desconhecida) nao recebe credencial cross-origin. */

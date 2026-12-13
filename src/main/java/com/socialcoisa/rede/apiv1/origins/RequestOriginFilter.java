@@ -79,7 +79,13 @@ class RequestOriginFilter extends OncePerRequestFilter {
 			throws ServletException, IOException {
 		// Marked even when enforcement is off: filters that answer early reflect only these origins.
 		boolean credentialedBrowserOrigin = false;
+		// A mesma marca da credencial, mas pela lista que o portão consulta: onde o perfil aceita
+		// subdomínio de curinga, ele entra na lista de confiança e não na de credencial.
+		boolean adminCredentialedOrigin = false;
 		String browserOrigin = request.getHeader("Origin");
+		if (StringUtils.hasText(browserOrigin) && isTrusted(matchForm(browserOrigin))) {
+			adminCredentialedOrigin = true;
+		}
 		if (StringUtils.hasText(browserOrigin) && isCredentialed(matchForm(browserOrigin))) {
 			credentialedBrowserOrigin = true;
 			TrustedOriginCors.markTrusted(request, browserOrigin);
@@ -104,11 +110,13 @@ class RequestOriginFilter extends OncePerRequestFilter {
 		if ("OPTIONS".equalsIgnoreCase(method) && !optionsDoGatewayS3(request, path)) {
 			String preflightOrigin = request.getHeader("Origin");
 			if (StringUtils.hasText(preflightOrigin)) {
-				if (isAdminPath(request) && !credentialedBrowserOrigin) {
+				if (isAdminPath(request) && !adminCredentialedOrigin) {
 					// O front é cross-origin com cookie: `/admin` e `/moderação` só aceitam a origem
-					// explícita do app (ver o portão abaixo). Responder "pode" a qualquer outra origem
-					// trocava a recusa do portão por um erro de CORS no navegador, sem corpo e sem
-					// `x-request-id` — o painel de admin ficava com "NetworkError" em todas as abas.
+					// que o portão aceita (a mesma lista, ver abaixo). Responder "pode" a qualquer
+					// outra origem trocava a recusa do portão por um erro de CORS no navegador, sem
+					// corpo e sem `x-request-id` — o painel de admin ficava com "NetworkError" em
+					// todas as abas. A lista de credencial serve só ao `Allow-Credentials`: onde o
+					// perfil aceita subdomínio de curinga, ele passaria no portão e aqui seria recusado.
 					denyAdminPreflight(response);
 					return;
 				}
