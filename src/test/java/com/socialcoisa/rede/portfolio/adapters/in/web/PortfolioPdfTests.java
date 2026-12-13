@@ -342,6 +342,26 @@ class PortfolioPdfTests {
 		mockMvc.perform(get(url).header("X-Session-Token", dono.token())).andExpect(status().isOk());
 	}
 
+	@Test
+	void pdfValidoNaoEntraNaFilaDeRemocaoDoStorage() throws Exception {
+		var dono = auth.authenticate("pf_pdf_" + unico());
+		MediaAsset pdf = subirPdf(dono, 1);
+		Paginas resultado = esperarDesenho(pdf);
+		assertThat(resultado.estado()).isEqualTo("RENDERED");
+
+		Integer jobsDoPdf = jdbc.queryForObject(
+			"select count(*) from media_deletion_jobs where media_id = ?", Integer.class, pdf.id());
+		assertThat(jobsDoPdf).isZero();
+		for (MediaAsset folha : resultado.folhas()) {
+			Integer jobsDaFolha = jdbc.queryForObject(
+				"select count(*) from media_deletion_jobs where media_id = ?", Integer.class, folha.id());
+			assertThat(jobsDaFolha).isZero();
+		}
+		assertThat(memoria.has(pdf.objectKey())).isTrue();
+		mockMvc.perform(get("/storage/" + pdf.objectKey()).header("X-Session-Token", dono.token()))
+			.andExpect(status().isOk());
+	}
+
 	private static byte[] pdfDe(int paginas) {
 		return pdfDe(paginas, false);
 	}

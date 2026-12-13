@@ -225,15 +225,13 @@ public class MediaPageRenderService {
 	}
 
 	/**
-	 * Pedido de remoção do documento e das páginas de uma tentativa anterior, na mesma transação: ou
-	 * todos existem — e o worker de remoção apaga o documento e o que ficou de páginas —, ou nenhum.
-	 * Pedido parcial deixaria documento no ar sem as páginas. A remoção do documento também faz o PDF
-	 * sair do ar enquanto as páginas não foram olhadas.
+	 * Garante o pedido de render PENDING antes de desenhar as páginas. A leitura pública do PDF já
+	 * fica bloqueada enquanto há páginas sem veredito; se alguma folha for barrada depois, a
+	 * moderação pede a remoção do documento e das páginas juntos.
 	 */
 	private void renderWithdrawing(MediaAsset asset) {
 		Instant now = clock.instant();
 		transaction.executeWithoutResult(status -> {
-			deletions.request(newId("media_deletion_job"), asset.id(), null, asset.ownerId(), now);
 			jobs.ensurePending(MediaRenderJob.pending(asset.id(), asset.ownerId().value(), now));
 		});
 		try {
@@ -313,8 +311,8 @@ public class MediaPageRenderService {
 	}
 
 	/**
-	 * O pedido de remoção do PDF só apaga depois que o render terminou; enquanto isso cada página
-	 * gravada ganha o próprio pedido de remoção, para que o delete também a alcance.
+	 * Grava cada página renderizada e a registra no pedido de render. Se a gravação falhar no meio,
+	 * {@link #withdrawWritten(MediaAsset)} agenda a remoção das folhas parciais já gravadas.
 	 */
 	private List<String> writePages(MediaAsset pdf, MediaObjectStore store, List<byte[]> rendered) {
 		String pageBatchId = "media_" + UUID.randomUUID().toString().replace("-", "");
@@ -340,7 +338,6 @@ public class MediaPageRenderService {
 			// varredura a achega pela chave. Uma não pode existir sem a outra.
 			transaction.executeWithoutResult(status -> {
 				assets.save(pageAsset);
-				deletions.request(newId("media_deletion_job"), pageAsset.id(), null, pageAsset.ownerId(), now);
 				jobs.save(currentJob(pdf).withPages(written, clock.instant()));
 			});
 		}
