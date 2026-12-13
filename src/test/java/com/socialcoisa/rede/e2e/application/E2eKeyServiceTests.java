@@ -145,6 +145,29 @@ class E2eKeyServiceTests {
 	}
 
 	@Test
+	void reencryptNaoDeixaUmaPublicaDesconhecidaDerrubarOLoteInteiro() {
+		service.uploadKeypair("u1", "pub-atual", "priv-senha-antiga", null);
+
+		// O que o cliente envia e o historico que ele leu; se uma geracao some no meio, o resto do
+		// aparelho ainda precisa ser recifrado — nao um 400 que perde tudo.
+		service.reencryptKeypairs("u1", List.of(
+			new E2eKeyService.KeypairEnvelope(null, "priv-orfa", null),
+			new E2eKeyService.KeypairEnvelope("pub-atual", "priv-senha-nova", null)));
+
+		assertThat(keyRepo.findActiveKeypair("u1").orElseThrow().encryptedPrivateKey())
+			.isEqualTo("priv-senha-nova");
+	}
+
+	@Test
+	void reencryptAindaRecusaEnvelopeQuebradoDeGeracaoConhecida() {
+		service.uploadKeypair("u1", "pub-atual", "priv-senha-antiga", null);
+
+		assertThatThrownBy(() -> service.reencryptKeypairs("u1", List.of(
+			new E2eKeyService.KeypairEnvelope("pub-atual", null, null))))
+			.isInstanceOf(ApiException.class);
+	}
+
+	@Test
 	void reencryptNaoEnxergaAsChavesDeOutroUsuario() {
 		service.uploadKeypair("u1", "pub1", "priv1", null);
 		service.uploadKeypair("u2", "pub-do-u2", "priv-do-u2", null);

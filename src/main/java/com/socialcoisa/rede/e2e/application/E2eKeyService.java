@@ -86,16 +86,18 @@ public class E2eKeyService {
 			known.put(kp.publicKey(), kp);
 		}
 		for (KeypairEnvelope envelope : envelopes) {
-			if (envelope.publicKey() == null || envelope.encryptedPrivateKey() == null) {
-				throw new ApiException(400, "INVALID_KEYPAIR", "Chave publica e privada cifrada sao obrigatorias.");
-			}
-			if (envelope.publicKey().length() > MAX_KEY_SIZE
-					|| envelope.encryptedPrivateKey().length() > MAX_KEY_SIZE) {
-				throw new ApiException(400, "KEY_TOO_LARGE", "Chave excede o tamanho maximo permitido.");
-			}
+			// Geracao que o servidor nao conhece e so ignorada — antes da validacao: o cliente pede
+			// o historico e o envia de volta, e uma publica que chegou no meio do caminho faria o
+			// lote INTEIRO voltar 400, perdendo a recifragem das outras geracoes do mesmo aparelho.
 			UserKeypair current = known.get(envelope.publicKey());
 			if (current == null) {
 				continue;
+			}
+			if (envelope.encryptedPrivateKey() == null) {
+				throw new ApiException(400, "INVALID_KEYPAIR", "Chave publica e privada cifrada sao obrigatorias.");
+			}
+			if (envelope.encryptedPrivateKey().length() > MAX_KEY_SIZE) {
+				throw new ApiException(400, "KEY_TOO_LARGE", "Chave excede o tamanho maximo permitido.");
 			}
 			String alg = envelope.algorithm() != null ? envelope.algorithm() : current.algorithm();
 			keys.saveKeypair(new UserKeypair(current.id(), userId, current.publicKey(),
