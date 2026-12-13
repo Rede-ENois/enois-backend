@@ -29,8 +29,11 @@ public class SuggestionService {
 	private static final int MIN_BODY = 20;
 	private static final int MAX_PER_DAY = 5;
 
-	/** Folga abaixo do teto de 3.000 do formulário de issue do GitHub, que recebe título e corpo juntos. */
-	static final int MAX_TICKET_TEXT = 2_800;
+	/**
+	 * Teto do formulário de issue do GitHub, que recebe título e corpo juntos. Medido sobre o texto que
+	 * o link carrega ({@link #issueTitle} + {@link #issueBody}), não sobre o texto cru.
+	 */
+	static final int MAX_TICKET_TEXT = 3_000;
 
 	/** Breaks mentions and references so the public issue neither pings people nor links elsewhere. */
 	private static final String ZERO_WIDTH_SPACE = "\u200B";
@@ -57,12 +60,12 @@ public class SuggestionService {
 		if (cleanBody.length() < MIN_BODY || cleanBody.length() > MAX_BODY) {
 			throw new ApiException(400, "INVALID_SUGGESTION", "Descreva a ideia com 20 a 4000 caracteres.");
 		}
-		if (!target.publico() && cleanTitle.length() + cleanBody.length() > MAX_TICKET_TEXT) {
+		Suggestion suggestion = Suggestion.create("sugg_" + UUID.randomUUID().toString().replace("-", ""), userId,
+			target, cleanTitle, cleanBody, clock.instant());
+		if (!target.publico() && ticketTextLength(suggestion) > MAX_TICKET_TEXT) {
 			throw new ApiException(400, "INVALID_SUGGESTION", "Para o suporte, resuma em até " + MAX_TICKET_TEXT
 				+ " caracteres (título e descrição juntos).");
 		}
-		Suggestion suggestion = Suggestion.create("sugg_" + UUID.randomUUID().toString().replace("-", ""), userId,
-			target, cleanTitle, cleanBody, clock.instant());
 		if (!repository.insertWithinLimit(suggestion, clock.instant().minus(Duration.ofDays(1)), MAX_PER_DAY)) {
 			throw new ApiException(429, "TOO_MANY_SUGGESTIONS",
 				"Você já enviou várias sugestões nas últimas 24h. Tente de novo amanhã.");
@@ -102,17 +105,15 @@ public class SuggestionService {
 	 * publica pela API continua precisando que o repositório de destino exista.
 	 */
 	public Prefilled approvePrefilled(String id, String moderatorId) {
-		Review review = claim(id, moderatorId);
-		String url = gateway.prefilledIssueUrl(review.suggestion().target(), issueTitle(review.suggestion()),
-			issueBody(review.suggestion()))
-			.orElseThrow(() -> {
-				repository.transition(id, SuggestionStatus.PUBLISHED, SuggestionStatus.PENDING, null, null);
-				return new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
-					"O repositório de destino desta sugestão ainda não foi configurado.");
-			});
+		Suggestion suggestion = find(id);
+		String url = gateway.prefilledIssueUrl(suggestion.target(), issueTitle(suggestion), issueBody(suggestion))
+			.orElseThrow(() -> new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
+				"O repositório de destino desta sugestão ainda não foi configurado."));
+		Review review = claim(suggestion, moderatorId);
 		return new Prefilled(repository.save(find(id)), url);
 	}
 
+	/** Mesmas condições do link: o destino precisa de repositório configurado, e a tela precisa existir. */
 	private Review claim(String id, String moderatorId) {
 		Suggestion suggestion = find(id);
 		if (suggestion.target().publico()) {
@@ -129,7 +130,11 @@ public class SuggestionService {
 			throw new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
 				"O repositório de destino desta sugestão ainda não foi configurado.");
 		}
-		if (!repository.claimForPublishing(id, moderatorId, clock.instant())) {
+		return claim(suggestion, moderatorId);
+	}
+
+	private Review claim(Suggestion suggestion, String moderatorId) {
+		if (!repository.claimForPublishing(suggestion.id(), moderatorId, clock.instant())) {
 			throw new ApiException(409, "SUGGESTION_ALREADY_REVIEWED", "Esta sugestão já foi analisada.");
 		}
 		return new Review(suggestion);
@@ -164,6 +169,11 @@ public class SuggestionService {
 	static String issueBody(Suggestion suggestion) {
 		String text = neutralizeMentions(suggestion.body());
 		return text + "\n\n---\n_Sugestão enviada de forma anônima pela comunidade do Enois._";
+	}
+
+	/** O que o formulário do GitHub recebe: título e corpo juntos, já com o que o link acrescenta. */
+	static int ticketTextLength(Suggestion suggestion) {
+		return issueTitle(suggestion).length() + issueBody(suggestion).length();
 	}
 
 	/**
