@@ -67,7 +67,32 @@ class SuggestionIssueClientTests {
 
 	private SuggestionIssueClient client(String token, String backend, String frontend, String designSystem) {
 		return new SuggestionIssueClient(JsonMapper.builder().build(),
-			"http://127.0.0.1:" + server.getAddress().getPort(), token, backend, frontend, designSystem);
+			"http://127.0.0.1:" + server.getAddress().getPort(), "https://github.com", token, backend, frontend,
+			designSystem);
+	}
+
+	@Test
+	void prefilledFormPageOnlyExistsForPublicTargetsWithARepository() {
+		var client = client("suggestions-token", "org/backend", "org/frontend", "org/design-system");
+
+		assertEquals("https://github.com/org/frontend/issues/new?title=Modo+escuro&body=Texto%0A*+detalhe",
+			client.prefilledIssueUrl(SuggestionTarget.FRONTEND, "Modo escuro", "Texto\n* detalhe").orElseThrow());
+		assertTrue(client.prefilledIssueUrl(SuggestionTarget.SUPPORT, "Título", "Texto").isEmpty(),
+			"o suporte é privado: o texto não vai para repositório público pela API");
+		assertTrue(client.prefilledIssueUrl(SuggestionTarget.SUPPORT, "", "").isEmpty());
+		assertTrue(requests.isEmpty(), "montar o link não fala com o GitHub");
+	}
+
+	@Test
+	void prefilledFormPageFollowsTheRepositoryNotTheToken() {
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds")
+			.prefilledIssueUrl(SuggestionTarget.BACKEND, "Título", "Texto").isEmpty());
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds")
+			.prefilledIssueUrl(SuggestionTarget.FRONTEND, "", "").isEmpty());
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds")
+			.prefilledIssueUrl(SuggestionTarget.DESIGN_SYSTEM, "", "").isPresent());
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "", "org/backend", "", "")
+			.prefilledIssueUrl(SuggestionTarget.BACKEND, "", "").isEmpty(), "sem base web não há link");
 	}
 
 	@Test

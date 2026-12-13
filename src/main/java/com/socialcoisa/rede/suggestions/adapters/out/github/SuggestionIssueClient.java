@@ -49,17 +49,20 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 	private final ObjectMapper objectMapper;
 	private final HttpClient http;
 	private final String apiBase;
+	private final String webBase;
 	private final String token;
 	private final Map<SuggestionTarget, String> repositories = new EnumMap<>(SuggestionTarget.class);
 
 	SuggestionIssueClient(ObjectMapper objectMapper,
 			@Value("${rede.suggestions.github.api-base:https://api.github.com}") String apiBase,
+			@Value("${rede.suggestions.github.web-base:https://github.com}") String webBase,
 			@Value("${rede.suggestions.github.token:}") String token,
 			@Value("${rede.suggestions.github.repo.backend:}") String backendRepo,
 			@Value("${rede.suggestions.github.repo.frontend:}") String frontendRepo,
 			@Value("${rede.suggestions.github.repo.design-system:}") String designSystemRepo) {
 		this.objectMapper = objectMapper;
 		this.apiBase = apiBase == null ? "" : apiBase.trim();
+		this.webBase = webBase == null ? "" : webBase.trim();
 		this.token = token == null ? "" : token.trim();
 		this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 		register(SuggestionTarget.BACKEND, backendRepo);
@@ -113,6 +116,20 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 			LOG.warn("Falha ao publicar issue de sugestão ({}): {}", target, failure.getClass().getSimpleName());
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * A tela de issue nova com título e corpo preenchidos. Só para os destinos públicos, e só quando
+	 * o repositório está configurado: destino desligado continua respondendo como desligado.
+	 */
+	@Override
+	public Optional<String> prefilledIssueUrl(SuggestionTarget target, String title, String body) {
+		if (!target.publico() || repositories.get(target) == null || webBase.isEmpty()) {
+			return Optional.empty();
+		}
+		return Optional.of(webBase + "/" + repositories.get(target) + "/issues/new?title="
+				+ URLEncoder.encode(title, StandardCharsets.UTF_8) + "&body="
+				+ URLEncoder.encode(body, StandardCharsets.UTF_8));
 	}
 
 	/** Hidden in the rendered issue; an opaque id, never anything about the author. */
