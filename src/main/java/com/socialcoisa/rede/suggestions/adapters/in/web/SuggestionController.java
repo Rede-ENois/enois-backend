@@ -68,12 +68,29 @@ class SuggestionController {
 		return SuggestionAdminView.from(service.approve(id, moderator.id().value()));
 	}
 
+	/**
+	 * Aprova sem publicar pela API e devolve o endereço da tela de issue nova já preenchida. Destinos
+	 * públicos publicam pela API ({@link #approve}); o suporte abre por aqui, com o login do moderador.
+	 */
+	@PostMapping("/admin/suggestions/{id}/approve-prefilled")
+	PrefilledIssueView approvePrefilled(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String id) {
+		CurrentUser moderator = currentUserResolver.resolve(sessionToken);
+		moderatorGuard.requireModerator(moderator);
+		SuggestionService.Prefilled result = service.approvePrefilled(id, moderator.id().value());
+		return new PrefilledIssueView(SuggestionAdminView.from(result.suggestion()), result.issueUrl());
+	}
+
 	@PostMapping("/admin/suggestions/{id}/reject")
 	SuggestionAdminView reject(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String id) {
 		CurrentUser moderator = currentUserResolver.resolve(sessionToken);
 		moderatorGuard.requireModerator(moderator);
 		return SuggestionAdminView.from(service.reject(id, moderator.id().value()));
+	}
+
+	record PrefilledIssueView(SuggestionAdminView suggestion, String issueUrl) {
 	}
 
 	record CreateSuggestion(SuggestionTarget target, String title, String body) {
