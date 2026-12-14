@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -777,16 +778,21 @@ public class LinkedinImportService {
 			spooled = Files.createTempFile("linkedin-import-", ".zip");
 			file.transferTo(spooled);
 			try (ZipFile zip = new ZipFile(spooled.toFile())) {
-				if (zip.size() > MAX_ENTRIES) {
-					throw tooLarge();
-				}
 				long totalCap = Math.min(maxTotalBytes, Math.max(RATIO_FLOOR_BYTES, file.getSize() * MAX_EXPANSION_RATIO));
 				long totalRead = 0;
+				int usedEntries = 0;
 				for (ZipEntry entry : java.util.Collections.list(zip.entries())) {
 					String name = entry.getName();
 					// O ZIP do LinkedIn guarda os CSVs numa pasta (".../Positions.csv") — casa pelo nome.
 					String simple = name.substring(name.lastIndexOf('/') + 1);
-					if (entry.isDirectory() || !USED_CSVS.contains(simple) || csvs.containsKey(simple)) {
+					if (entry.isDirectory() || !USED_CSVS.contains(simple)) {
+						continue;
+					}
+					// Each copy is inflated and skipped, so it must count before the dedupe.
+					if (++usedEntries > MAX_ENTRIES) {
+						throw tooLarge();
+					}
+					if (csvs.containsKey(simple)) {
 						continue;
 					}
 					ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -796,6 +802,9 @@ public class LinkedinImportService {
 					csvs.put(simple, stripBom(out.toString(StandardCharsets.UTF_8)));
 				}
 			}
+		} catch (ZipException error) {
+			// A central directory is read up front: this is a truncated/non-ZIP upload, never a cap.
+			throw new ApiException(400, "INVALID_FILE", "Não foi possível ler o arquivo. É um .zip do LinkedIn?");
 		} catch (IOException | IllegalArgumentException error) {
 			throw new ApiException(400, "INVALID_FILE", "Não foi possível ler o arquivo. É um .zip do LinkedIn?");
 		} finally {

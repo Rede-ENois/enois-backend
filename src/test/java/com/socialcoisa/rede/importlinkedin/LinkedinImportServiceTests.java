@@ -297,7 +297,7 @@ class LinkedinImportServiceTests {
 		assertThat(preview.profile().summary()).contains("Gosto de café");
 	}
 
-	static MockMultipartFile highRatioZip(String prefix, String suffix, int count, int size) {
+	private static MockMultipartFile highRatioZip(String prefix, String suffix, int count, int size) {
 		return zipOf(prefix, suffix, count, new byte[size]);
 	}
 
@@ -379,8 +379,42 @@ class LinkedinImportServiceTests {
 	}
 
 	@Test
-	void rejectsTooManyEntries() {
-		assertTooLarge(highRatioZip("Entry", ".csv", 51, 1));
+	void rejectsTooManyUsedCsvs() {
+		// Cópias de CSVs usados em pastas diferentes contam: o teto vale sobre o que é inflado.
+		var entries = new java.util.LinkedHashMap<String, byte[]>();
+		String[] used = { "Positions.csv", "Profile.csv", "Education.csv", "Skills.csv", "Certifications.csv",
+				"Courses.csv", "Languages.csv", "Projects.csv", "Publications.csv", "Volunteering.csv",
+				"Honors & Awards.csv", "Connections.csv" };
+		for (int i = 0; i < 51; i++) {
+			entries.put("Basic_LinkedInDataExport/parte" + i + "/" + used[i % used.length], new byte[] { 'a' });
+		}
+		assertTooLarge(namedZip(entries));
+	}
+
+	@Test
+	void rejectsCorruptedZipAsInvalidFile() {
+		var corrupted = new MockMultipartFile("file", "linkedin.zip", "application/zip", new byte[] { 1, 2, 3 });
+		assertThatThrownBy(() -> service.parse(corrupted))
+			.isInstanceOfSatisfying(ApiException.class, error -> {
+				assertThat(error.status()).isEqualTo(400);
+				assertThat(error.code()).isEqualTo("INVALID_FILE");
+			});
+	}
+
+	@Test
+	void unusedEntriesDoNotCountAgainstTheEntryCap() {
+		// O export completo do LinkedIn traz dezenas de arquivos que o importer nem abre há décadas
+		// (fotos, mensagens, convites…): contá-los recusava o arquivo real com IMPORT_TOO_LARGE.
+		var entries = new java.util.LinkedHashMap<String, byte[]>();
+		for (int i = 0; i < 60; i++) {
+			entries.put("Basic_LinkedInDataExport/Rich_Media/foto" + i + ".jpg", new byte[1024]);
+		}
+		entries.put("Basic_LinkedInDataExport/Positions.csv",
+			"Company Name,Title,Started On\nAcme,Engenheira,Jan 2020\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+		var preview = service.parse(namedZip(entries));
+
+		assertThat(preview.experiences()).hasSize(1);
 	}
 
 	@Test
