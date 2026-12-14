@@ -80,6 +80,12 @@ public class MediaPageRenderService {
 	 */
 	static final String PAGES_PREFIX = "paginas/";
 	private static final String PDF_MIME = "application/pdf";
+	/**
+	 * Janela da decisão recente. A leva de análise pode esperar o render por até 10 s; a barreira que
+	 * fechou o documento aconteceu dentro dessa janela. Página que um render atrasado gravar nesse
+	 * período é de documento já decidido — sai em vez de reabri-lo.
+	 */
+	private static final Duration RECENT_DECISION_WINDOW = Duration.ofSeconds(30);
 	private static final String PAGE_MIME = "image/png";
 
 	private final MediaAssetRepository assets;
@@ -152,9 +158,9 @@ public class MediaPageRenderService {
 
 	/**
 	 * Render do documento. FAILED não é refeito. RENDERED não é redesenhado — redesenhar devolveria
-	 * a folha que a barreira tirou. PENDING é render a fazer: com página gravada (processo caiu entre
-	 * a primeira folha e o registro) refaz o desenho e, depois da conferência, desfaz as folhas que
-	 * ficaram; sem página, renderiza do zero com a remoção do documento pedida na mesma transação.
+	 * a folha que a barreira tirou. PENDING é render a fazer: refaz o desenho e, depois da
+	 * conferência, desfaz as folhas que ficaram; sem página, renderiza do zero com a remoção do
+	 * documento pedida na mesma transação.
 	 */
 	public void render(MediaAsset asset) {
 		if (!isPdf(asset)) {
@@ -170,11 +176,8 @@ public class MediaPageRenderService {
 				// Já desenhado: a análise é pedida por quem chama o render, e só com as folhas no ar.
 				return;
 			}
-			if (!job.pageKeyList().isEmpty()) {
-				// Pedido com página gravada: o desenho é refeito e as folhas antigas saem na conferência.
-				renderJob(asset);
-				return;
-			}
+			// Pedido com página gravada (processo caiu entre a primeira folha e o registro) refaz o
+			// desenho pelas mesmas regras: sem página sai só depois de todas as outras serem conferidas.
 		}
 		renderWithdrawing(asset);
 	}
@@ -263,8 +266,11 @@ public class MediaPageRenderService {
 		MediaPageRenderer render = renderer.getIfAvailable();
 		MediaObjectStore store = storeProvider.getIfAvailable();
 		if (render == null || store == null) {
-			LOG.info("media_pages_deferred mediaId={} render={} store={}", asset.id(), render != null,
-				store != null);
+			// Sem peça técnica não há veredito possível: o documento nunca será liberável, e deixá-lo
+			// no bucket é servir o que a barreira não olhou. Sai junto com o pedido.
+			deletions.request(newId("media_deletion_job"), asset.id(), null, asset.ownerId(), clock.instant());
+			LOG.info("media_pages_deferred mediaId={} render={} store={} remocao=pedida", asset.id(),
+				render != null, store != null);
 			return;
 		}
 		List<byte[]> rendered;
@@ -273,19 +279,36 @@ public class MediaPageRenderService {
 		}
 		catch (PageRenderException | IOException | RuntimeException failure) {
 			// Folha desenhada nesta tentativa nunca foi conferida: sai junto com o pedido, para nenhuma
-			// parte do arquivo barrado ficar no ar.
+			// parte do arquivo barrado ficar no ar. Documento sem página não é liberável, então sai
+			// também — a análise da leva só começa depois de o render terminar.
 			jobs.save(withoutPages(currentJob(asset)).failed(errorOf(failure), clock.instant()));
+			deletions.request(newId("media_deletion_job"), asset.id(), null, asset.ownerId(), clock.instant());
 			LOG.warn("media_pages_render_failed mediaId={} motivo={}", asset.id(), errorOf(failure));
 			return;
 		}
 		if (rendered.isEmpty()) {
 			jobs.save(withoutPages(currentJob(asset)).failed("pdf sem pagina", clock.instant()));
+			// Sem folha não há o que moderar: documento sem veredito possível sai do bucket.
+			deletions.request(newId("media_deletion_job"), asset.id(), null, asset.ownerId(), clock.instant());
 			return;
 		}
 		List<byte[]> checked = rendered.subList(0, Math.min(rendered.size(), maxPages));
-		for (byte[] page : checked) {
-			// A página é conferida ANTES de existir no bucket: o que não passa não chega ao storage.
-			moderation.verifyBeforeStorage(page, PAGE_MIME);
+		Optional<MediaRenderJob> previous = jobs.find(asset.id());
+		try {
+			for (byte[] page : checked) {
+				// A página é conferida ANTES de existir no bucket: o que não passa não chega ao storage.
+				moderation.verifyBeforeStorage(page, PAGE_MIME);
+			}
+		}
+		catch (RuntimeException barrada) {
+			// Folha recusada: nenhum desenho desta tentativa é gravado, mas as folhas da anterior que
+			// ficaram no ar continuam lá — elas saem, senão a página barrada reaparece. O documento
+			// sem página nunca é liberável, então ele sai também.
+			jobs.save(withoutPages(currentJob(asset)).failed(errorOf(barrada), clock.instant()));
+			withdrawPages(previous.get().pageKeyList(), clock.instant());
+			deletions.request(newId("media_deletion_job"), asset.id(), null, asset.ownerId(), clock.instant());
+			LOG.warn("media_pages_blocked mediaId={} motivo={}", asset.id(), errorOf(barrada));
+			return;
 		}
 		// Tentativa anterior: as folhas que ficaram no ar nunca foram olhadas, e a barreira precisa ver o
 		// documento inteiro. Só depois da conferência elas são disputadas — render que não passa não
@@ -306,20 +329,24 @@ public class MediaPageRenderService {
 		jobs.save(currentJob(asset).rendered(written, clock.instant()));
 		LOG.info("media_pages_rendered mediaId={} paginas={}", asset.id(), written.size());
 		// As folhas vão à análise: um desenho interrompido no meio deixa página no ar, e ela precisa
-		// ser olhada do mesmo jeito.
-		pages.checkSoon(asset.id());
+		// ser olhada do mesmo jeito. Documento já decidido não volta: a folha atrasada sai na gravação.
+		if (!pages.settledSince(clock.instant().minus(RECENT_DECISION_WINDOW)).contains(asset.id())) {
+			pages.checkSoon(asset.id());
+		}
 	}
 
 	/**
 	 * Grava cada página renderizada e a registra no pedido de render. Se a gravação falhar no meio,
-	 * {@link #withdrawWritten(MediaAsset)} agenda a remoção das folhas parciais já gravadas.
+	 * {@link #withdrawWritten(MediaAsset)} agenda a remoção das folhas parciais já gravadas. Folha de
+	 * documento em análise NÃO entra no worker de remoção — ele apagaria a página que ainda vai ser
+	 * olhada; folha de documento já decidido entra, junto com o documento.
 	 */
-	private List<String> writePages(MediaAsset pdf, MediaObjectStore store, List<byte[]> rendered) {
+	private List<String> writePages(MediaAsset pdf, MediaObjectStore store, List<byte[]> checked) {
 		String pageBatchId = "media_" + UUID.randomUUID().toString().replace("-", "");
 		Instant now = clock.instant();
 		List<String> written = new ArrayList<>();
-		for (int page = 1; page <= rendered.size(); page++) {
-			byte[] png = rendered.get(page - 1);
+		for (int page = 1; page <= checked.size(); page++) {
+			byte[] png = checked.get(page - 1);
 			String mediaId = newId("media");
 			String objectKey = PAGES_PREFIX + pageBatchId + "/pagina-" + page + ".png";
 			MediaAsset pageAsset = MediaAsset.pending(mediaId, pdf.ownerId(), pageName(pdf, page), PAGE_MIME,
@@ -334,12 +361,22 @@ public class MediaPageRenderService {
 					"Nao foi possivel preparar as paginas do arquivo agora.", failure);
 			}
 			written.add(objectKey);
+			boolean decided = pages.settledSince(now.minus(RECENT_DECISION_WINDOW)).contains(pdf.id());
 			// Asset e chave no pedido na mesma transação: o pedido é o que diz que a folha existe, e a
 			// varredura a achega pela chave. Uma não pode existir sem a outra.
 			transaction.executeWithoutResult(status -> {
 				assets.save(pageAsset);
+				// Documento já decidido não volta a ser analisado: a folha nova é removida na hora, e o
+				// documento sai junto — liberar depois de uma barreira põe de volta o que ela tirou.
+				if (decided) {
+					deletions.request(newId("media_deletion_job"), pageAsset.id(), null, pageAsset.ownerId(), now);
+					deletions.request(newId("media_deletion_job"), pdf.id(), null, pdf.ownerId(), now);
+				}
 				jobs.save(currentJob(pdf).withPages(written, clock.instant()));
 			});
+			if (decided) {
+				LOG.warn("media_pages_late_for_settled_document mediaId={} pagina={}", pdf.id(), pageAsset.id());
+			}
 		}
 		return written;
 	}
