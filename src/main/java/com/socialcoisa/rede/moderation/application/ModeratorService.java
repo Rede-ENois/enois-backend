@@ -249,27 +249,15 @@ public class ModeratorService {
 			return new PanelReportView(report.id(), report.targetType().name(), report.targetId(),
 				report.reason().name(), report.description(), report.createdAt().toString(),
 				review.reporter(), review.authorId(), review.author(), review.content(), punish, dismiss,
-				mine == null ? null : mine.vote().name(), voteQuorum);
+				mine == null ? null : mine.vote().name(), voteQuorum, voteBlockedReason(moderatorId, report, review));
 		}).filter(java.util.Objects::nonNull).toList();
 	}
 
 	@Transactional
 	public VoteResult vote(String reportId, String moderatorId, ModerationVoteType type, String note) {
-		if (type == null) {
-			throw new ApiException(400, "INVALID_VOTE", "Escolha punir ou descartar.");
-		}
 		Report report = reports.findById(reportId)
 			.orElseThrow(() -> new ApiException(404, "REPORT_NOT_FOUND", "Denúncia não encontrada."));
-		if (report.status() != ReportStatus.PENDING) {
-			throw new ApiException(409, "ALREADY_REVIEWED", "Esta denúncia já foi revisada.");
-		}
-		if (report.reporterId().equals(moderatorId)) {
-			throw new ApiException(403, "REPORT_IS_YOURS", "Você denunciou este conteúdo; outro moderador decide.");
-		}
-		String authorId = contentAuthors.authorOf(report).orElse(null);
-		if (moderatorId.equals(authorId)) {
-			throw new ApiException(403, "AUTHOR_CANNOT_VOTE", "Você é o autor do conteúdo denunciado.");
-		}
+		requireMayVote(moderatorId, type, report, contentAuthors.authorOf(report).orElse(null));
 
 		String cleanNote = trimOrNull(note);
 		ModerationVote existing = votes.findByReportAndModerator(reportId, moderatorId).orElse(null);
@@ -307,6 +295,36 @@ public class ModeratorService {
 
 		String status = reports.findById(reportId).map(r -> r.status().name()).orElse("PENDING");
 		return new VoteResult(punish, dismiss, saved.vote().name(), status, decision, message, voteQuorum);
+	}
+
+	/**
+	 * As regras do voto, num lugar só: o painel precisa delas ANTES do clique (para não oferecer
+	 * "Punir" a quem denunciou o conteúdo) e o voto precisa delas na hora de gravar.
+	 */
+	private void requireMayVote(String moderatorId, ModerationVoteType type, Report report, String authorId) {
+		if (type == null) {
+			throw new ApiException(400, "INVALID_VOTE", "Escolha punir ou descartar.");
+		}
+		if (report.status() != ReportStatus.PENDING) {
+			throw new ApiException(409, "ALREADY_REVIEWED", "Esta denúncia já foi revisada.");
+		}
+		if (report.reporterId().equals(moderatorId)) {
+			throw new ApiException(403, "REPORT_IS_YOURS", "Você denunciou este conteúdo; outro moderador decide.");
+		}
+		if (moderatorId.equals(authorId)) {
+			throw new ApiException(403, "AUTHOR_CANNOT_VOTE", "Você é o autor do conteúdo denunciado.");
+		}
+	}
+
+	/** Por que este moderador não vota nesta linha, ou `null` quando o voto está liberado. */
+	private String voteBlockedReason(String moderatorId, Report report, ModerationService.ReportReview review) {
+		if (report.reporterId().equals(moderatorId)) {
+			return "REPORT_IS_YOURS";
+		}
+		if (moderatorId.equals(review.authorId())) {
+			return "AUTHOR_CANNOT_VOTE";
+		}
+		return null;
 	}
 
 	/**
@@ -460,7 +478,8 @@ public class ModeratorService {
 
 	public record PanelReportView(String reportId, String targetType, String targetId, String reason,
 			String description, String createdAt, String reporter, String authorId, String author,
-			String content, int punishVotes, int dismissVotes, String myVote, int quorum) {
+			String content, int punishVotes, int dismissVotes, String myVote, int quorum,
+			String voteBlockedReason) {
 	}
 
 	public record VoteResult(int punishVotes, int dismissVotes, String myVote, String reportStatus,
