@@ -52,9 +52,6 @@ interface SpringDataCoinEntryRepository extends JpaRepository<CoinEntryJpaEntity
 	java.util.Optional<CoinEntryJpaEntity> findFirstByAccountIdAndRefIdAndKind(String accountId, String refId,
 		com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind);
 
-	java.util.Optional<CoinEntryJpaEntity> findFirstByAccountIdAndRefIdOrderByCreatedAtAscIdAsc(String accountId,
-		String refId);
-
 	java.util.Optional<CoinEntryJpaEntity> findFirstByAccountIdAndIdempotencyKey(String accountId, String idempotencyKey);
 
 	java.util.List<CoinEntryJpaEntity> findByRefIdAndKindOrderByCreatedAtAscIdAsc(String refId,

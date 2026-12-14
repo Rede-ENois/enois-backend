@@ -230,8 +230,8 @@ public class CoinDisputeService {
 	}
 
 	private DisputeInvestigationView.Transfer transfer(CoinDispute d) {
-		Optional<CoinEntry> out = ledger.findByAccountIdAndRefId(d.senderId(), d.entryRef())
-			.filter(e -> e.kind() == CoinEntry.Kind.TRANSFER_OUT);
+		Optional<CoinEntry> out = ledger.findByAccountIdAndRefIdAndKind(d.senderId(), d.entryRef(),
+			CoinEntry.Kind.TRANSFER_OUT);
 		Optional<CoinEntry> in = ledger.findByRefIdAndKind(d.entryRef(), CoinEntry.Kind.TRANSFER_IN);
 		List<CoinEntry> reversals = reversalEntries(d);
 		long feeReturned = reversals.stream().filter(r -> feeReturnRef(d).equals(r.refId()))
@@ -320,8 +320,7 @@ public class CoinDisputeService {
 	 * e o adaptador devolve UMA linha por ref (irrestrita) — por isso o tipo é conferido aqui.
 	 */
 	private CoinEntry originalTransfer(String senderId, String entryRef) {
-		return ledger.findByAccountIdAndRefId(senderId, entryRef)
-			.filter(e -> e.kind() == CoinEntry.Kind.TRANSFER_OUT)
+		return ledger.findByAccountIdAndRefIdAndKind(senderId, entryRef, CoinEntry.Kind.TRANSFER_OUT)
 			.orElseThrow(() -> new ApiException(404, "TRANSFER_NOT_FOUND",
 				"Transferência não encontrada nessa conta."));
 	}
