@@ -86,14 +86,26 @@ class TransferDedupeTests {
 	}
 
 	@Test
-	void emissorQueSaiuAntesDoLembreteEhOVerboDaEspecie() {
-		// Um envio que chegou ao ledger não passa pelo release (o `finally` só libera quem não
-		// commitou): quem sai antes o lembrete é o retry em andamento, e recomeçar é o certo.
+	void liberarUmPedidoJaCommitadoNaoDerrubaOLembrete() {
+		// O `release` só tira a reserva em andamento: um envio que chegou ao ledger continua
+		// deduplicado mesmo se o caminho de erro for executado depois.
 		assertThat(dedupe.claim(DE, PARA, VALOR, "jogo")).as("o envio reservou").isTrue();
+		dedupe.remember(DE, PARA, VALOR, "jogo", entrada("p2p_a"));
 
 		dedupe.release(DE, PARA, VALOR, "jogo");
 
-		assertThat(dedupe.recent(DE, PARA, VALOR, "jogo")).as("liberada, a chave está livre").isNull();
+		assertThat(dedupe.recent(DE, PARA, VALOR, "jogo")).as("envio já commitado continua deduplicado")
+			.isNotNull();
+	}
+
+	@Test
+	void reservaVencidaEhLiberada() {
+		assertThat(dedupe.claim(DE, PARA, VALOR, "jogo")).isTrue();
+		agora = agora.plus(Duration.ofSeconds(11));
+
+		dedupe.release(DE, PARA, VALOR, "jogo");
+
+		assertThat(dedupe.recent(DE, PARA, VALOR, "jogo")).isNull();
 	}
 
 	@Test
