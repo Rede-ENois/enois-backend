@@ -64,10 +64,11 @@ public interface CoinLedgerRepository {
 
 	boolean accountExistsForUser(String userId);
 
-	/** O lançamento de uma conta por refId (a contestação fala pelo ref da transferência). */
-	Optional<CoinEntry> findByAccountIdAndRefId(String accountId, String refId);
-
-	/** O lançamento da conta com este ref e ESTE tipo (a transferência tem OUT e FEE_OUT no mesmo ref). */
+	/**
+	 * O lançamento da conta com este ref e ESTE tipo. É a leitura certa quando o mesmo ref tem mais
+	 * de um lançamento na conta: a transferência com taxa grava TRANSFER_OUT e FEE_OUT no MESMO
+	 * created_at, e "o primeiro por created_at" devolve um dos dois conforme o desempate do banco.
+	 */
 	Optional<CoinEntry> findByAccountIdAndRefIdAndKind(String accountId, String refId,
 		com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind);
 

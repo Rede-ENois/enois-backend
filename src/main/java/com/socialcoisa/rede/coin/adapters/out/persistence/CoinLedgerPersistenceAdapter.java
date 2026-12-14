@@ -137,12 +137,6 @@ class CoinLedgerPersistenceAdapter implements CoinLedgerRepository {
 	}
 
 	@Override
-	public java.util.Optional<CoinEntry> findByAccountIdAndRefId(String accountId, String refId) {
-		return entries.findFirstByAccountIdAndRefIdOrderByCreatedAtAscIdAsc(accountId, refId)
-			.map(CoinEntryJpaEntity::toDomain);
-	}
-
-	@Override
 	public java.util.Optional<CoinEntry> findByAccountIdAndRefIdAndKind(String accountId, String refId,
 			com.socialcoisa.rede.coin.domain.CoinEntry.Kind kind) {
 		return entries.findFirstByAccountIdAndRefIdAndKind(accountId, refId, kind).map(CoinEntryJpaEntity::toDomain);
