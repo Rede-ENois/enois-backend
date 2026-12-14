@@ -68,10 +68,16 @@ public class MentorService {
 	private final CoinService coins;
 	private final MentoringRooms rooms;
 	private final CalendarSourceService calendar;
+	private final com.socialcoisa.rede.notifications.application.NotificationService notifications;
+	private final com.socialcoisa.rede.profile.application.port.out.UserProfileRepository profiles;
 	private final TransactionTemplate settlement;
 
 	public MentorService(MentorRepository repository, Clock clock, CoinService coins, MentoringRooms rooms,
-			CalendarSourceService calendar, PlatformTransactionManager transactionManager) {
+			CalendarSourceService calendar, PlatformTransactionManager transactionManager,
+			com.socialcoisa.rede.notifications.application.NotificationService notifications,
+			com.socialcoisa.rede.profile.application.port.out.UserProfileRepository profiles) {
+		this.notifications = notifications;
+		this.profiles = profiles;
 		this.repository = repository;
 		this.clock = clock;
 		this.coins = coins;
@@ -316,7 +322,42 @@ public class MentorService {
 		}
 		repository.saveSession(session);
 		syncCalendar(session, mentor, slot);
+		syncMentorAgenda(session, mentor, slot);
+		notifyMentor(session, mentor, menteeId, slot);
 		return session;
+	}
+
+	/**
+	 * A sessão também entra na agenda do MENTOR (chamado #1326: "não consigo verificar quem agendou
+	 * uma mentoria com ela"). A agenda dele é o que mostra quem marcou, com o recado — o mesmo
+	 * registro que o mentorado recebe em {@link #syncCalendar}.
+	 */
+	private void syncMentorAgenda(MentorSession session, Mentor mentor, MentorSlot slot) {
+		if (slot.startsAt() == null || slot.endsAt() == null) {
+			return;
+		}
+		calendar.upsert(new CalendarSourceService.UpsertInput(mentor.userId(), CALENDAR_SOURCE,
+			session.id() + ":mentor", CalendarScope.PROFESSIONAL, CalendarKind.MENTORING, agendaTitle(mentor),
+			session.message(), slot.startsAt(), slot.endsAt(), AGENDA_ZONE.getId()));
+	}
+
+	/**
+	 * Avisa o mentor de que alguém marcou (o push e o sino), com quem marcou e quando. É a mesma
+	 * leitura de nome que a agenda dele usa; sem perfil, o texto fica com o rótulo genérico.
+	 */
+	private void notifyMentor(MentorSession session, Mentor mentor, String menteeId, MentorSlot slot) {
+		String quem = profiles.findById(menteeId).map(profile -> profile.name()).orElse("Alguém");
+		String quando = slot.startsAt() == null ? ""
+			: java.time.format.DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
+				.withZone(AGENDA_ZONE).format(slot.startsAt());
+		String body = quando.isEmpty() ? session.message() == null ? "" : session.message()
+			: quando + (session.message() == null || session.message().isBlank() ? "" : " — " + session.message());
+		notifications.create(mentor.userId(), "MENTORING", menteeId,
+			quem + " agendou uma mentoria com você", body, "/mentoria", "Ver mentoria");
+	}
+
+	private String agendaTitle(Mentor mentor) {
+		return "Mentoria: " + String.join(", ", mentor.expertise());
 	}
 
 	/**
@@ -659,6 +700,10 @@ public class MentorService {
 		// Cancelar a sessão cancela o compromisso, não o apaga: a agenda de quem marcou continua
 		// mostrando que aquele horário foi cancelado.
 		calendar.cancel(cancelled.menteeId(), CALENDAR_SOURCE, cancelled.id());
+		// A agenda do mentor recebe o mesmo compromisso (chamado #1326): cancelar a sessão cancela as
+		// duas, senão o mentor fica com um horário livre que já não existe.
+		repository.findById(cancelled.mentorId()).ifPresent(dono ->
+			calendar.cancel(dono.userId(), CALENDAR_SOURCE, cancelled.id() + ":mentor"));
 		if (slot != null && !slot.available() && slot.startsAt() != null
 				&& slot.startsAt().isAfter(clock.instant())) {
 			repository.saveSlot(slot.release());
