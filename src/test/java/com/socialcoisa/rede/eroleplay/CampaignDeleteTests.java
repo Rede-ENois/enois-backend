@@ -177,6 +177,9 @@ class CampaignDeleteTests {
 		mockMvc.perform(get("/roleplay/campaigns/{id}/world", campaignId)
 				.header("X-Session-Token", master.token()))
 			.andExpect(status().isNotFound());
+		mockMvc.perform(get("/roleplay/campaigns/{id}/sheets/board", campaignId)
+				.header("X-Session-Token", master.token()))
+			.andExpect(status().isNotFound());
 		mockMvc.perform(delete("/roleplay/campaigns/{slug}", slug)
 				.header("X-Session-Token", master.token())
 				.header("Idempotency-Key", "exclui-denovo"))
