@@ -141,6 +141,8 @@ public class CampaignChatService {
 	}
 
 	private void requireParticipant(String campaignId, String userId) {
+		// Campanha excluida (#1338) e 404 antes de qualquer resposta: "nao e membro" mentiria.
+		campaigns.requireCapability(campaignId, userId, CampaignCapability.VIEW_CAMPAIGN);
 		if (campaigns.roleOf(campaignId, userId) == null) {
 			throw new ApiException(403, "CAMPAIGN_NOT_A_MEMBER",
 				"So quem participa da campanha le o chat dela.");

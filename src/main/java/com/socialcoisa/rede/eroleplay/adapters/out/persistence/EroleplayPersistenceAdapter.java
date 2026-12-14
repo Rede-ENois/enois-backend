@@ -162,6 +162,24 @@ class EroleplayPersistenceAdapter implements EroleplayRepository {
 	}
 
 	@Override
+	public void deleteCampaign(String campaignId) {
+		tableTokens.deleteByCampaignId(campaignId);
+		tableStates.deleteByCampaignId(campaignId);
+		seats.deleteByCampaignTables(campaignId);
+		tables.deleteByCampaignId(campaignId);
+		rollRequests.deleteByCampaignId(campaignId);
+		rolls.deleteByCampaignId(campaignId);
+		messages.deleteByCampaignId(campaignId);
+		worldEntries.deleteByCampaignId(campaignId);
+		sheets.deleteByCampaignId(campaignId);
+		templates.deleteByCampaignId(campaignId);
+		librarySheets.deleteByCampaignId(campaignId);
+		requests.deleteByCampaignId(campaignId);
+		members.deleteByCampaignId(campaignId);
+		campaigns.deleteById(campaignId);
+	}
+
+	@Override
 	public void adjustMemberCount(String campaignId, int delta) {
 		campaigns.adjustMemberCount(campaignId, delta);
 	}

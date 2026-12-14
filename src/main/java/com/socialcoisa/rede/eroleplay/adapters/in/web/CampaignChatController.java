@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.eroleplay.adapters.in.web;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -21,6 +22,8 @@ import com.socialcoisa.rede.eroleplay.domain.CampaignMessage;
 import com.socialcoisa.rede.eroleplay.domain.ChatChannel;
 import com.socialcoisa.rede.idempotency.application.CommandResponse;
 import com.socialcoisa.rede.idempotency.application.IdempotencyApplicationService;
+import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
+import com.socialcoisa.rede.profile.domain.UserProfile;
 import com.socialcoisa.rede.messaging.adapters.in.web.MessageStreamHub;
 import com.socialcoisa.rede.shared.web.ApiException;
 import com.socialcoisa.rede.shared.web.CurrentUser;
@@ -42,13 +45,16 @@ class CampaignChatController {
 	private final CurrentUserResolver currentUserResolver;
 	private final IdempotencyApplicationService idempotency;
 	private final MessageStreamHub streamHub;
+	private final UserProfileRepository profiles;
 
 	CampaignChatController(CampaignChatService chat, CurrentUserResolver currentUserResolver,
-			IdempotencyApplicationService idempotency, MessageStreamHub streamHub) {
+			IdempotencyApplicationService idempotency, MessageStreamHub streamHub,
+			UserProfileRepository profiles) {
 		this.chat = chat;
 		this.currentUserResolver = currentUserResolver;
 		this.idempotency = idempotency;
 		this.streamHub = streamHub;
+		this.profiles = profiles;
 	}
 
 	/** Publica no canal. {@code recipientId} só existe no aparte privado. */
@@ -63,7 +69,8 @@ class CampaignChatController {
 			"content", nullSafe(request.content())));
 		return idempotency.execute(user.id(), "POST", "/api/roleplay/campaigns/{campaignId}/chat",
 			idempotencyKey, hash, () -> new CommandResponse(201,
-				view(chat.post(campaignId, channel, user.id().value(), request.recipientId(), request.content()))));
+				view(chat.post(campaignId, channel, user.id().value(), request.recipientId(), request.content()),
+					profiles.findById(user.id().value()).orElse(null))));
 	}
 
 	/** O histórico do canal, já no recorte de quem pede. */
@@ -72,9 +79,7 @@ class CampaignChatController {
 			@PathVariable String campaignId,
 			@RequestParam(name = "channel", defaultValue = "IC") String channel) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		return chat.history(campaignId, requireChannel(channel), user.id().value()).stream()
-			.map(CampaignChatController::view)
-			.toList();
+		return views(chat.history(campaignId, requireChannel(channel), user.id().value()));
 	}
 
 	/** As mensagens fixadas da campanha, no recorte de quem pede. */
@@ -82,9 +87,7 @@ class CampaignChatController {
 	List<MessageView> pinned(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String campaignId) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		return chat.pinned(campaignId, user.id().value()).stream()
-			.map(CampaignChatController::view)
-			.toList();
+		return views(chat.pinned(campaignId, user.id().value()));
 	}
 
 	/** Uma mensagem, no recorte de quem pede (404 quando não é dele). */
@@ -92,7 +95,7 @@ class CampaignChatController {
 	MessageView one(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String campaignId, @PathVariable String messageId) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		return view(chat.read(campaignId, messageId, user.id().value()));
+		return views(List.of(chat.read(campaignId, messageId, user.id().value()))).get(0);
 	}
 
 	/** Fixa: só o mestre. */
@@ -105,7 +108,7 @@ class CampaignChatController {
 			messageId));
 		return idempotency.execute(user.id(), "POST", "/api/roleplay/campaigns/{campaignId}/chat/{messageId}/pin",
 			idempotencyKey, hash, () -> new CommandResponse(200,
-				view(chat.pin(campaignId, messageId, user.id().value()))));
+				views(List.of(chat.pin(campaignId, messageId, user.id().value()))).get(0)));
 	}
 
 	/** Desfixa: só o mestre. */
@@ -118,7 +121,7 @@ class CampaignChatController {
 			messageId));
 		return idempotency.execute(user.id(), "POST", "/api/roleplay/campaigns/{campaignId}/chat/{messageId}/unpin",
 			idempotencyKey, hash, () -> new CommandResponse(200,
-				view(chat.unpin(campaignId, messageId, user.id().value()))));
+				views(List.of(chat.unpin(campaignId, messageId, user.id().value()))).get(0)));
 	}
 
 	/**
@@ -151,10 +154,25 @@ class CampaignChatController {
 		return value == null ? "" : value;
 	}
 
-	static MessageView view(CampaignMessage message) {
+	/**
+	 * O nome de quem falou vai junto: a cena rola na mesa e o chat nao pode dizer so "um id qualquer" —
+	 * o painel mostra o nome do autor (chamado #1338). Lido em lote: uma consulta por pagina, nao por
+	 * mensagem. Perfil que sumiu nao derruba o historico, so fica sem nome.
+	 */
+	private List<MessageView> views(List<CampaignMessage> messages) {
+		if (messages.isEmpty()) {
+			return List.of();
+		}
+		Map<String, UserProfile> byId = new HashMap<>();
+		profiles.findAllByIds(messages.stream().map(CampaignMessage::authorId).distinct().toList())
+			.forEach(profile -> byId.put(profile.id(), profile));
+		return messages.stream().map(message -> view(message, byId.get(message.authorId()))).toList();
+	}
+
+	private static MessageView view(CampaignMessage message, UserProfile author) {
 		return new MessageView(message.id(), message.campaignId(), message.channel().wire(), message.authorId(),
-			message.recipientId(), message.content(), message.isPinned(), message.pinnedBy(), message.pinnedAt(),
-			message.createdAt());
+			author == null ? null : author.displayName(), message.recipientId(), message.content(), message.isPinned(),
+			message.pinnedBy(), message.pinnedAt(), message.createdAt());
 	}
 
 	private static PresenceView presenceView(CampaignMember member) {
@@ -164,8 +182,8 @@ class CampaignChatController {
 	record PostInput(String channel, String recipientId, String content) {
 	}
 
-	record MessageView(String id, String campaignId, String channel, String authorId, String recipientId,
-			String content, boolean pinned, String pinnedBy, Instant pinnedAt, Instant createdAt) {
+	record MessageView(String id, String campaignId, String channel, String authorId, String authorName,
+			String recipientId, String content, boolean pinned, String pinnedBy, Instant pinnedAt, Instant createdAt) {
 	}
 
 	record PresenceView(String userId, String role, Instant joinedAt) {
