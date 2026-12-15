@@ -50,6 +50,10 @@ class IdentityRateLimitTests {
 		registry.add("rede.security.rate-limit.signup.window-minutes", () -> 5);
 		registry.add("rede.security.rate-limit.refresh.limit", () -> 2);
 		registry.add("rede.security.rate-limit.refresh.window-minutes", () -> 5);
+		registry.add("rede.security.rate-limit.password.limit", () -> 3);
+		registry.add("rede.security.rate-limit.password.window-minutes", () -> 5);
+		registry.add("rede.security.rate-limit.password-reset-request.limit", () -> 4);
+		registry.add("rede.security.rate-limit.password-reset-request.window-minutes", () -> 5);
 	}
 
 	@Test
@@ -108,6 +112,43 @@ class IdentityRateLimitTests {
 		refresh(ip).andExpect(status().isTooManyRequests());
 		// Exhausting refresh does not consume the login bucket of the same address.
 		login(ip).andExpect(status().isUnauthorized());
+	}
+
+	/**
+	 * Quem errou a senha até o teto ao entrar não perde o direito de pedir o link: o pedido de
+	 * redefinição tem balde próprio. Antes os dois dividiam {@code password}, e o e-mail de reset
+	 * nunca saía para quem mais precisava dele — a rota respondia 202 neutro e a falha sumia.
+	 */
+	@Test
+	void forgotPasswordIsNotStarvedByFailedLogins() throws Exception {
+		String ip = "203.0.113.80";
+		for (int i = 0; i < 3; i++) {
+			login(ip).andExpect(status().isUnauthorized());
+		}
+		login(ip).andExpect(status().isTooManyRequests());
+
+		// O balde de senha está cheio; o de redefinição, intocado.
+		forgot(ip).andExpect(status().isAccepted());
+		forgot(ip).andExpect(status().isAccepted());
+	}
+
+	@Test
+	void forgotPasswordHasItsOwnLimit() throws Exception {
+		String ip = "203.0.113.81";
+		for (int i = 0; i < 4; i++) {
+			forgot(ip).andExpect(status().isAccepted());
+		}
+		forgot(ip).andExpect(status().isTooManyRequests());
+		// Esgotar o balde de redefinição não consome o de entrada da mesma origem.
+		login(ip).andExpect(status().isUnauthorized());
+	}
+
+	private org.springframework.test.web.servlet.ResultActions forgot(String ip) throws Exception {
+		return mockMvc.perform(post("/auth/password/forgot")
+			.contentType(MediaType.APPLICATION_JSON)
+			.header("X-Forwarded-For", ip)
+			.header("Idempotency-Key", "forgot-ratelimit-" + Math.random())
+			.content(objectMapper.writeValueAsString(Map.of("email", "ninguem@exemplo.com"))));
 	}
 
 	private org.springframework.test.web.servlet.ResultActions refresh(String ip) throws Exception {

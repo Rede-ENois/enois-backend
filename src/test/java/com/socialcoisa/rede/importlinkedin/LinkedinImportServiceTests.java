@@ -297,10 +297,6 @@ class LinkedinImportServiceTests {
 		assertThat(preview.profile().summary()).contains("Gosto de café");
 	}
 
-	static MockMultipartFile highRatioZip(String prefix, String suffix, int count, int size) {
-		return zipOf(prefix, suffix, count, new byte[size]);
-	}
-
 	/** ZIP with the given entries, in order. */
 	static MockMultipartFile namedZip(Map<String, byte[]> entries) {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -378,9 +374,83 @@ class LinkedinImportServiceTests {
 			.isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code()).isEqualTo("IMPORT_TOO_LARGE"));
 	}
 
+	/** Cópia de CSV usado que o parser realmente lê (Positions.csv vira a lista de experiências). */
+	private static final byte[] POSITIONS = "Company Name,Title,Started On\nAcme,Engenheira,Jan 2020\n"
+		.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+	/** O mesmo CSV usado em pastas diferentes: cada cópia é inflada e conta. */
+	private static Map<String, byte[]> usedCsvCopies(int copies, String... extraUnused) {
+		var entries = new java.util.LinkedHashMap<String, byte[]>();
+		for (int i = 0; i < copies; i++) {
+			entries.put("Basic_LinkedInDataExport/parte" + i + "/Positions.csv", POSITIONS);
+		}
+		for (String name : extraUnused) {
+			entries.put(name, new byte[1024]);
+		}
+		return entries;
+	}
+
 	@Test
-	void rejectsTooManyEntries() {
-		assertTooLarge(highRatioZip("Entry", ".csv", 51, 1));
+	void rejectsTooManyUsedCsvs() {
+		// 51 cópias de CSVs usados: conta antes do dedupe, então cada uma incrementa o teto (MAX_ENTRIES = 50).
+		assertTooLarge(namedZip(usedCsvCopies(51)));
+	}
+
+	@Test
+	void acceptsExactlyTheUsedCsvCap() {
+		// A borda do teto: 50 cópias usadas passam (um `>=` no lugar de `>` recusaria este arquivo).
+		var preview = service.parse(namedZip(usedCsvCopies(50)));
+
+		assertThat(preview).isNotNull();
+	}
+
+	@Test
+	void unusedEntriesDoNotCountAgainstTheEntryCap() {
+		// O export completo do LinkedIn traz dezenas de arquivos que o importer nem abre há décadas
+		// (fotos, mensagens, convites…): contá-los recusava o arquivo real com IMPORT_TOO_LARGE.
+		var entries = new java.util.LinkedHashMap<String, byte[]>();
+		for (String foto : manyUnused(60)) {
+			entries.put(foto, new byte[1024]);
+		}
+		entries.put("Basic_LinkedInDataExport/Positions.csv", POSITIONS);
+
+		var preview = service.parse(namedZip(entries));
+
+		assertThat(preview.experiences()).hasSize(1);
+	}
+
+	@Test
+	void unusedEntriesDoNotCountEvenWhenTheyTowerOverTheCap() {
+		// O caso medido no relato: o teto antigo (zip.size() > 50) recusaria este arquivo; o teto
+		// sobre o que é inflado aceita 1 CSV usado ao lado de 61 entradas que nunca são abertas.
+		var entries = new java.util.LinkedHashMap<String, byte[]>();
+		for (String foto : manyUnused(61)) {
+			entries.put(foto, new byte[1024]);
+		}
+		entries.put("Basic_LinkedInDataExport/Positions.csv", POSITIONS);
+
+		var preview = service.parse(namedZip(entries));
+
+		assertThat(preview.experiences()).hasSize(1);
+		assertThat(preview.experiences().get(0).company()).isEqualTo("Acme");
+	}
+
+	private static String[] manyUnused(int count) {
+		String[] names = new String[count];
+		for (int i = 0; i < count; i++) {
+			names[i] = "Basic_LinkedInDataExport/Rich_Media/foto" + i + ".jpg";
+		}
+		return names;
+	}
+
+	@Test
+	void rejectsCorruptedZipAsInvalidFile() {
+		var corrupted = new MockMultipartFile("file", "linkedin.zip", "application/zip", new byte[] { 1, 2, 3 });
+		assertThatThrownBy(() -> service.parse(corrupted))
+			.isInstanceOfSatisfying(ApiException.class, error -> {
+				assertThat(error.status()).isEqualTo(400);
+				assertThat(error.code()).isEqualTo("INVALID_FILE");
+			});
 	}
 
 	@Test

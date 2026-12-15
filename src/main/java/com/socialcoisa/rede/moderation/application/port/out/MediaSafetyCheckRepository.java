@@ -3,6 +3,7 @@ package com.socialcoisa.rede.moderation.application.port.out;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import com.socialcoisa.rede.moderation.domain.MediaSafetyCheck;
 
@@ -31,4 +32,11 @@ public interface MediaSafetyCheckRepository {
 
 	/** Mídias já barradas, para o painel acompanhar o que a automação derrubou. */
 	List<MediaSafetyCheck> findViolationsSince(Instant since, int limit);
+
+	/**
+	 * Documentos cuja peça foi decidida desde {@code notBefore} e que estão SEM folha esperando
+	 * veredito. O que sai de uma leva não volta à próxima por render atrasado: a barreira já fechou o
+	 * documento, e a página que o render gravar depois é removida em vez de reabri-lo.
+	 */
+	Set<String> settledDocumentIdsSince(Instant notBefore);
 }

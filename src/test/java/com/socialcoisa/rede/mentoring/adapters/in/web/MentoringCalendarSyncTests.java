@@ -71,8 +71,14 @@ class MentoringCalendarSyncTests {
 		assertThat(agenda.get(0).get("entry").get("sourceType").asText()).isEqualTo("MENTORING");
 		assertThat(agenda.get(0).get("owner").asBoolean()).isTrue();
 
-		// O mentor não ganha o compromisso na agenda dele: quem organiza é quem vai comparecer.
-		assertThat(agenda(owner).size()).isZero();
+		// O mentor TAMBÉM ganha o compromisso na agenda dele (chamado #1326: "não consigo verificar
+		// quem agendou"): o organizador continua sendo o mentorado, e a agenda do mentor mostra o
+		// mesmo horário com o recado de quem marcou.
+		JsonNode mentorAgenda = agenda(owner);
+		assertThat(mentorAgenda.size()).isEqualTo(1);
+		assertThat(mentorAgenda.get(0).get("entry").get("sourceType").asText()).isEqualTo("MENTORING");
+		assertThat(mentorAgenda.get(0).get("entry").get("id").asText()).isNotEqualTo(entry.id());
+		assertThat(mentorAgenda.get(0).get("entry").get("description").asText()).isEqualTo("Quero aprender Spring");
 	}
 
 	@Test

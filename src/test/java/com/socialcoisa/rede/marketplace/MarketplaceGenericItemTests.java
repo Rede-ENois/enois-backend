@@ -103,6 +103,18 @@ class MarketplaceGenericItemTests {
 			.andReturn().getResponse().getContentAsString();
 		assertThat(purchases).contains("TEMPLATE").contains("Template de apresentação");
 
+		// Chamado #1336: o próprio vendedor abre o item que publicou, sem comprar.
+		mockMvc.perform(get("/marketplace/items/" + listingId + "/content")
+				.header("X-Session-Token", seller.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.kind").value("TEMPLATE"))
+			.andExpect(jsonPath("$.content").value(html));
+		// E ninguém mais abre pelo caminho do dono.
+		mockMvc.perform(get("/marketplace/items/" + listingId + "/content")
+				.header("X-Session-Token", stranger.token()))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("NOT_THE_OWNER"));
+
 		mockMvc.perform(post("/marketplace/purchases/" + purchaseId + "/refund")
 				.header("Idempotency-Key", java.util.UUID.randomUUID().toString())
 				.header("X-Session-Token", buyer.token()))

@@ -85,8 +85,11 @@ class FeeFlowTests {
 		jdbc.update("delete from coin_fee_franchise where payer_id in (select account_id from coin_entries "
 			+ "where kind = 'FEE_OUT')");
 		jdbc.update("delete from coin_entries where kind in ('FEE_OUT', 'FEE_IN') and ref_id like 'p2p_%'");
-		jdbc.update("delete from coin_entries where kind in ('REVERSAL_OUT', 'REVERSAL_IN') and ref_id like "
-			+ "'contestacao:%' or ref_id like 'p2p_%'");
+		// Reversões desta classe: o estorno referencia a transferência original (`p2p_…`). O `or`
+		// tem de ficar DENTRO dos parênteses: solto, ele apagava as reversões de qualquer outra
+		// classe que divide esta base H2.
+		jdbc.update("delete from coin_entries where kind in ('REVERSAL_OUT', 'REVERSAL_IN') and (ref_id like "
+			+ "'p2p^_%' escape '^' or ref_id like 'contestacao:%')");
 		jdbc.update("update coin_accounts set balance = coalesce((select sum(e.amount) from coin_entries e "
 			+ "where e.account_id = coin_accounts.account_id), 0), version = version + 1");
 	}
@@ -369,6 +372,23 @@ class FeeFlowTests {
 			.andExpect(status().isOk());
 		assertThat(saldo(victima.userId())).as("valor e taxa de volta").isEqualTo(antes);
 		assertThat(coins.supply().coerente()).isTrue();
+
+		// A taxa pode ficar com created_at até 1 µs ANTES da transferência (o MySQL trunca o
+		// Instant no DATETIME). Ler "o primeiro lançamento do ref" devolvia o FEE_OUT e a
+		// contestação respondia TRANSFER_NOT_FOUND: a leitura tem de ser pelo tipo.
+		var outra = carteira("fee_contesta_outra", 1_000);
+		var outro = enviar(outra, "fee-contesta-golpista", 400_000, "outro envio", null);
+		String outroRef = outro.get("refId").asText();
+		jdbc.update("update coin_entries set created_at = dateadd('MICROSECOND', -1, created_at) "
+			+ "where account_id = ? and ref_id = ? and kind = 'FEE_OUT'", outra.userId(), outroRef);
+		assertThat(jdbc.queryForObject("select count(*) from coin_entries where account_id = ? and ref_id = ? "
+			+ "and kind = 'FEE_OUT'", Integer.class, outra.userId(), outroRef)).as("o outro envio tem taxa")
+			.isEqualTo(1);
+		mockMvc.perform(post("/carteira/transacoes/" + outroRef + "/contestar")
+				.header("X-Session-Token", outra.token()).contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("reason", "golpe",
+					"description", "Paguei e nunca recebi o jogo combinado."))))
+			.andExpect(status().isOk());
 	}
 
 	// ------------------------------------------------------------------------------------------

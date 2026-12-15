@@ -90,6 +90,16 @@ class MarketplaceController {
 			"content", purchased.content() == null ? "" : purchased.content());
 	}
 
+	/** Conteúdo de um anúncio para quem o publicou: o vendedor abre o próprio item sem comprar (#1336). */
+	@GetMapping("/marketplace/items/{listingId}/content")
+	Map<String, Object> ownContent(@PathVariable String listingId,
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		var own = marketplace.contentForOwner(listingId, user.id().value());
+		return Map.of("kind", own.kind().name(), "title", own.title(), "itemId", own.itemId(),
+			"content", own.content() == null ? "" : own.content());
+	}
+
 	@GetMapping("/marketplace/mine")
 	List<ListingView> mine(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);

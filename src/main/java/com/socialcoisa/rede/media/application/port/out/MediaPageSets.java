@@ -22,6 +22,20 @@ public interface MediaPageSets {
 	/** A mídia ainda está na fila: pedida por {@code checkSoon} e não analisada. */
 	boolean waiting(String mediaId);
 
+	/**
+	 * O render da mídia ainda está gravando: nada mais vai chegar para ela. Falso é amostra, não
+	 * garantia — o render pode começar entre a leitura do pedido e a pergunta. Serve para não mandar
+	 * analisar a passada seguinte.
+	 */
+	boolean renderInProgress(String mediaId);
+
+	/**
+	 * Mídias desta leva que alguma análise encerrada já decidiu. Vazio é amostra, não garantia: um
+	 * render tardio pode pôr página nova e a próxima leva a pega. Serve para não reabrir, com render
+	 * atrasado, um veredito que uma barreira já fechou.
+	 */
+	Set<String> settledSince(java.time.Instant notBefore);
+
 	/** Tudo o que está na fila agora: o mesmo que {@link #waiting} para cada id, lido de uma vez. */
 	Set<String> waitingNow();
 
@@ -29,8 +43,14 @@ public interface MediaPageSets {
 	 * Manda analisar agora o que foi pedido por {@code checkSoon}. Chamado fora da transação do
 	 * render: cada página custa um download e uma chamada de modelo. Devolve quantas mídias foram
 	 * barradas nesta passada — a barreira pode cair aqui, antes de a varredura olhar o lote.
+	 *
+	 * <p>Quem já foi decidido desde {@code levaIniciadaEm} fica fora: render atrasado não reabre o
+	 * documento. Pedido gravando sai da fila depois desta chamada — fazer a leva esperar o render
+	 * custaria a documentos alheios a passada inteira, e o fim do desenho reposiciona o documento
+	 * para a próxima. A decisão é reconferida logo antes de olhar, para o render que chega entre a
+	 * filtragem e a checagem: a página dele é removida em vez de reabrir o documento.</p>
 	 */
-	int analyseQueued();
+	int analyseQueued(java.time.Instant levaIniciadaEm);
 
 	/**
 	 * Ids das páginas desta mídia que ainda não têm veredito. Vazio quando não falta nada. Para mídia

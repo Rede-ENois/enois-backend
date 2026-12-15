@@ -25,16 +25,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.mockito.Mock;
-import org.junit.jupiter.api.Tag;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 /**
  * O H2 dos testes tem DDL transacional, entao nunca deixa uma migracao marcada como FAILED (o caso
  * do MariaDB de producao). Por isso a decisao de reparar e testada com o Flyway mockado.
+ *
+ * <p>Fora dos criticos: o estado FAILED aqui e fabricado, e o "17 - support and terms" aparecia no log
+ * como se uma migracao real tivesse falhado. A suite completa continua rodando o teste.</p>
  */
 @ExtendWith(MockitoExtension.class)
-
-@Tag("critico")
 class FlywayMigrationConfigTests {
 
 	private static final Pattern VERSIONED_MIGRATION = Pattern.compile("^V([0-9]+(?:\\.[0-9]+)?)__.+\\.sql$");

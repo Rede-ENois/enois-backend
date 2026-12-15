@@ -77,12 +77,21 @@ public class TransferDedupe {
 		return false;
 	}
 
-	/** Libera a reserva de um pedido que não chegou ao ledger (erro antes do commit). */
+	/**
+	 * Libera a reserva de um pedido que não chegou ao ledger (erro antes do commit).
+	 *
+	 * O {@code remove(chave, valor)} só apaga quando o valor é IGUAL: um {@code new Repetida(null,
+	 * null)} nunca é igual à reserva gravada (ela tem o instante de expiração), então a chave ficava
+	 * presa até a janela passar e o MESMO envio era recusado com 409 por 10 s por uma falha que já
+	 * tinha sido desfeita. Aqui a reserva em andamento é apagada de fato; uma entrada já commitada
+	 * (com a transferência) não é tocada.
+	 */
 	public void release(String fromAccountId, String toUserId, long amount, String message) {
 		if (janela.isZero()) {
 			return;
 		}
-		recentes.remove(key(fromAccountId, toUserId, amount, message), new Repetida(null, null));
+		recentes.computeIfPresent(key(fromAccountId, toUserId, amount, message),
+			(k, reserva) -> reserva.entry() == null ? null : reserva);
 	}
 
 	public void remember(String fromAccountId, String toUserId, long amount, String message, CoinEntry entry) {

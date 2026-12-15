@@ -46,6 +46,10 @@ class PasswordResetTokenJpaEntity {
 		return PasswordResetToken.restore(token, userId, expiresAt, usedAt, createdAt);
 	}
 
+	String userId() {
+		return userId;
+	}
+
 	void markUsed(Instant now) {
 		this.usedAt = now;
 	}

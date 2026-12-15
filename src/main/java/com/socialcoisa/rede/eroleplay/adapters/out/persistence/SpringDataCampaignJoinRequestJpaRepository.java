@@ -32,4 +32,9 @@ interface SpringDataCampaignJoinRequestJpaRepository
 	int markDecided(@Param("requestId") String requestId, @Param("status") CampaignJoinRequestStatus status,
 			@Param("actorId") String actorId, @Param("now") Instant now,
 			@Param("pending") CampaignJoinRequestStatus pending);
+
+	/** Purga da campanha excluida (#1338); ver CampaignService.delete. */
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("DELETE FROM CampaignJoinRequestJpaEntity e WHERE e.campaignId = :campaignId")
+	int deleteByCampaignId(@Param("campaignId") String campaignId);
 }

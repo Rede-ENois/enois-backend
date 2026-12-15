@@ -55,6 +55,12 @@ public class AuthService implements SignupUseCase, LoginUseCase, LogoutUseCase, 
 
 
 	private static final Duration RESET_TOKEN_TTL = Duration.ofHours(24);
+	/**
+	 * Quantos links de redefinição uma conta pode ter gravados ao mesmo tempo. Os pedidos repetidos
+	 * mandam um link cada (o antigo não é apagado no meio do caminho), e este teto evita que a
+	 * tabela cresça sem freio com quem clica "esqueci minha senha" em sequência.
+	 */
+	private static final int RESET_LINKS_PER_ACCOUNT = 5;
 
 	private static final int MAX_PASSWORD_LENGTH = 128;
 	private static final java.util.Set<String> COMMON_PASSWORDS = loadCommonPasswords();
@@ -401,20 +407,32 @@ public class AuthService implements SignupUseCase, LoginUseCase, LogoutUseCase, 
 		}
 		String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
 		userProfileRepository.findByEmail(normalizedEmail).ifPresent(profile -> {
-			// Per-account cap on top of the per-IP one: requests spread over many IPs cannot flood
-			// one inbox. Silent, so the response stays neutral.
-			if (!rateLimiter.tryAcquire(com.socialcoisa.rede.shared.security.IpRateLimiter.PASSWORD,
+			// Cota por conta além da por IP: pedidos espalhados por muitos IPs não inundam uma caixa.
+			// Fica no balde do próprio pedido de reset — no balde da senha, errar a senha ao entrar
+			// consumia a cota e o link parava de sair. Silenciosa: a resposta continua neutra.
+			if (!rateLimiter.tryAcquire(com.socialcoisa.rede.shared.security.IpRateLimiter.PASSWORD_RESET_REQUEST,
 					"account:" + profile.id())) {
 				LOG.warn("auth_reset_throttled userId={}", profile.id());
 				return;
 			}
 			String rawToken = newResetToken();
 			Instant now = clock.instant();
-			// So o hash vai para o banco; o token em claro existe apenas no e-mail.
-			passwordResetTokenRepository.deleteByUserId(profile.id());
+			// So o hash vai para o banco; o token em claro existe apenas no e-mail. O link ANTERIOR
+			// não é apagado no mesmo pedido: a página do link antigo continuava abrindo e morria
+			// só no clique, sem motivo aparente para quem já estava na tela. Cada pedido ganha o
+			// seu link e todos valem até expirar (24h) — trocar a senha é que invalida os demais.
+			// O teto por conta conta esses links, para não virarem lixo/lista de pedidos.
+			if (passwordResetTokenRepository.countByUserId(profile.id()) >= RESET_LINKS_PER_ACCOUNT) {
+				LOG.warn("auth_reset_throttled userId={} reason=links", profile.id());
+				return;
+			}
 			passwordResetTokenRepository.save(
 				PasswordResetToken.create(hashToken(rawToken), profile.id(), now.plus(RESET_TOKEN_TTL), now));
-			emailService.sendPasswordResetEmail(normalizedEmail, profile.name(), rawToken);
+			if (!emailService.sendPasswordResetEmail(normalizedEmail, profile.name(), rawToken)) {
+				// O envio falhou (SMTP): o token novo fica gravado, mas ninguém o recebeu. O motivo
+				// fica em email_log (FAILED) e aqui no log — a resposta ao pedido continua neutra.
+				LOG.warn("auth_reset_email_failed userId={}", profile.id());
+			}
 		});
 	}
 
@@ -439,6 +457,9 @@ public class AuthService implements SignupUseCase, LoginUseCase, LogoutUseCase, 
 		boolean wasExpired = credential.resetNeeded();
 		credentialRepository.save(credential.userId(), credential.email(), passwordHasher.hash(newPassword));
 		passwordResetTokenRepository.markUsed(tokenHash);
+		// Os demais links da conta morrem junto: o pedido que falhou não deixa um link esquecido
+		// valendo por 24h depois de a senha já ter sido trocada.
+		passwordResetTokenRepository.deleteOthersOf(tokenHash);
 		authSessionRepository.revokeAllByUser(resetToken.userId(), clock.instant());
 		if (wasExpired) {
 			UserProfile profile = userProfileRepository.findById(resetToken.userId())

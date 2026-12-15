@@ -91,8 +91,9 @@ public class CampaignService {
 	@Transactional
 	public Campaign update(String campaignId, String name, String description, String setting, String gameSystem,
 			GameSystemFamily systemFamily, CampaignVisibility visibility, String actorId) {
-		Campaign campaign = requireCampaign(campaignId);
-		require(roleOf(campaignId, actorId), CampaignCapability.MANAGE_CAMPAIGN);
+		// Pelo slug ou pelo id: a pagina da campanha so conhece o slug e a tela de edicao reusa ele.
+		Campaign campaign = resolve(campaignId);
+		require(roleOf(campaign.id(), actorId), CampaignCapability.MANAGE_CAMPAIGN);
 		String finalName = name == null ? null : name.trim();
 		if (finalName != null && finalName.isEmpty()) {
 			throw new ApiException(400, "INVALID_NAME", "Nome da campanha e obrigatorio.");
@@ -107,7 +108,7 @@ public class CampaignService {
 			nextSystem = system.id();
 			nextFamily = familyOf(system, systemFamily);
 			if (!system.id().equals(campaign.gameSystem())
-					&& (repository.existsSheetTemplate(campaignId) || repository.countSheets(campaignId) > 0)) {
+					&& (repository.existsSheetTemplate(campaign.id()) || repository.countSheets(campaign.id()) > 0)) {
 				throw new ApiException(409, "SHEET_SYSTEM_LOCKED",
 					"A campanha ja tem ficha montada. Remova o modelo antes de trocar o sistema de regras.");
 			}
@@ -115,7 +116,7 @@ public class CampaignService {
 		Campaign updated = campaign.update(finalName, trimToNull(description), trimToNull(setting), nextSystem,
 			nextFamily, visibility, clock.instant());
 		repository.saveCampaign(updated);
-		audits.updated(campaignId, actorId);
+		audits.updated(campaign.id(), actorId);
 		return updated;
 	}
 
@@ -283,6 +284,22 @@ public class CampaignService {
 		return repository.findRequestById(requestId).orElse(request);
 	}
 
+	/**
+	 * Exclui a campanha de vez (chamado #1338: "sem opção de editar ou excluir campanha"). Só o
+	 * mestre; campanha de OUTRA pessoa não some — e o que o mestre já apagou não aparece como
+	 * "existe": repetir a exclusão é 404, como para qualquer campanha que não está lá.
+	 *
+	 * <p>Diferente do arquivamento, o conteúdo vai embora (mesas, fichas, chat, atlas). O que fica
+	 * é a trilha de auditoria: ela é registro de quem fez o quê, não conteúdo da campanha.</p>
+	 */
+	@Transactional
+	public void delete(String slugOrId, String actorId) {
+		Campaign campaign = resolve(slugOrId);
+		require(roleOf(campaign.id(), actorId), CampaignCapability.MANAGE_CAMPAIGN);
+		audits.deleted(campaign.id(), actorId, campaign.status().name());
+		repository.deleteCampaign(campaign.id());
+	}
+
 	/** Arquiva a campanha: sai da descoberta, o conteúdo continua legível para quem participa. */
 	@Transactional
 	public Campaign archive(String campaignId, String actorId) {
@@ -415,9 +432,13 @@ public class CampaignService {
 	/**
 	 * Verifica uma capacidade na frente de quem vai usá-la fora daqui (o chat e os próximos
 	 * recursos de campanha perguntam pela matriz em vez de reimplementar a régua).
+	 *
+	 * <p>Campanha que não existe mais é 404: depois da exclusão (#1338) cada recurso dela daria
+	 * um 403 genérico de "sem permissão" para o próprio mestre, que não é o que aconteceu.</p>
 	 */
 	@Transactional(readOnly = true)
 	public void requireCapability(String campaignId, String userId, CampaignCapability capability) {
+		requireCampaign(campaignId);
 		require(roleOf(campaignId, userId), capability);
 	}
 

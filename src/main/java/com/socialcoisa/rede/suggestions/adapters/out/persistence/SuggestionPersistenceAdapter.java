@@ -70,7 +70,7 @@ class SuggestionPersistenceAdapter implements SuggestionRepository {
 
 	@Override
 	@Transactional
-	public boolean claimForPublishing(String id, String reviewedBy, Instant at) {
-		return repository.claimForPublishing(id, reviewedBy, at) == 1;
+	public boolean claimForPublishing(String id, String reviewedBy, Instant at, Instant handedOffAt) {
+		return repository.claimForPublishing(id, reviewedBy, at, handedOffAt) == 1;
 	}
 }

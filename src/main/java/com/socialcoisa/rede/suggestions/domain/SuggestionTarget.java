@@ -4,5 +4,15 @@ package com.socialcoisa.rede.suggestions.domain;
 public enum SuggestionTarget {
 	BACKEND,
 	FRONTEND,
-	DESIGN_SYSTEM
+	DESIGN_SYSTEM,
+	/** Suporte ao acesso (senha, e-mail, 2FA): o texto fica fora do repositório público. */
+	SUPPORT;
+
+	/**
+	 * Somente os destinos públicos publicam pela API (token de serviço). O suporte abre pela tela,
+	 * com o login do moderador: o texto nunca sai do repositório privado do time.
+	 */
+	public boolean publico() {
+		return this != SUPPORT;
+	}
 }

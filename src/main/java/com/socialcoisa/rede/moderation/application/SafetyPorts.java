@@ -3,6 +3,7 @@ package com.socialcoisa.rede.moderation.application;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.socialcoisa.rede.media.application.port.out.MediaPageCatalog.PageRef;
 import com.socialcoisa.rede.moderation.domain.MediaSafetyCheck;
@@ -98,5 +99,14 @@ public final class SafetyPorts {
 
 		/** Peças entregues ao classificador que não gravaram resultado (falha antes de decidir). */
 		List<String> findUncheckedPieces(int limit);
+
+		/**
+		 * Render do documento que ainda está gravando (pedido PENDING). O documento está na fila e nada
+		 * mais vai chegar para ele; analisar agora é trabalho que a próxima leva refaz.
+		 */
+		boolean renderInProgress(String mediaId);
+
+		/** Mídias que já têm peça decidida e estão sem folha esperando veredito. */
+		Set<String> settledSince(Instant notBefore);
 	}
 }

@@ -79,7 +79,13 @@ class RequestOriginFilter extends OncePerRequestFilter {
 			throws ServletException, IOException {
 		// Marked even when enforcement is off: filters that answer early reflect only these origins.
 		boolean credentialedBrowserOrigin = false;
+		// A mesma marca da credencial, mas pela lista que o portão consulta: onde o perfil aceita
+		// subdomínio de curinga, ele entra na lista de confiança e não na de credencial.
+		boolean adminCredentialedOrigin = false;
 		String browserOrigin = request.getHeader("Origin");
+		if (StringUtils.hasText(browserOrigin) && isTrusted(matchForm(browserOrigin))) {
+			adminCredentialedOrigin = true;
+		}
 		if (StringUtils.hasText(browserOrigin) && isCredentialed(matchForm(browserOrigin))) {
 			credentialedBrowserOrigin = true;
 			TrustedOriginCors.markTrusted(request, browserOrigin);
@@ -104,6 +110,16 @@ class RequestOriginFilter extends OncePerRequestFilter {
 		if ("OPTIONS".equalsIgnoreCase(method) && !optionsDoGatewayS3(request, path)) {
 			String preflightOrigin = request.getHeader("Origin");
 			if (StringUtils.hasText(preflightOrigin)) {
+				if (isAdminPath(request) && !adminCredentialedOrigin) {
+					// O front é cross-origin com cookie: `/admin` e `/moderação` só aceitam a origem
+					// que o portão aceita (a mesma lista, ver abaixo). Responder "pode" a qualquer
+					// outra origem trocava a recusa do portão por um erro de CORS no navegador, sem
+					// corpo e sem `x-request-id` — o painel de admin ficava com "NetworkError" em
+					// todas as abas. A lista de credencial serve só ao `Allow-Credentials`: onde o
+					// perfil aceita subdomínio de curinga, ele passaria no portão e aqui seria recusado.
+					denyAdminPreflight(response);
+					return;
+				}
 				setCors(response, preflightOrigin);
 				// O front chama a API cross-origin com o cookie de sessão: sem ecoar a credencial
 				// aqui o navegador descarta o preflight ("Allow-Credentials ... must be 'true'") e a
@@ -231,6 +247,18 @@ class RequestOriginFilter extends OncePerRequestFilter {
 	private static void setCors(HttpServletResponse response, String origin) {
 		response.setHeader("Access-Control-Allow-Origin", origin);
 		response.setHeader("Vary", "Origin");
+	}
+
+	/** Recusa explícita do preflight de admin/moderação fora da origem do app (ver o comentário acima). */
+	private static void denyAdminPreflight(HttpServletResponse response) throws IOException {
+		response.setStatus(403);
+		response.setHeader("Cache-Control", "no-store");
+		// Sem refletir a origem: o navegador lê isto como CORS negado, que é o que o portão diria
+		// para o GET/HEAD/escrita logo em seguida.
+		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+		response.setCharacterEncoding("UTF-8");
+		response.getWriter()
+			.write("{\"code\":\"ORIGIN_NOT_TRUSTED\",\"message\":\"Rotas de administracao e moderacao aceitam apenas a origem do frontend.\"}");
 	}
 
 	/**

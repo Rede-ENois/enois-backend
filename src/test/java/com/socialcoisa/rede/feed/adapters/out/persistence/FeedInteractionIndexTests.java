@@ -100,6 +100,33 @@ class FeedInteractionIndexTests {
 		assertThat(ids(vistos)).contains(reagido.value(), comentado.value()).doesNotContain(intacto.value());
 	}
 
+	/**
+	 * A consulta da aba INTERACTED roda de verdade (JPQL, nao dublada): post de COMUNIDADE em que
+	 * o leitor participou continua na aba, e o filtro de participacao do servico e que esconde o
+	 * de comunidade alheia. Antes da #1335 a consulta tinha {@code communityId IS NULL} e o ramo
+	 * do servico virava codigo morto — o post da propria comunidade sumia.
+	 */
+	@Test
+	void interactedTrazOPostDeComunidadeDeQueParticipaPelaConsultaReal() {
+		UserId leitor = new UserId("user_idx3_leitor_" + sufixo());
+		UserId autor = new UserId("user_idx3_autor_" + sufixo());
+		PostId daComunidade = new PostId("post_idx3_comunidade_" + sufixo());
+		PostId aberto = new PostId("post_idx3_aberto_" + sufixo());
+		Instant agora = Instant.now();
+		posts.save(Post.publish(daComunidade, autor, PostType.INSIGHT, "Da comunidade.", null, List.of(),
+			List.of(), "c_idx3_" + sufixo(), agora, null));
+		posts.save(Post.publish(aberto, autor, PostType.INSIGHT, "Aberto.", null, List.of(), List.of(), null,
+			agora, null));
+		transactions.executeWithoutResult(status -> interactions.addReaction(
+			"reaction_idx3_com_" + sufixo(), daComunidade, leitor, ReactionType.LIKE, agora));
+		transactions.executeWithoutResult(status -> interactions.addReaction(
+			"reaction_idx3_ab_" + sufixo(), aberto, leitor, ReactionType.LIKE, agora));
+
+		List<Post> vistos = posts.findActiveInteracted(leitor, Instant.now().plusSeconds(60), 50);
+
+		assertThat(ids(vistos)).contains(daComunidade.value(), aberto.value());
+	}
+
 	private void salvarPosts(UserId autor, PostId... ids) {
 		Instant agora = Instant.now();
 		for (PostId id : ids) {

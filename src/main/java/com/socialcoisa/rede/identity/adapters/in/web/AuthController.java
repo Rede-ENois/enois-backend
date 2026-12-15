@@ -554,6 +554,8 @@ class AuthController {
 		String hash = idempotency.hash("forgot:" + request.email().trim().toLowerCase(Locale.ROOT));
 		return idempotency.execute(scope, "POST", "/api/auth/password/forgot", idempotencyKey, hash,
 			() -> {
+				// A resposta é neutra mesmo quando o SMTP falha: dizer "não saiu" revelaria que a
+				// conta existe. O motivo fica em email_log (FAILED, com o erro do servidor).
 				requestPasswordResetUseCase.requestReset(request.email());
 				return new CommandResponse(202, Map.of("status", "RESET_REQUEST_ACCEPTED"));
 			});

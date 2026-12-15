@@ -4,8 +4,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -95,6 +97,21 @@ class JdbcMediaSafetyCheckAdapter implements MediaSafetyCheckRepository {
 		limit ?
 		""";
 
+	/**
+	 * Documento decidido e sem folha pendente: a leva seguinte não o reanalisa por render atrasado. A
+	 * folha espera veredito enquanto existe no ar e não tem linha SAFE no ledger.
+	 */
+	private static final String SETTLED = """
+		select distinct d.id
+		from media_assets d
+		join media_render_jobs r on r.media_id = d.id
+		where exists (select 1 from media_safety_checks c where c.checked_at >= ? and (c.media_id = d.id
+		        or exists (select 1 from media_assets f where f.id = c.media_id and r.page_keys like concat('%', f.object_key, '%'))))
+		and not exists (select 1 from media_assets f
+		        where r.page_keys like concat('%', f.object_key, '%') and f.deleted_at is null
+		          and not exists (select 1 from media_safety_checks c2 where c2.media_id = f.id and c2.verdict = 'SAFE'))
+		""";
+
 	private final JdbcTemplate jdbc;
 	private final TransactionTemplate leituraFresca;
 
@@ -133,6 +150,15 @@ class JdbcMediaSafetyCheckAdapter implements MediaSafetyCheckRepository {
 	public List<String> findViolatorsSince(Instant since, int limit) {
 		return leituraFresca.execute(status -> jdbc.queryForList(VIOLATORS, String.class, Timestamp.from(since),
 			Timestamp.from(since), Math.max(1, limit)));
+	}
+
+	@Override
+	public Set<String> settledDocumentIdsSince(Instant notBefore) {
+		// O render grava a folha depois da decisão; sem a leitura fresca, uma transação aberta não
+		// veria a linha que acabou de existir.
+		List<String> settled = leituraFresca.execute(status -> jdbc.queryForList(SETTLED, String.class,
+			Timestamp.from(notBefore)));
+		return settled == null ? Set.of() : new HashSet<>(settled);
 	}
 
 	@Override

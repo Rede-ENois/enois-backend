@@ -35,6 +35,16 @@ class PasswordResetTokenPersistenceAdapter implements PasswordResetTokenReposito
 	}
 
 	@Override
+	public void deleteOthersOf(String token) {
+		repository.findById(token).ifPresent(entity -> repository.deleteByUserIdAndTokenNot(entity.userId(), token));
+	}
+
+	@Override
+	public long countByUserId(String userId) {
+		return repository.countByUserId(userId);
+	}
+
+	@Override
 	public void markUsed(String token) {
 		repository.findById(token).ifPresent(entity -> {
 			entity.markUsed(clock.instant());

@@ -230,6 +230,30 @@ class CoinController {
 		return disputes.pending(limit).stream().map(CoinDisputeService::disputeView).toList();
 	}
 
+	/**
+	 * O retrato de UMA contestação para decidir com contexto (só leitura): os dois lados, a
+	 * transferência como está no ledger, a denúncia, o histórico das contas e o que a reversão
+	 * exigiria. `inconsistencies` são divergências objetivas, não veredito.
+	 */
+	@GetMapping("/admin/carteira/disputas/{disputeId}")
+	com.socialcoisa.rede.coin.dispute.DisputeInvestigationView disputeDetail(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String disputeId) {
+		CurrentUser admin = currentUserResolver.resolve(sessionToken);
+		adminGuard.requireAdmin(admin);
+		return disputes.investigationView(disputeId);
+	}
+
+	/** "Deixar em investigação": registra quem pegou, sem decidir nem mexer em saldo. */
+	@PostMapping("/admin/carteira/disputas/{disputeId}/investigar")
+	Map<String, Object> investigate(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String disputeId) {
+		CurrentUser admin = currentUserResolver.resolve(sessionToken);
+		adminGuard.requireAdmin(admin);
+		var saved = disputes.investigate(disputeId, admin.id().value());
+		return Map.of("id", saved.id(), "state", saved.state().name());
+	}
+
 	/** Contestação VERDADEIRA: reverte a transferência e restringe o golpista. */
 	@PostMapping("/admin/carteira/disputas/{disputeId}/deferir")
 	Map<String, Object> uphold(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,

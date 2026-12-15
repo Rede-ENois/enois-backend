@@ -25,6 +25,8 @@ import jakarta.mail.internet.MimeMessage;
 public class EmailService {
 
     private static final Logger LOG = LoggerFactory.getLogger(EmailService.class);
+    /** A coluna `error` de `email_log` guarda 500; o motivo completo de um SMTP cabe folgado. */
+    private static final int ERROR_MAX_LENGTH = 500;
 
     private final JavaMailSender mailSender;
     private final TemplateEngine templateEngine;
@@ -93,11 +95,30 @@ public class EmailService {
             String safeSubject = "TWO_FACTOR".equals(kind) ? "Seu código de acesso (redigido)" : subject;
             emailLogs.save(EmailLog.create("email_" + UUID.randomUUID().toString().replace("-", ""),
                 truncate(toEmail, 180), truncate(safeSubject, 200), kind,
-                sent ? EmailLogStatus.SENT : EmailLogStatus.FAILED, truncate(error, 500), Instant.now()));
+                sent ? EmailLogStatus.SENT : EmailLogStatus.FAILED, truncate(error, ERROR_MAX_LENGTH), Instant.now()));
         } catch (RuntimeException logFailure) {
             LOG.warn("Nao foi possivel registrar o envio de e-mail para {}: {}", PiiMask.email(toEmail),
                 PiiMask.text(logFailure.getMessage()));
         }
+    }
+
+    /**
+     * Motivo do SMTP para o {@code email_log}: a mensagem e a causa raiz. O texto do JavaMail
+     * ("Authentication failed", "Could not connect to SMTP host") diz o que corrigir; a causa
+     * ("535 5.7.8 ...", "Connection timed out") diz por quê. Antes só a mensagem topo ia, e o
+     * painel mostrava "Mail server connection failed" sem o motivo.
+     */
+    private static String describeFailure(Throwable failure) {
+        Throwable root = failure;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String message = failure.getMessage();
+        String cause = root == failure ? null : root.getMessage();
+        if (cause == null || cause.equals(message)) {
+            return message;
+        }
+        return (message == null ? "" : message + ": ") + cause;
     }
 
     private static String truncate(String value, int max) {
@@ -107,7 +128,14 @@ public class EmailService {
         return value.length() <= max ? value : value.substring(0, max);
     }
 
-    public void sendPasswordResetEmail(String toEmail, String userName, String resetToken) {
+    /**
+     * Envia o link de redefinição de senha.
+     *
+     * @return false quando o envio falha — o chamador decide (o pedido é neutro na resposta, mas
+     *         o registro FAILED em {@code email_log} guarda o motivo do SMTP, e o próximo pedido
+     *         reenvia em vez de deixar o link preso num e-mail que nunca saiu)
+     */
+    public boolean sendPasswordResetEmail(String toEmail, String userName, String resetToken) {
         String resetLink = buildResetLink(resetToken);
         String subject = "Redefinição de senha";
         String htmlBody = renderTemplate(userName, resetLink);
@@ -121,9 +149,11 @@ public class EmailService {
             helper.setText(htmlBody, true);
             mailSender.send(message);
             recordEmail(toEmail, subject, "PASSWORD_RESET", true, null);
+            return true;
         } catch (Exception e) {
-            recordEmail(toEmail, subject, "PASSWORD_RESET", false, e.getMessage());
+            recordEmail(toEmail, subject, "PASSWORD_RESET", false, describeFailure(e));
             LOG.error("Falha ao enviar email de reset para {}: {} ({})", PiiMask.email(toEmail), PiiMask.text(e.getMessage()), e.getClass().getSimpleName());
+            return false;
         }
     }
 
@@ -150,7 +180,7 @@ public class EmailService {
             recordEmail(toEmail, "Confirme seu e-mail no Énóis", "EMAIL_VERIFICATION", true, null);
             return true;
         } catch (Exception e) {
-            recordEmail(toEmail, "Confirme seu e-mail no Énóis", "EMAIL_VERIFICATION", false, e.getMessage());
+            recordEmail(toEmail, "Confirme seu e-mail no Énóis", "EMAIL_VERIFICATION", false, describeFailure(e));
             LOG.error("Falha ao enviar email de confirmacao para {}: {} ({})", PiiMask.email(toEmail), PiiMask.text(e.getMessage()), e.getClass().getSimpleName());
             return false;
         }
