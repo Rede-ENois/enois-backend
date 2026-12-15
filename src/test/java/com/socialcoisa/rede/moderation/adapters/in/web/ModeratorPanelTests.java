@@ -222,6 +222,64 @@ class ModeratorPanelTests {
 			.andExpect(jsonPath("$.myVote").value("DISMISS"));
 	}
 
+	/**
+	 * #1337: o painel oferecia "Punir" a quem denunciou o conteúdo (ou é o autor dele) e o clique
+	 * voltava como "erro" genérico. A fila agora diz o motivo, e o voto continua recusado.
+	 */
+	@Test
+	void panelReportsSayWhyTheViewerCannotVote() throws Exception {
+		var author = new TestAuthHelper(mockMvc, objectMapper).authenticate("mp_author4");
+		var reporterMod = new TestAuthHelper(mockMvc, objectMapper).authenticate("mp_repmod4");
+		var applicant = new TestAuthHelper(mockMvc, objectMapper).authenticate("mp_mod4");
+		var admin = new TestAuthHelper(mockMvc, objectMapper).authenticate("mp_admin");
+
+		String applicationId = apply(applicant, "Quero moderar o painel com calma e sem atalhos.");
+		mockMvc.perform(post("/admin/moderator-applications/" + applicationId + "/approve")
+				.header("X-Session-Token", admin.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "ok"))))
+			.andExpect(status().isOk());
+
+		String postId = publish(author, "Post que o moderador vai olhar no painel.", "mp4-post");
+		String reportId = report(reporterMod, postId);
+		String filter = "$[?(@.reportId == '" + reportId + "')]";
+
+		// Moderador sem relação com a denúncia: a linha vem sem motivo e o voto está liberado.
+		mockMvc.perform(get("/moderation/reports").header("X-Session-Token", applicant.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath(filter + ".voteBlockedReason").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.nullValue())));
+
+		// Quem denunciou e também é moderador vê a linha travada: REPORT_IS_YOURS.
+		String reporterApp = apply(reporterMod, "Pedi denúncias: quero ajudar o painel a decidir.");
+		mockMvc.perform(post("/admin/moderator-applications/" + reporterApp + "/approve")
+				.header("X-Session-Token", admin.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "ok"))))
+			.andExpect(status().isOk());
+		mockMvc.perform(get("/moderation/reports").header("X-Session-Token", reporterMod.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath(filter + ".voteBlockedReason").value(org.hamcrest.Matchers.contains("REPORT_IS_YOURS")));
+
+		// Um moderador que TAMBÉM é o autor do post vê AUTHOR_CANNOT_VOTE.
+		String authorApp = apply(author, "Sou o autor do post e quero ver como o painel funciona.");
+		mockMvc.perform(post("/admin/moderator-applications/" + authorApp + "/approve")
+				.header("X-Session-Token", admin.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("note", "ok"))))
+			.andExpect(status().isOk());
+		mockMvc.perform(get("/moderation/reports").header("X-Session-Token", author.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath(filter + ".voteBlockedReason").value(org.hamcrest.Matchers.contains("AUTHOR_CANNOT_VOTE")));
+
+		// O voto do autor continua recusado, com o mesmo motivo.
+		mockMvc.perform(post("/moderation/reports/" + reportId + "/vote")
+				.header("X-Session-Token", author.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("vote", "PUNISH"))))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("AUTHOR_CANNOT_VOTE"));
+	}
+
 	@Test
 	void moderatorReviewsGameSubmission() throws Exception {
 		var dev = new TestAuthHelper(mockMvc, objectMapper).authenticate("mp_gamedev");
