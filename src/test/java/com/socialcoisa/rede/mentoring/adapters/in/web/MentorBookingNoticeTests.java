@@ -4,22 +4,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
+
+import jakarta.mail.internet.MimeMessage;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -38,10 +45,23 @@ class MentorBookingNoticeTests {
 	@Autowired
 	private ObjectMapper objectMapper;
 
+	@MockitoBean
+	private JavaMailSender mailSender;
+
+	@BeforeEach
+	void prepararCorreio() {
+		// O mock devolve MimeMessage de verdade: o envio monta o HTML com o MimeMessageHelper.
+		when(mailSender.createMimeMessage()).thenAnswer(invocacao ->
+			new MimeMessage((jakarta.mail.Session) null));
+	}
+
 	@Test
 	void quemAgendaAvisaOMentorENaAgendaDeleEntraQuemMarcou() throws Exception {
+		// Conta de mentor própria por rodada: o cenário re-aproveita o e-mail dela (o teste roda
+		// várias vezes contra o mesmo banco) e precisa que o cadastro passe pelo envio de e-mail.
+		String mentorUser = "mentoria_aviso_mentor_" + Integer.toUnsignedString(UUID.randomUUID().hashCode(), 36);
 		var auth = new TestAuthHelper(mockMvc, objectMapper);
-		var mentor = auth.authenticate("mentoria_aviso_mentor");
+		var mentor = auth.authenticate(mentorUser);
 		var mentee = auth.authenticate("mentoria_aviso_mentee");
 		String mentorId = createMentor(mentor);
 		String slotId = createSlot(mentor, mentorId, Instant.now().plusSeconds(86_400));
@@ -69,6 +89,54 @@ class MentorBookingNoticeTests {
 			.andExpect(jsonPath("$[0].menteeUsername").value("mentoria-aviso-mentee"))
 			.andReturn().getResponse().getContentAsString();
 		assertThat(agenda).contains("mentoria-aviso-mentee");
+
+		// O pedido literal do chamado: o e-mail ao mentor, com quem marcou, quando e o recado.
+		List<MimeMessage> enviados = new ArrayList<>();
+		org.mockito.Mockito.verify(mailSender, org.mockito.Mockito.atLeastOnce())
+			.send(org.mockito.ArgumentMatchers.<MimeMessage>argThat(mensagem -> {
+				enviados.add(mensagem);
+				return true;
+			}));
+		MimeMessage aviso = enviados.stream()
+			.filter(mensagem -> assunto(mensagem).contains("Nova mentoria agendada"))
+			.findFirst().orElseThrow();
+		assertThat(aviso.getAllRecipients()[0].toString()).isEqualTo(mentorUser + "@test.com");
+		assertThat(corpo(aviso)).contains("quero revisar meu CV");
+	}
+
+	private static String assunto(MimeMessage mensagem) {
+		try {
+			return mensagem.getSubject();
+		}
+		catch (jakarta.mail.MessagingException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	private static String corpo(MimeMessage mensagem) {
+		try {
+			Object conteudo = mensagem.getContent();
+			if (conteudo instanceof jakarta.mail.Multipart multipart) {
+				StringBuilder texto = new StringBuilder();
+				for (int parte = 0; parte < multipart.getCount(); parte++) {
+					Object parteConteudo = multipart.getBodyPart(parte).getContent();
+					// O HTML do MimeMessageHelper vem embrulhado num multipart aninhado.
+					if (parteConteudo instanceof jakarta.mail.Multipart aninhado) {
+						for (int interna = 0; interna < aninhado.getCount(); interna++) {
+							texto.append(aninhado.getBodyPart(interna).getContent());
+						}
+					}
+					else {
+						texto.append(parteConteudo);
+					}
+				}
+				return texto.toString();
+			}
+			return conteudo == null ? "" : conteudo.toString();
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	private String createMentor(TestAuthHelper.AuthSession owner) throws Exception {
