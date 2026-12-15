@@ -214,7 +214,7 @@ interface SpringDataPostJpaRepository extends JpaRepository<PostJpaEntity, Strin
 	 */
 	@Query("""
 			SELECT p FROM PostJpaEntity p
-			WHERE p.status = :status AND p.channelId IS NULL AND p.communityId IS NULL
+			WHERE p.status = :status AND p.channelId IS NULL
 			  AND p.createdAt < :before
 			  AND (EXISTS (SELECT r.id FROM ReactionJpaEntity r WHERE r.postId = p.id AND r.userId = :reader)
 			    OR EXISTS (SELECT c.id FROM CommentJpaEntity c WHERE c.postId = p.id AND c.authorId = :reader)
