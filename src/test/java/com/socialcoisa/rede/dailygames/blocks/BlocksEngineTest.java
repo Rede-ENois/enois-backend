@@ -7,14 +7,17 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BlocksEngineTest {
-    @Test void softDropStepsGravityAndReplayIsDeterministic() {
+    @Test void softDropIsAPlayedTickAndReplayIsDeterministic() {
+        // O cliente manda SOFT_DROP a cada tick da partida; a gravidade dele roda no próprio tick,
+        // não dentro da tecla — no servidor a tecla é espera (#1357).
         var initial = BlocksEngine.replay(42, 10, List.of());
         var dropped = BlocksEngine.replay(42, 10, List.of(BlocksEngine.Action.SOFT_DROP));
-        assertThat(dropped.activeCells().get(0).y()).isEqualTo(initial.activeCells().get(0).y() + 1);
+        assertThat(dropped.activeCells()).isEqualTo(initial.activeCells());
+        assertThat(dropped.elapsedTicks()).isEqualTo(initial.elapsedTicks() + 1);
         assertThat(BlocksEngine.replay(42, 10, List.of(BlocksEngine.Action.SOFT_DROP))).isEqualTo(dropped);
         assertThat(dropped.activeCells()).hasSize(4);
         assertThat(dropped.nextCells()).hasSize(4);
-        assertThat(dropped.rulesVersion()).isEqualTo(3);
+        assertThat(dropped.rulesVersion()).isEqualTo(BlocksEngine.RULES_VERSION);
     }
     @Test void theSameActionsGiveTheSameBoardNoMatterWhenTheyArrive() {
         // Every piece is steered right and hard-dropped: the replay is the action sequence alone,

@@ -95,6 +95,33 @@ class DailyBlocksServiceTest {
 		assertEquals(local.activeCells(), state.activeCells());
 	}
 
+	/**
+	 * The piece the player steers keeps its row between moves even though the client sends a
+	 * {@code SOFT_DROP} on every tick: the client's gravity runs on its own tick, not inside the
+	 * key press, so the server's board must keep the piece where the player moved it (#1357).
+	 */
+	@Test
+	void softDropDoesNotFallOutsideTheGravityTick() {
+		var ds = new DriverManagerDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+		new ResourceDatabasePopulator(new ClassPathResource("db/migration/V120__daily_blocks_games.sql")).execute(ds);
+		JdbcTemplate jdbc = new JdbcTemplate(ds);
+		MutableClock clock = new MutableClock(Instant.parse("2026-10-18T12:00:00Z"));
+		var service = new DailyBlocksService(jdbc, clock, mock(CoinService.class));
+
+		service.start("u1");
+		jdbc.update("update daily_blocks_challenges set seed=?", SEED);
+		int spawnedRow = BlocksEngine.replay(SEED, 3, List.of()).activeCells().get(0).y();
+
+		clock.advance(Duration.ofMillis(200));
+		var afterOne = service.action("u1", "SOFT_DROP", "request_0001", null);
+		clock.advance(Duration.ofMillis(200));
+		var afterTwo = service.action("u1", "SOFT_DROP", "request_0002", null);
+
+		assertEquals(spawnedRow, afterOne.activeCells().stream().mapToInt(BlocksEngine.Cell::y).min().orElseThrow());
+		assertEquals(spawnedRow, afterTwo.activeCells().stream().mapToInt(BlocksEngine.Cell::y).min().orElseThrow());
+		assertEquals(BlocksEngine.RULES_VERSION, afterTwo.rulesVersion());
+	}
+
 	private static BlocksEngine.Result run(long seed, int target, List<String> actions) {
 		return BlocksEngine.replay(seed, target, actions.stream().map(BlocksEngine.Action::valueOf).toList());
 	}
