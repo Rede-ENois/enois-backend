@@ -312,21 +312,6 @@ class JobController {
 		return page(jobs, limit, user.id().value(), PageKind.MINE, false, null);
 	}
 
-	/** Vagas em que o usuario autenticado se candidatou. */
-	@GetMapping("/applications")
-	PageResponse<JobContractViews.JobView> applications(@RequestParam(required = false) String cursor,
-			@RequestParam(defaultValue = "20") int limit,
-			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
-		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		limit = pageLimit(limit);
-		var pageCursor = cursorCodec.decodePage(cursor);
-		var applications = jobService.listApplications(user.id().value(),
-			pageCursor.map(CursorCodec.PageCursor::instant).orElse(null),
-			pageCursor.map(decoded -> parseCursorId(decoded.tieBreak())).orElse(null), limit);
-		return page(applications.jobs(), user.id().value(), PageKind.APPLICATIONS, false, null,
-			cursorCodec.encodePage(applications.lastAppliedAt(), String.valueOf(applications.lastId())));
-	}
-
 	@GetMapping("/companies")
 	List<Map<String, Object>> companies(@RequestParam(required = false) String query,
 			@RequestParam(defaultValue = "60") int limit) {
@@ -426,7 +411,7 @@ class JobController {
 	}
 
 	private enum PageKind {
-		LIST, MINE, APPLICATIONS
+		LIST, MINE
 	}
 
 	/** Teto das listagens de vagas (inclusive a aba de externas). */
@@ -455,7 +440,6 @@ class JobController {
 		List<String> ids = jobs.stream().map(Job::id).toList();
 		boolean authenticated = viewer != null;
 		Set<String> appliedIds = switch (kind) {
-			case APPLICATIONS -> Set.copyOf(ids);
 			case MINE -> Set.of();
 			case LIST -> authenticated ? jobService.appliedJobIds(viewer, ids) : Set.of();
 		};
@@ -658,7 +642,7 @@ class JobController {
 	}
 
 	/** Slug of the company page each job is linked to, in one read (jobs without a page are left out). */
-	private Map<String, String> companySlugs(List<Job> jobs) {
+	Map<String, String> companySlugs(List<Job> jobs) {
 		Set<String> ids = jobs.stream().map(Job::companyId).filter(java.util.Objects::nonNull)
 			.collect(java.util.stream.Collectors.toSet());
 		Map<String, String> slugs = new java.util.HashMap<>();
@@ -668,8 +652,9 @@ class JobController {
 		return slugs;
 	}
 
-	/** Faixa da vaga nova em pt-BR: "R$ 1.500 / mês" ou "de R$ 1.500 até R$ 2.000 / mês". */
-	private String salaryLabel(Job job) {
+	/** Faixa da vaga nova em pt-BR: "R$ 1.500 / mês" ou "de R$ 1.500 até R$ 2.000 / mês"; também
+	 * usada pelo lado do candidato (a lista de vagas em que a pessoa se candidatou). */
+	static String salaryLabel(Job job) {
 		if (job.salaryMin() == null) {
 			return null;
 		}
@@ -717,7 +702,7 @@ class JobController {
 	}
 
 	/** Inteiro sem centavos ("1.500"); com centavos, sempre dois dígitos ("2.500,50"). */
-	private static String formatAmount(java.math.BigDecimal value) {
+	static String formatAmount(java.math.BigDecimal value) {
 		if (value == null) {
 			return null;
 		}
@@ -742,7 +727,7 @@ class JobController {
 	}
 
 	/** Quem criou a vaga (com reputacao e verificacao): o candidato precisa saber com quem fala. */
-	private JobContractViews.AuthorView authorOf(Job job) {
+	JobContractViews.AuthorView authorOf(Job job) {
 		var profile = userProfileRepository.findById(job.postedBy()).orElse(null);
 		if (profile == null) {
 			return null;
@@ -751,7 +736,7 @@ class JobController {
 			reputationService.reputationOf(profile.id()), profile.identityVerified(), NameStyleView.from(profile));
 	}
 
-	private List<JobContractViews.ApplicationFieldView> fieldViews(Job job) {
+	List<JobContractViews.ApplicationFieldView> fieldViews(Job job) {
 		return job.applicationFields().stream()
 			.map(field -> new JobContractViews.ApplicationFieldView(field.id(), field.label(), field.type().name(), field.required(),
 				field.visibleIfFieldId(), field.visibleIfValue()))
