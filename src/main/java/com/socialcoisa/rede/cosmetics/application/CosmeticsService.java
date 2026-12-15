@@ -189,26 +189,16 @@ public class CosmeticsService implements OfficialBadgeReader {
 		}
 		UserProfile profile = profile(userId);
 		Instant now = clock.instant();
-		List<String> badges = new ArrayList<>();
-		for (String id : look.items()) {
-			Item item = item(id);
-			if (item.kind() == CosmeticKind.BADGE) {
-				badges.add(id);
-			}
-			else {
-				applySlot(profile, item, true, now);
-			}
-		}
-		profile.updateBadges(badges.subList(0, Math.min(badges.size(), MAX_BADGES)), now);
-		profile.updateStatus(look.statusText(), look.statusIcon(), now);
+		applyLook(profile, look, now);
 		profiles.save(profile);
 		return new LookPurchase(look.id(), missing.stream().map(Item::id).toList(), total);
 	}
 
 	/**
-	 * Veste um look inteiro que a pessoa já tem: cada peça no seu lugar, os emblemas do look e o
-	 * status dele. Não compra nada — quem não tem todas as peças recebe {@code NOT_OWNED}. Repetir
-	 * a chamada deixa o perfil igual, então o clique duplo não muda nada.
+	 * Veste um look inteiro que a pessoa já tem: cada peça no seu lugar, os emblemas do look somados
+	 * aos que ela já mostrava e o status dele se não houver um. Não compra nada — quem não tem todas
+	 * as peças recebe {@code NOT_OWNED}. Repetir a chamada deixa o perfil igual, então o clique duplo
+	 * não muda nada.
 	 */
 	@Transactional
 	public UserProfile equipLook(String userId, String lookId) {
@@ -219,26 +209,41 @@ public class CosmeticsService implements OfficialBadgeReader {
 			throw new ApiException(403, "NOT_OWNED", "Você precisa ter todas as peças do look antes de vestir.");
 		}
 		UserProfile profile = profile(userId);
-		Instant now = clock.instant();
-		List<String> badges = new ArrayList<>();
+		applyLook(profile, look, clock.instant());
+		return profiles.save(profile);
+	}
+
+	/**
+	 * Veste as peças do look e soma os emblemas dele aos que a pessoa já mostrava, em vez de trocar
+	 * a lista: vestir um look é escolher uma aparência, não apagar os emblemas conquistados. O que
+	 * não cabe no teto fica de fora e volta quando o look sai — {@link #unequipLook} só remove os
+	 * emblemas do look, então o resto continua. O status do look só entra se a pessoa não tem um:
+	 * um recado escrito por ela é dela, não do look.
+	 */
+	private void applyLook(UserProfile profile, CosmeticCatalog.Look look, Instant now) {
+		List<String> badges = new ArrayList<>(profile.allBadges());
 		for (String id : look.items()) {
 			Item item = item(id);
 			if (item.kind() == CosmeticKind.BADGE) {
-				badges.add(id);
+				if (!badges.contains(id) && badges.size() < MAX_BADGES) {
+					badges.add(id);
+				}
 			}
 			else {
 				applySlot(profile, item, true, now);
 			}
 		}
-		profile.updateBadges(badges.subList(0, Math.min(badges.size(), MAX_BADGES)), now);
-		profile.updateStatus(look.statusText(), look.statusIcon(), now);
-		return profiles.save(profile);
+		profile.updateBadges(badges, now);
+		if (profile.statusText() == null || profile.statusText().isBlank()) {
+			profile.updateStatus(look.statusText(), look.statusIcon(), now);
+		}
 	}
 
 	/**
 	 * Tira o look do perfil: só os espaços que ainda estão com as peças dele são esvaziados, então
-	 * uma peça trocada depois de vestir o look continua onde está. O status só sai se ainda for o do
-	 * look — um recado escrito depois não é apagado por engano.
+	 * uma peça trocada depois de vestir o look continua onde está. Dos emblemas saem só os do look,
+	 * então os que já eram da pessoa (ou que ficaram de fora do teto) continuam. O status só sai se
+	 * ainda for o do look — um recado escrito depois não é apagado por engano.
 	 */
 	@Transactional
 	public UserProfile unequipLook(String userId, String lookId) {
