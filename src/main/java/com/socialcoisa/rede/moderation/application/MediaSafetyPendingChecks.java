@@ -47,6 +47,10 @@ public class MediaSafetyPendingChecks implements MediaPageSets {
 	private final SafetyLedger ledger;
 	private final AnalysedPieces pieces;
 	private final DocumentPieces documents;
+	/** Teto da espera pelo render do documento pedido na leva (as folhas gravam em segundos). */
+	private static final java.time.Duration SETTLE_RENDER_LIMIT = java.time.Duration.ofSeconds(10);
+	private static final java.time.Duration SETTLE_RENDER_POLL = java.time.Duration.ofMillis(200);
+
 	/** Mídias pedidas para análise; quem as analisa é o serviço de segurança. */
 	private final Set<String> pendingAnalysis = new LinkedHashSet<>();
 	/**
@@ -86,6 +90,16 @@ public class MediaSafetyPendingChecks implements MediaPageSets {
 		}
 	}
 
+	@Override
+	public boolean renderInProgress(String mediaId) {
+		return ledger.renderInProgress(mediaId);
+	}
+
+	@Override
+	public java.util.Set<String> settledSince(Instant notBefore) {
+		return ledger.settledSince(notBefore);
+	}
+
 	/** Mídias pedidas e ainda não analisadas (para o teste que espera a subida terminar). */
 	public boolean waiting(String mediaId) {
 		synchronized (pendingAnalysis) {
@@ -94,14 +108,23 @@ public class MediaSafetyPendingChecks implements MediaPageSets {
 	}
 
 	@Override
-	public int analyseQueued() {
+	public int analyseQueued(Instant levaIniciadaEm) {
 		List<String> queued;
 		synchronized (pendingAnalysis) {
 			queued = List.copyOf(pendingAnalysis);
 			pendingAnalysis.clear();
 		}
+		Set<String> settled = ledger.settledSince(levaIniciadaEm);
 		int enforced = 0;
 		for (String mediaId : new LinkedHashSet<>(queued)) {
+			// Decidido nesta leva: a página que o render gravar daqui em diante é removida, não
+			// reanalisada — reabrir o documento é pôr de volta o que a barreira tirou.
+			if (settled.contains(mediaId)) {
+				continue;
+			}
+			if (!renderFinished(mediaId, levaIniciadaEm)) {
+				continue;
+			}
 			// Uma mídia que estraga a rodada não pode segurar as outras da fila: folha explícita de
 			// um documento é motivo de saída da fila, não de parada.
 			try {
@@ -115,6 +138,29 @@ public class MediaSafetyPendingChecks implements MediaPageSets {
 			}
 		}
 		return enforced;
+	}
+
+	/**
+	 * Espera curta pelo render: subida recente precisa de segundos para gravar as folhas, e liberar o
+	 * documento antes disso o fecha sem página. A espera tem teto e só vale para o documento pedido na
+	 * leva — não bloqueia o resto. Decidido ou com peça para ver, segue na hora.
+	 */
+	private boolean renderFinished(String mediaId, Instant levaIniciadaEm) {
+		long limite = System.nanoTime() + SETTLE_RENDER_LIMIT.toNanos();
+		while (true) {
+			if (!ledger.renderInProgress(mediaId) || !uncheckedOf(mediaId).isEmpty()
+					|| ledger.settledSince(levaIniciadaEm).contains(mediaId)
+					|| System.nanoTime() >= limite) {
+				return true;
+			}
+			try {
+				Thread.sleep(SETTLE_RENDER_POLL.toMillis());
+			}
+			catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				return true;
+			}
+		}
 	}
 
 	@Override

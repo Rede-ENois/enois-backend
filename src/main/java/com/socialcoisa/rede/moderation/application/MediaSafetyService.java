@@ -112,7 +112,7 @@ public class MediaSafetyService {
 	 * mídias foram barradas: a barreira pode cair aqui, e a varredura conta o que ela barrou.
 	 */
 	public int analyseQueued() {
-		return enabled ? documents.analyseQueued() : 0;
+		return enabled ? documents.analyseQueued(clock.instant()) : 0;
 	}
 
 	/** O que aconteceu com uma mídia (para log e teste). */

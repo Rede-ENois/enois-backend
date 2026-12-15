@@ -619,8 +619,7 @@ public class CoinService {
 	 * ledger era engolido e o vendedor/comprador recebia duas vezes.
 	 */
 	private boolean settledInEscrow(String purchaseRef) {
-		return ledger.findByAccountIdAndRefId(ESCROW_ACCOUNT, purchaseRef)
-			.filter(e -> e.kind() == CoinEntry.Kind.ESCROW_RELEASE)
+		return ledger.findByAccountIdAndRefIdAndKind(ESCROW_ACCOUNT, purchaseRef, CoinEntry.Kind.ESCROW_RELEASE)
 			.isPresent();
 	}
 
@@ -807,8 +806,8 @@ public class CoinService {
 		}
 		Instant now = Instant.now(clock);
 		String key = CoinEntry.Kind.REVERSAL_IN.name().toLowerCase(Locale.ROOT) + ":" + originalRef;
-		boolean alreadyReversed = ledger.findByAccountIdAndRefId(senderId, originalRef)
-			.filter(e -> e.kind() == CoinEntry.Kind.REVERSAL_IN && e.idempotencyKey().equals(key))
+		boolean alreadyReversed = ledger.findByAccountIdAndRefIdAndKind(senderId, originalRef, CoinEntry.Kind.REVERSAL_IN)
+			.filter(e -> e.idempotencyKey().equals(key))
 			.isPresent();
 		if (alreadyReversed) {
 			return;

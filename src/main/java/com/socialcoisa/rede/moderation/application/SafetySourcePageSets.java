@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.moderation.application;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -101,5 +102,23 @@ class SafetySourcePageSets implements SafetyPorts.AnalysedPieces, SafetyPorts.Sa
 		return checks.findUncheckedMediaIdsSince(java.time.Instant.EPOCH, size).stream()
 			.filter(mediaId -> !retiradas.contains(assets.findById(mediaId).map(MediaAsset::objectKey).orElse(null)))
 			.toList();
+	}
+
+	/**
+	 * PENDING sem folha é render que ainda não gravou nada — subida recente ou varredura retomando. A
+	 * fila do render não diz qual é qual, e a espera entre a primeira leva e a segunda esvazia as
+	 * duas; só do documento já decidido é que o filtro se livra da espera.
+	 */
+	@Override
+	public boolean renderInProgress(String mediaId) {
+		return jobs.find(mediaId)
+			.filter(job -> job.status() == com.socialcoisa.rede.media.domain.MediaRenderJobStatus.PENDING)
+			.filter(job -> job.pageKeyList().isEmpty())
+			.isPresent();
+	}
+
+	@Override
+	public Set<String> settledSince(Instant notBefore) {
+		return checks.settledDocumentIdsSince(notBefore);
 	}
 }

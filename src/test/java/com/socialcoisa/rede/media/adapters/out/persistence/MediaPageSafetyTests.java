@@ -143,6 +143,42 @@ class MediaPageSafetyTests {
 		}
 	}
 
+	@Test
+	void documentoEDecididoQuandoAChecarAconteceuDepoisDaLevaECadaFolhaEhaSafe() {
+		String owner = "user_paginas_" + shortId();
+		MediaAsset pdf = seedPdf(assets, owner, "decidido.pdf");
+		List<MediaAsset> paginas = seedRenderedPages(assets, pdf, 2);
+		Instant leva = Instant.now();
+
+		// Folha nova ainda sem olhar: nada decidido.
+		assertThat(ledger.settledSince(leva)).doesNotContain(pdf.id());
+
+		check(paginas.get(0), owner, MediaSafetyVerdict.SAFE);
+		check(paginas.get(1), owner, MediaSafetyVerdict.SAFE);
+
+		assertThat(ledger.settledSince(leva)).contains(pdf.id());
+		// Decisão anterior à leva não conta: a leva reanalisa o que mudou depois dela.
+		assertThat(ledger.settledSince(leva.plusSeconds(60))).doesNotContain(pdf.id());
+	}
+
+	@Test
+	void folhaQueChegaDepoisDaDecisaoReabreODocumentoNaJanelaDaLeva() {
+		String owner = "user_paginas_" + shortId();
+		MediaAsset pdf = seedPdf(assets, owner, "atrasada.pdf");
+		MediaAsset primeira = seedRenderedPages(assets, pdf, 1).get(0);
+		Instant leva = Instant.now();
+		check(primeira, owner, MediaSafetyVerdict.SAFE);
+		assertThat(ledger.settledSince(leva)).contains(pdf.id());
+
+		// O render grava a folha seguinte depois da decisão: sem veredito, o documento não está
+		// decidido — é a leva que a olha, e só ela pode decidir o que fazer com a folha atrasada.
+		MediaAsset atrasada = pkPage(pdf, "media_late", "paginas/media_late/pagina-2.png");
+		assets.save(atrasada);
+		appendPage(pdf, atrasada);
+
+		assertThat(ledger.settledSince(leva)).doesNotContain(pdf.id());
+	}
+
 	/**
 	 * O ledger é histórico de auditoria e não se apaga em produção. A base da suíte é compartilhada,
 	 * e a folha barrada de um cenário arrastaria a varredura do seguinte para uma mídia alheia.
@@ -159,6 +195,17 @@ class MediaPageSafetyTests {
 			values (?, ?, ?, 'LOW', 0.9, 'teste', 'stub', ?)
 			on duplicate key update verdict = values(verdict)
 			""", page.id(), owner, verdict.name(), java.sql.Timestamp.from(Instant.now()));
+	}
+
+	private MediaAsset pkPage(MediaAsset pdf, String id, String key) {
+		return MediaAsset.pending(id, new UserId(pdf.ownerId().value()), "pagina", "image/png", 100, null, key,
+			"https://cdn.exemplo.com/" + key, Instant.now(), Instant.now().plusSeconds(3600),
+			MediaStorageProvider.S3);
+	}
+
+	private void appendPage(MediaAsset pdf, MediaAsset page) {
+		jdbc.update("update media_render_jobs set page_keys = concat(page_keys, ',', ?) where media_id = ?",
+			page.objectKey(), pdf.id());
 	}
 
 	private static MediaAsset seedPdf(MediaAssetRepository repository, String owner, String name) {

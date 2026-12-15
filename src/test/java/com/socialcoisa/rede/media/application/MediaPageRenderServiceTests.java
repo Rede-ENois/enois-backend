@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -95,25 +96,57 @@ class MediaPageRenderServiceTests {
 			return saved;
 		});
 		when(jobs.find("media_pdf")).thenAnswer(invocation -> Optional.of(job));
+		// O documento só é "decidido" pelo ponto de vista do render: o teste marca a decisão no meio
+		// da passada, e ela é lida quando a folha é gravada.
+		java.util.Set<String> decididas = new java.util.HashSet<>();
+		when(pages.settledSince(any())).thenAnswer(invocation -> java.util.Set.copyOf(decididas));
+		decididasPtr = decididas;
 		service = service(new PdfBoxPageRenderer(), mediaStore, moderation);
 	}
 
-	/** Executor que guarda as tarefas: o teste decide quando o render roda, como no pod. */
-	private final List<Runnable> tarefas = new ArrayList<>();
+	/** A fila do executor não é usada: o dublê roda o render na hora, como o pod faria em seguida. */
+	private java.util.Set<String> decididasPtr;
 
 	private MediaPageRenderService service(com.socialcoisa.rede.media.application.port.out.MediaPageRenderer renderer,
 			MediaObjectStore objectStore, MediaImageModerationService nsfw) {
-		MediaPageRenderExecutor executor = new MediaPageRenderExecutor(tarefas::add);
+		MediaPageRenderExecutor executor = new MediaPageRenderExecutor(Runnable::run);
 		return new MediaPageRenderService(assets, jobs, pages, deletions, provider(renderer), provider(objectStore),
 			urlFactory(), nsfw, executor, RELOGIO, new TransacaoSemBanco(), 20);
+	}
+
+	/**
+	 * A segunda passada, como na varredura: desenha e, com as folhas no ar, pede a análise. O serviço
+	 * lê o pedido do repositório — quem simula a subida deixa o dublê apontando para ele antes.
+	 */
+	private void renderizarCom(MediaObjectStore objectStore, MediaImageModerationService nsfw) {
+		renderizarCom(objectStore, nsfw, pdf("media_pdf", "user_1"));
+	}
+
+	/** O mesmo, com o documento que a suíte deu à passada anterior — os dublês respondem por id. */
+	private void renderizarCom(MediaObjectStore objectStore, MediaImageModerationService nsfw, MediaAsset asset) {
+		new MediaPageRenderService(assets, jobs, pages, deletions, provider(new PdfBoxPageRenderer()),
+			provider(objectStore), urlFactory(), nsfw, new MediaPageRenderExecutor(Runnable::run), RELOGIO,
+			new TransacaoSemBanco(), 20).render(asset);
+	}
+
+	/** O mesmo, com um aviso a cada folha gravada — o documento é decidido no meio do desenho. */
+	private void renderizarComAvisoDeCadaFolha(java.util.function.Consumer<String> aoGravar) {
+		MapStore bucket = new MapStore() {
+			@Override
+			public void write(String key, String contentType, long length, java.io.InputStream body) {
+				super.write(key, contentType, length, body);
+				if (key.startsWith("paginas/")) {
+					aoGravar.accept(key);
+				}
+			}
+		};
+		bucket.put("uploads/media_pdf/file.pdf", mediaStore.objects.get("uploads/media_pdf/file.pdf"));
+		renderizarCom(bucket, moderation);
 	}
 
 	/** O caminho da subida: põe o render na fila e roda a tarefa, que também pede a checagem. */
 	private void renderizar(MediaAsset asset) {
 		service.renderLater(asset);
-		List<Runnable> fila = List.copyOf(tarefas);
-		tarefas.clear();
-		fila.forEach(Runnable::run);
 	}
 
 	private static <T> ObjectProvider<T> provider(T value) {
@@ -328,7 +361,7 @@ class MediaPageRenderServiceTests {
 	}
 
 	@Test
-	void semStorageOPedidoFicaPendenteParaAVarredura() {
+	void semStorageOPedidoFicaPendenteEVaiParaRemocao() {
 		MediaPageRenderService semBucket = new MediaPageRenderService(assets, jobs, pages, deletions,
 			provider(new PdfBoxPageRenderer()), provider((MediaObjectStore) null), urlFactory(), moderation,
 			new MediaPageRenderExecutor(Runnable::run), RELOGIO, new TransacaoSemBanco(), 20);
@@ -338,7 +371,95 @@ class MediaPageRenderServiceTests {
 		assertThat(job.status()).isEqualTo(MediaRenderJobStatus.PENDING);
 		verify(jobs, never()).save(any());
 		assertThat(pageAssets).isEmpty();
-		verify(deletions, never()).request(anyString(), eq("media_pdf"), any(), any(), any());
+		// Sem bucket não há página, sem página não há veredito: o documento nunca é liberável e não fica
+		// no bucket esperando. A varredura devolve o render, mas o pedido de remoção já abriu o caminho.
+		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+	}
+
+	@Test
+	void paginaBarradaPedeARemocaoDoDocumentoEDasFolhasDaTentativaAnterior() throws Exception {
+		byte[] pdf = PdfBoxPageRendererTests.pdfCom(2, false);
+		mediaStore.put("uploads/media_pdf/file.pdf", pdf);
+		MediaAsset antiga = pagina("media_antiga", "paginas/media_anterior/pagina-1.png");
+		// O pedido da tentativa anterior já está no repositório: o render o lê de lá, não do campo.
+		job = new MediaRenderJob("media_pdf", "user_1", MediaRenderJobStatus.PENDING, 0, 1, antiga.objectKey(),
+			null, RELOGIO.instant(), RELOGIO.instant());
+		when(assets.findByObjectKey(antiga.objectKey())).thenReturn(Optional.of(antiga));
+		// A passada nova recebe o documento da subida, como a varredura faz: o pedido no repositório
+		// é o da tentativa anterior, com a folha que ficou no ar. A conferência da folha nova passa
+		// e só depois a da anterior enxerga o que ficou no ar — é ela que precisa sair.
+		java.util.concurrent.atomic.AtomicInteger conferidas = new java.util.concurrent.atomic.AtomicInteger();
+		doAnswer(invocation -> {
+			if (conferidas.incrementAndGet() == 2) {
+				throw new ApiException(422, "IMAGE_CONTENT_NOT_ALLOWED", "conteudo proibido");
+			}
+			return null;
+		}).when(moderation).verifyBeforeStorage(any(), eq("image/png"));
+		MediaRenderJob anterior = job;
+		when(jobs.find("media_pdf")).thenAnswer(invocation -> Optional.of(anterior));
+
+		renderizarCom(mediaStore, moderation, pdf("media_pdf", "user_1"));
+
+		// A folha nova nunca chega ao bucket; o documento e a folha que ficou no ar da tentativa
+		// anterior saem, cada um com o próprio pedido.
+		assertThat(mediaStore.written()).isEmpty();
+		assertThat(job.pageKeyList()).isEmpty();
+		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+		verify(deletions).request(anyString(), eq("media_antiga"), any(), any(), any());
+	}
+
+	@Test
+	void paginaBarradaSoDepoisDeOsOutrosCamposDesenharemPedeARemocao() throws Exception {
+		byte[] pdf = PdfBoxPageRendererTests.pdfCom(2, false);
+		mediaStore.put("uploads/media_pdf/file.pdf", pdf);
+		// A recusa da segunda folha acontece DEPOIS do primeiro desenho: as outras folhas já teriam
+		// sido desenhadas, e nenhuma delas pode chegar ao bucket por causa disso.
+		java.util.concurrent.atomic.AtomicInteger conferidas = new java.util.concurrent.atomic.AtomicInteger();
+		doAnswer(invocation -> {
+			if (conferidas.incrementAndGet() == 2) {
+				throw new ApiException(422, "IMAGE_CONTENT_NOT_ALLOWED", "conteudo proibido");
+			}
+			return null;
+		}).when(moderation).verifyBeforeStorage(any(), eq("image/png"));
+
+		renderizarCom(mediaStore, moderation);
+
+		assertThat(mediaStore.written()).isEmpty();
+		assertThat(pageAssets).isEmpty();
+		assertThat(job.status()).isEqualTo(MediaRenderJobStatus.FAILED);
+		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+	}
+
+	@Test
+	void pdfSemFolhaPedeARemocaoDoDocumento() throws Exception {
+		byte[] lixo = "%PDF-1.4 nada aqui".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		mediaStore.put("uploads/media_pdf/file.pdf", lixo);
+
+		renderizarCom(mediaStore, moderation);
+		job = jobs.find("media_pdf").orElseThrow();
+
+		assertThat(job.status()).isEqualTo(MediaRenderJobStatus.FAILED);
+		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+	}
+
+	@Test
+	void paginaDeDocumentoJaDecididoNaoReabreODocumento() throws Exception {
+		byte[] pdf = PdfBoxPageRendererTests.pdfCom(1, false);
+		mediaStore.put("uploads/media_pdf/file.pdf", pdf);
+		// A barreira fechou o documento depois de a folha ser gravada: o render que chega depois não
+		// pode devolvê-lo à análise, e a folha atrasada sai junto com o documento.
+		renderizarComAvisoDeCadaFolha(chave -> decididasPtr.add("media_pdf"));
+
+		assertThat(job.status()).isEqualTo(MediaRenderJobStatus.RENDERED);
+		assertThat(pageAssets).hasSize(1);
+		for (MediaAsset page : pageAssets) {
+			verify(deletions).request(anyString(), eq(page.id()), any(), any(), any());
+		}
+		verify(deletions).request(anyString(), eq("media_pdf"), any(), any(), any());
+		// A folha atrasada não reabre a decisão: o desenho não pede análise (a chamada que aparece é
+		// a da subida, que precede a decisão e não sabe dela).
+		// A passada nova não pede análise nenhuma — quem pediu foi a subida, antes da decisão.
+		verify(pages, never()).checkSoon(anyString());
 	}
 
 	@Test
@@ -438,9 +559,9 @@ class MediaPageRenderServiceTests {
 	}
 
 	/** Bucket de memória: guarda o que foi escrito e devolve o objeto que alguém colocou no lugar. */
-	static final class MapStore implements MediaObjectStore {
+	static class MapStore implements MediaObjectStore {
 
-		private final Map<String, byte[]> objects = new java.util.concurrent.ConcurrentHashMap<>();
+		final Map<String, byte[]> objects = new java.util.concurrent.ConcurrentHashMap<>();
 		private final List<String> written = new ArrayList<>();
 
 		void put(String key, byte[] content) {
