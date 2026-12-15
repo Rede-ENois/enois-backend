@@ -129,6 +129,25 @@ public class MarketplaceService {
 		return new PurchasedItem(listing.itemKind(), item.title(), item.id(), item.content());
 	}
 
+	/**
+	 * O PRÓPRIO vendedor abre o conteúdo que anunciou (chamado #1336: "não aparecem nem em meus
+	 * itens"): não há compra, mas o material é dele. Item de tema continua pela galeria.
+	 */
+	@Transactional(readOnly = true)
+	public PurchasedItem contentForOwner(String listingId, String ownerId) {
+		MarketplaceListing listing = listings.findListingById(listingId)
+			.orElseThrow(() -> new ApiException(404, "LISTING_NOT_FOUND", "Listagem não encontrada."));
+		if (!listing.ownedBy(ownerId)) {
+			throw new ApiException(403, "NOT_THE_OWNER", "Só quem publicou o item abre o próprio conteúdo.");
+		}
+		if (listing.itemKind() == MarketplaceListing.ItemKind.THEME) {
+			return new PurchasedItem(listing.itemKind(), listing.title(), listing.itemId(), null);
+		}
+		MarketplaceItem item = items.findById(listing.itemId())
+			.orElseThrow(() -> new ApiException(404, "ITEM_NOT_FOUND", "Conteúdo não encontrado."));
+		return new PurchasedItem(listing.itemKind(), item.title(), item.id(), item.content());
+	}
+
 	public record PurchasedItem(MarketplaceListing.ItemKind kind, String title, String itemId, String content) {
 	}
 

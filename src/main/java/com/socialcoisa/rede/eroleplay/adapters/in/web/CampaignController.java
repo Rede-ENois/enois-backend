@@ -243,6 +243,19 @@ class CampaignController {
 			});
 	}
 
+	@DeleteMapping("/{slugOrId}")
+	ResponseEntity<String> delete(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@PathVariable String slugOrId) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		String hash = idempotency.hash(Map.of("campaignId", slugOrId, "action", "delete"));
+		return idempotency.execute(user.id(), "DELETE", "/api/roleplay/campaigns/{campaignId}", idempotencyKey, hash,
+			() -> {
+				campaignService.delete(slugOrId, user.id().value());
+				return new CommandResponse(200, new StatusResponse(slugOrId, "DELETED"));
+			});
+	}
+
 	@GetMapping("/{campaignId}/tables")
 	PageResponse<TableView> tables(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String campaignId) {

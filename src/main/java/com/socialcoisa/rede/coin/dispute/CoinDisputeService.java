@@ -316,8 +316,10 @@ public class CoinDisputeService {
 	// --- auxiliares ----------------------------------------------------------
 
 	/**
-	 * A transferência REAL da vítima com este ref. O mesmo ledger guarda FEE_OUT com o mesmo ref,
-	 * e o adaptador devolve UMA linha por ref (irrestrita) — por isso o tipo é conferido aqui.
+	 * A transferência REAL da vítima com este ref. O mesmo ledger guarda FEE_OUT com o mesmo ref, e
+	 * os dois lançamentos caem no mesmo instante (~microssegundos): quem manda é o TIPO, não a hora.
+	 * Ler só a linha mais antiga do ref devolvia o FEE_OUT na corrida e a contestação de uma
+	 * transferência real virava 404.
 	 */
 	private CoinEntry originalTransfer(String senderId, String entryRef) {
 		return ledger.findByAccountIdAndRefIdAndKind(senderId, entryRef, CoinEntry.Kind.TRANSFER_OUT)

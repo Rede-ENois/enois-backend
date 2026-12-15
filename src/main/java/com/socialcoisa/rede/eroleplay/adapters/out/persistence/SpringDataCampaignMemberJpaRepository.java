@@ -5,6 +5,9 @@ import java.util.Optional;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -33,4 +36,9 @@ interface SpringDataCampaignMemberJpaRepository extends JpaRepository<CampaignMe
 	List<Object[]> countByCampaignIds(@Param("ids") java.util.Collection<String> ids);
 
 	long countByCampaignId(String campaignId);
+
+	/** Purga da campanha excluida (#1338); ver CampaignService.delete. */
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("DELETE FROM CampaignMemberJpaEntity m WHERE m.campaignId = :campaignId")
+	int deleteByCampaignId(@Param("campaignId") String campaignId);
 }

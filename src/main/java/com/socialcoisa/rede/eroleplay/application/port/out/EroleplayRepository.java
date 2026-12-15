@@ -35,6 +35,13 @@ public interface EroleplayRepository {
 
 	Optional<Campaign> findCampaignBySlug(String slug);
 
+	/**
+	 * Apaga a campanha e TUDO que mora dentro dela. As tabelas do Éroleplay nao têm chave
+	 * estrangeira (collation do MariaDB), entao nao ha cascata: esta é a ordem (filhos antes do
+	 * pai) escrita num lugar só, no adapter.
+	 */
+	void deleteCampaign(String campaignId);
+
 	boolean existsCampaignBySlug(String slug);
 
 	/**

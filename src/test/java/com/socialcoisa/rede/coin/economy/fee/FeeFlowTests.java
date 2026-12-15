@@ -85,8 +85,11 @@ class FeeFlowTests {
 		jdbc.update("delete from coin_fee_franchise where payer_id in (select account_id from coin_entries "
 			+ "where kind = 'FEE_OUT')");
 		jdbc.update("delete from coin_entries where kind in ('FEE_OUT', 'FEE_IN') and ref_id like 'p2p_%'");
-		jdbc.update("delete from coin_entries where kind in ('REVERSAL_OUT', 'REVERSAL_IN') and ref_id like "
-			+ "'contestacao:%' or ref_id like 'p2p_%'");
+		// Reversões desta classe: o estorno referencia a transferência original (`p2p_…`). O `or`
+		// tem de ficar DENTRO dos parênteses: solto, ele apagava as reversões de qualquer outra
+		// classe que divide esta base H2.
+		jdbc.update("delete from coin_entries where kind in ('REVERSAL_OUT', 'REVERSAL_IN') and (ref_id like "
+			+ "'p2p^_%' escape '^' or ref_id like 'contestacao:%')");
 		jdbc.update("update coin_accounts set balance = coalesce((select sum(e.amount) from coin_entries e "
 			+ "where e.account_id = coin_accounts.account_id), 0), version = version + 1");
 	}

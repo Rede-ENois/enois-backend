@@ -6,6 +6,9 @@ import java.util.Optional;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -26,4 +29,9 @@ interface SpringDataLibrarySheetJpaRepository extends JpaRepository<LibrarySheet
 		ORDER BY l.publishedAt DESC""")
 	List<LibrarySheetJpaEntity> listLibrary(@Param("query") String query, @Param("before") Instant before,
 			Pageable pageable);
+
+	/** Purga da campanha excluida (#1338); ver CampaignService.delete. */
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("DELETE FROM LibrarySheetJpaEntity e WHERE e.campaignId = :campaignId")
+	int deleteByCampaignId(@Param("campaignId") String campaignId);
 }

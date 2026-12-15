@@ -207,9 +207,15 @@ interface SpringDataPostJpaRepository extends JpaRepository<PostJpaEntity, Strin
 			@Param("excluded") Collection<PostType> excluded, @Param("reader") String reader,
 			@Param("blocked") Collection<String> blocked, @Param("before") Instant before, Pageable pageable);
 
+	/**
+	 * "Compartilhados por você": o que a pessoa interagiu. Post de comunidade entra só se ela
+	 * PARTICIPA (a participação é aplicada pelo serviço, em lote, uma consulta por página) e o de
+	 * canal privado nunca entra.
+	 */
 	@Query("""
 			SELECT p FROM PostJpaEntity p
-			WHERE p.status = :status AND p.createdAt < :before
+			WHERE p.status = :status AND p.channelId IS NULL
+			  AND p.createdAt < :before
 			  AND (EXISTS (SELECT r.id FROM ReactionJpaEntity r WHERE r.postId = p.id AND r.userId = :reader)
 			    OR EXISTS (SELECT c.id FROM CommentJpaEntity c WHERE c.postId = p.id AND c.authorId = :reader)
 			    OR EXISTS (SELECT s.id FROM SavedPostJpaEntity s WHERE s.postId = p.id AND s.userId = :reader))

@@ -152,6 +152,9 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 		if (tab == FeedTab.TRENDING) {
 			return trending(query, limit);
 		}
+		if (tab == FeedTab.INTERACTED) {
+			return interacted(query, before, limit);
+		}
 		List<Post> posts = switch (tab) {
 			case FOR_YOU, TRENDING -> throw new IllegalStateException();
 			case ALL -> {
@@ -165,7 +168,7 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 			}
 			case UNSEEN -> postRepository.findActiveUnseen(query.userId(),
 				readerPreferences.blockedTopics(query.userId().value()), before, limit);
-			case INTERACTED -> postRepository.findActiveInteracted(query.userId(), before, limit);
+			case INTERACTED -> null;
 			// Legado: tabs por tipo que o frontend antigo ainda pode mandar.
 			case PROJECTS -> postRepository.findActiveByType(PostType.PROJECT, before, limit);
 			case NEWS -> postRepository.findActiveByType(PostType.NEWS, before, limit);
@@ -190,6 +193,22 @@ public class GetFeedService implements GetFeedUseCase, GetProfilePostsUseCase, G
 			posts = posts.stream().filter(post -> post.repostOf() == null).toList();
 		}
 		return page(enrich(posts, query.userId()), window, limit);
+	}
+
+	/**
+	 * "Compartilhados por você": o que a pessoa reagiu, comentou ou salvou — fora de comunidade e
+	 * de canal privado. Post de comunidade só entra se o leitor PARTICIPA dela (#1335: o post da
+	 * comunidade não pode virar vitrine em aba global). A participação é filtrada aqui, em lote, e
+	 * o cursor sai da janela ainda não filtrada, então a paginação nunca para antes da hora.
+	 */
+	private FeedPage interacted(GetFeedQuery query, Instant before, int limit) {
+		List<Post> fetched = postRepository.findActiveInteracted(query.userId(), before, limit * 3);
+		Set<String> hidden = communityIdsWithoutMembership(fetched, query.userId());
+		List<Post> filtered = fetched.stream()
+			.filter(post -> post.communityId() == null || !hidden.contains(post.communityId()))
+			.limit(limit)
+			.toList();
+		return new FeedPage(enrich(filtered, query.userId()), pages.nextCursor(fetched, limit));
 	}
 
 	private FeedPage trending(GetFeedQuery query, int limit) {

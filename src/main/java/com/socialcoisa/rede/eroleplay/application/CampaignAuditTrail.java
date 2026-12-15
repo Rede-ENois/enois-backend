@@ -73,6 +73,11 @@ class CampaignAuditTrail {
 			"{\"from\":\"" + previousStatus + "\"}");
 	}
 
+	void deleted(String campaignId, String actorId, String previousStatus) {
+		audit.record(actorId, "ROLEPLAY_CAMPAIGN_DELETED", campaignId,
+			"{\"from\":\"" + previousStatus + "\"}");
+	}
+
 	void tableCreated(String campaignId, String actorId, String tableId) {
 		audit.record(actorId, "ROLEPLAY_TABLE_CREATED", campaignId, "{\"table\":\"" + tableId + "\"}");
 	}
