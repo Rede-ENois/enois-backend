@@ -32,8 +32,9 @@ public interface SuggestionRepository {
 
 	/**
 	 * Claims a pending suggestion for publication (PENDING -> PUBLISHED) and records the first attempt
-	 * time, which is kept even if the suggestion later goes back to the queue. False when another
-	 * request already decided.
+	 * time, which is kept even if the suggestion later goes back to the queue. {@code handedOffAt} is
+	 * set only for the approval that hands the text to the moderator's own issue form. False when
+	 * another request already decided.
 	 */
-	boolean claimForPublishing(String id, String reviewedBy, Instant at);
+	boolean claimForPublishing(String id, String reviewedBy, Instant at, Instant handedOffAt);
 }

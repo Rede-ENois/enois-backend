@@ -2,6 +2,7 @@ package com.socialcoisa.rede.suggestions.application;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -28,6 +29,12 @@ public class SuggestionService {
 	private static final int MAX_BODY = 4000;
 	private static final int MIN_BODY = 20;
 	private static final int MAX_PER_DAY = 5;
+
+	/**
+	 * Teto do formulário de issue do GitHub, que recebe título e corpo juntos. Medido sobre o texto que
+	 * o link carrega ({@link #issueTitle} + {@link #issueBody}), não sobre o texto cru.
+	 */
+	static final int MAX_TICKET_TEXT = 3_000;
 
 	/** Breaks mentions and references so the public issue neither pings people nor links elsewhere. */
 	private static final String ZERO_WIDTH_SPACE = "\u200B";
@@ -56,6 +63,10 @@ public class SuggestionService {
 		}
 		Suggestion suggestion = Suggestion.create("sugg_" + UUID.randomUUID().toString().replace("-", ""), userId,
 			target, cleanTitle, cleanBody, clock.instant());
+		if (!target.publico() && ticketTextLength(suggestion) > MAX_TICKET_TEXT) {
+			throw new ApiException(400, "INVALID_SUGGESTION", "Para o suporte, resuma em até " + MAX_TICKET_TEXT
+				+ " caracteres (título, descrição e a assinatura que a issue leva juntos).");
+		}
 		if (!repository.insertWithinLimit(suggestion, clock.instant().minus(Duration.ofDays(1)), MAX_PER_DAY)) {
 			throw new ApiException(429, "TOO_MANY_SUGGESTIONS",
 				"Você já enviou várias sugestões nas últimas 24h. Tente de novo amanhã.");
@@ -78,26 +89,72 @@ public class SuggestionService {
 	 * anterior chegou a abrir a issue sem confirmar (timeout), a nova aprovação reaproveita aquela.
 	 */
 	public Suggestion approve(String id, String moderatorId) {
-		Suggestion suggestion = find(id);
-		switch (gateway.availability(suggestion.target())) {
-			case TOKEN_MISSING -> throw new ApiException(503, "SUGGESTIONS_GITHUB_TOKEN_MISSING",
-				"O token do GitHub das sugestões não foi configurado neste ambiente.");
-			case REPOSITORY_MISSING -> throw new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
-				"O repositório de destino desta sugestão ainda não foi configurado.");
-			case READY -> {
-			}
-		}
-		if (!repository.claimForPublishing(id, moderatorId, clock.instant())) {
-			throw new ApiException(409, "SUGGESTION_ALREADY_REVIEWED", "Esta sugestão já foi analisada.");
-		}
-		var issue = gateway.publish(suggestion.target(), suggestion.id(), issueTitle(suggestion),
-			issueBody(suggestion), suggestion.publishAttemptedAt());
+		Review review = claim(id, moderatorId);
+		var issue = gateway.publish(review.suggestion().target(), review.suggestion().id(),
+			issueTitle(review.suggestion()), issueBody(review.suggestion()), review.suggestion().publishAttemptedAt());
 		if (issue.isEmpty()) {
 			repository.transition(id, SuggestionStatus.PUBLISHED, SuggestionStatus.PENDING, null, null);
 			throw new ApiException(502, "GITHUB_UNAVAILABLE",
 				"Não foi possível abrir a issue agora. A sugestão continua pendente.");
 		}
 		return repository.save(find(id).withIssue(issue.get().number(), issue.get().url()));
+	}
+
+	/**
+	 * Aprova sem publicar pela API e devolve o endereço da tela de issue nova com o texto preenchido:
+	 * o moderador abre com o próprio login (o suporte é privado e não tem token de serviço). Quem não
+	 * publica pela API continua precisando que o repositório de destino exista.
+	 */
+	public Prefilled approvePrefilled(String id, String moderatorId) {
+		Suggestion suggestion = find(id);
+		if (suggestion.target().publico()) {
+			throw new ApiException(400, "SUGGESTION_NOT_PRIVATE",
+				"Este destino publica pela API: use a aprovação normal.");
+		}
+		String url = gateway.prefilledIssueUrl(suggestion.target(), issueTitle(suggestion), issueBody(suggestion))
+			.orElseThrow(() -> new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
+				"O repositório de destino desta sugestão ainda não foi configurado."));
+		Review review = claim(suggestion, moderatorId, true);
+		return new Prefilled(repository.save(find(id)), url);
+	}
+
+	/** Mesmas condições do link: o destino precisa de repositório configurado, e a tela precisa existir. */
+	private Review claim(String id, String moderatorId) {
+		Suggestion suggestion = find(id);
+		if (suggestion.target().publico()) {
+			switch (gateway.availability(suggestion.target())) {
+				case TOKEN_MISSING -> throw new ApiException(503, "SUGGESTIONS_GITHUB_TOKEN_MISSING",
+					"O token do GitHub das sugestões não foi configurado neste ambiente.");
+				case REPOSITORY_MISSING -> throw new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
+					"O repositório de destino desta sugestão ainda não foi configurado.");
+				case READY -> {
+				}
+			}
+		}
+		else if (!gateway.hasRepository(suggestion.target())) {
+			throw new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
+				"O repositório de destino desta sugestão ainda não foi configurado.");
+		}
+		return claim(suggestion, moderatorId, false);
+	}
+
+	/**
+	 * {@code handedOff} é a aprovação pela tela: o status é PUBLISHED (a fila não devolve a sugestão)
+	 * e {@code handedOffAt} grava que o texto foi para o formulário do moderador, sem link de issue.
+	 */
+	private Review claim(Suggestion suggestion, String moderatorId, boolean handedOff) {
+		Instant now = clock.instant();
+		if (!repository.claimForPublishing(suggestion.id(), moderatorId, now, handedOff ? now : null)) {
+			throw new ApiException(409, "SUGGESTION_ALREADY_REVIEWED", "Esta sugestão já foi analisada.");
+		}
+		return new Review(suggestion);
+	}
+
+	/** Resultado da aprovação pela tela: a sugestão já revisada e o endereço pré-preenchido. */
+	public record Prefilled(Suggestion suggestion, String issueUrl) {
+	}
+
+	private record Review(Suggestion suggestion) {
 	}
 
 	public Suggestion reject(String id, String moderatorId) {
@@ -122,6 +179,11 @@ public class SuggestionService {
 	static String issueBody(Suggestion suggestion) {
 		String text = neutralizeMentions(suggestion.body());
 		return text + "\n\n---\n_Sugestão enviada de forma anônima pela comunidade do Enois._";
+	}
+
+	/** O que o formulário do GitHub recebe: título e corpo juntos, já com o que o link acrescenta. */
+	static int ticketTextLength(Suggestion suggestion) {
+		return issueTitle(suggestion).length() + issueBody(suggestion).length();
 	}
 
 	/**

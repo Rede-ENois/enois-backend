@@ -23,6 +23,16 @@ public interface SuggestionIssueGateway {
 	Optional<IssueRef> publish(SuggestionTarget target, String key, String title, String body,
 			Instant previousAttempt);
 
+	/**
+	 * Endereço da tela de issue nova com o texto preenchido, para o moderador abrir com o próprio
+	 * login. Destino que não publica pela API (ver {@link SuggestionTarget#publico()}) não tem
+	 * endereço.
+	 */
+	Optional<String> prefilledIssueUrl(SuggestionTarget target, String title, String body);
+
+	/** Whether the target has a configured repository (and web address) to open issues at. */
+	boolean hasRepository(SuggestionTarget target);
+
 	enum Availability {
 		READY,
 		/** No dedicated suggestions token: every target is off. */
