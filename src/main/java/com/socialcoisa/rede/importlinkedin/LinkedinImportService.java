@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -788,7 +787,9 @@ public class LinkedinImportService {
 					if (entry.isDirectory() || !USED_CSVS.contains(simple)) {
 						continue;
 					}
-					// Each copy is inflated and skipped, so it must count before the dedupe.
+					// Each copy is inflated and skipped, so it must count before the dedupe. The test
+					// that pins MAX_ENTRIES (LinkedinImportServiceTests) relies on this order: moving
+					// the counter after the dedupe would stop repeated copies from being counted.
 					if (++usedEntries > MAX_ENTRIES) {
 						throw tooLarge();
 					}
@@ -802,10 +803,8 @@ public class LinkedinImportService {
 					csvs.put(simple, stripBom(out.toString(StandardCharsets.UTF_8)));
 				}
 			}
-		} catch (ZipException error) {
-			// A central directory is read up front: this is a truncated/non-ZIP upload, never a cap.
-			throw new ApiException(400, "INVALID_FILE", "Não foi possível ler o arquivo. É um .zip do LinkedIn?");
 		} catch (IOException | IllegalArgumentException error) {
+			// A central directory is read up front: a ZipException is a truncated/non-ZIP upload, never a cap.
 			throw new ApiException(400, "INVALID_FILE", "Não foi possível ler o arquivo. É um .zip do LinkedIn?");
 		} finally {
 			if (spooled != null) {
