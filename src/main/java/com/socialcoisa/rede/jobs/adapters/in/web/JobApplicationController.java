@@ -40,8 +40,8 @@ import com.socialcoisa.rede.shared.web.StatusResponse;
  * quem publicou a vaga (estado, entrevista e jornada) e a lista do próprio candidato.
  *
  * <p>Mesma superfície de {@link JobContractController} (`/jobs/{jobId}/applications/...`), arquivo
- * próprio por recurso: a vaga é de {@link JobPostingController}, e o processo seletivo interno
- * (etapas, kanban e ficha) é de {@link SelectionProcessController}. Os tipos de resposta ficam em
+ * próprio por recurso: a vaga é de {@link JobController}, e o processo seletivo interno (etapas,
+ * kanban e ficha) é de {@link SelectionProcessController}. Os tipos de resposta ficam em
  * {@link JobContractViews}: o JSON sai deles, e a forma é o contrato.</p>
  */
 @RestController
@@ -330,12 +330,6 @@ public class JobApplicationController {
 	private static int pageLimit(int limit) {
 		return Math.clamp(limit, 1, 100);
 	}
-
-	/** As três listagens: dá para ver quais são as candidaturas de quem pede. */
-	enum PageKind {
-		LIST, MINE, APPLICATIONS
-	}
-
 
 	/** Instante ISO-8601; ausente ou inválido é erro do cliente (422), não erro interno. */
 	private static Instant parseInstant(String raw, String field) {
