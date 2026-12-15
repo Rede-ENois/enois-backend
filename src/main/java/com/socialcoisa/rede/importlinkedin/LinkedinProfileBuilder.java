@@ -18,7 +18,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
  * nome entre exports, seções do perfil público. Os records do retrato são do
  * {@link LinkedinImportService}, que é a porta pública; aqui é a montagem.</p>
  */
-final class LinkedinProfileBuilder {
+class LinkedinProfileBuilder {
 
 	/** Teto de contatos por importação (o arquivo real costuma ter centenas, não milhares). */
 	private static final int MAX_CONTACTS = 5000;
@@ -26,18 +26,24 @@ final class LinkedinProfileBuilder {
 	private static final int MAX_NAME_LENGTH = 200;
 	private static final int MAX_EMAIL_LENGTH = 254;
 	private static final int MAX_TEXTO_CHARS = 120_000;
+	/** Teto de cada lado do "início - fim" e do "emitido em ...": mais que a linha útil do LinkedIn. */
+	private static final int MAX_FIM_CHARS = 200;
 
-	// ReDoS: as versões anteriores tinham `\\s*` dos dois lados do separador e `.+` no fim, o que
-	// admite backtracking exponencial sobre uma linha longa (o texto vem do ZIP que a pessoa sobe).
-	// Aqui a âncora divide: o lado esquerdo é limitado e o `.*` final não tem quantificador aninhado.
-	private static final java.util.regex.Pattern FAIXA_MESES = java.util.regex.Pattern
-		.compile("(?i)^\\s*(\\p{L}{3,12}\\.?(?:\\s+de)?\\s+\\d{4})\\s*[-–—]\\s*(.*)$");
-	private static final java.util.regex.Pattern FAIXA_ANOS = java.util.regex.Pattern
-		.compile("^(\\d{4})\\s*[-–—]\\s*(\\d{4}|.*)$");
+	// ReDoS: `\\s+`, `.+` e `.*` abertos sobre uma linha longa admitem backtracking que o CodeQL
+	// marca (polynomial-redos — o texto vem do ZIP que a pessoa sobe). Aqui todo quantificador é
+	// limitado e nada é aninhado: cada lado do separador cabe numa classe simples com teto.
+	private static final String SEPARADOR = "[-–—]";
+	/** O lado esquerdo ("mar de 2021" / "Jan 2020" / "2015"): mês, "de" e ano, cada um com teto. */
+	private static final String DATA_INICIO = "\\p{L}{3,12}\\.?(?: +de)? +\\d{4}";
+	private static final String LADO_DIREITO = "[^\\r\\n]*[^ \\r\\n][^\\r\\n]*";
+	private static final java.util.regex.Pattern FAIXA_MESES = java.util.regex.Pattern.compile(
+		"(?i)^(" + DATA_INICIO + ") *" + SEPARADOR + " *(" + LADO_DIREITO + ")$");
+	private static final java.util.regex.Pattern FAIXA_ANOS = java.util.regex.Pattern.compile(
+		"^(\\d{4}) *" + SEPARADOR + " *(" + LADO_DIREITO + ")$");
 	private static final java.util.regex.Pattern LINHA_DE_LOCAL = java.util.regex.Pattern
 		.compile("[\\p{L}\\p{M}' .,-]+");
-	private static final java.util.regex.Pattern EMITIDO = java.util.regex.Pattern
-		.compile("(?i)^(?:emitido em|issued)\\s+(.+)$");
+	private static final java.util.regex.Pattern EMITIDO = java.util.regex.Pattern.compile(
+		"(?i)^(?:emitido em|issued) +(" + LADO_DIREITO + ")$");
 
 	// ===== retrato do arquivo (CSVs) =====
 
@@ -524,21 +530,21 @@ final class LinkedinProfileBuilder {
 		if (!StringUtils.hasText(linha)) {
 			return null;
 		}
-		var m = FAIXA_MESES.matcher(linha);
-		if (!m.matches() && (m = FAIXA_ANOS.matcher(linha)) != null && !m.matches()) {
+		String[] faixa = faixaPeloPadrao(linha);
+		if (faixa == null) {
 			return null;
 		}
-		String inicio = parseDate(m.group(1).trim());
+		String inicio = parseDate(faixa[0]);
 		if (inicio == null) {
 			// Ano solto ("2015 - 2019", comum em formação): janeiro na entrada e dezembro na saída,
 			// para a faixa não encolher — em ISO completo, que é o que a API do perfil aceita.
-			inicio = m.group(1).trim().matches("\\d{4}") ? m.group(1).trim() + "-01-01" : null;
+			inicio = faixa[0].matches("\\d{4}") ? faixa[0] + "-01-01" : null;
 		}
 		if (inicio == null) {
 			return null;
 		}
 		// O fim vem antes do "· duração" ("mar de 2021 - o momento · 4 anos 2 meses").
-		String ladoFim = m.group(2).split("·")[0].trim();
+		String ladoFim = faixa[1].split("·")[0].trim();
 		boolean atual = ladoFim.matches("(?i)(o momento|presente|atualmente|present|now|current.*)");
 		String fim = atual ? null : parseDate(ladoFim);
 		if (!atual && fim == null && ladoFim.matches("\\d{4}")) {
@@ -548,6 +554,25 @@ final class LinkedinProfileBuilder {
 			atual = true;
 		}
 		return new String[] { inicio, fim, String.valueOf(atual) };
+	}
+
+	/**
+	 * Os padrões do texto colado: sem quantidade aberta sobre a linha (o texto vem da pessoa) —
+	 * ver o comentário das constantes.
+	 */
+	static String[] faixaPeloPadrao(String linha) {
+		if (!StringUtils.hasText(linha)) {
+			return null;
+		}
+		var m = FAIXA_MESES.matcher(linha);
+		if (!m.matches() && !(m = FAIXA_ANOS.matcher(linha)).matches()) {
+			return null;
+		}
+		return new String[] { m.group(1).trim(), m.group(2).trim() };
+	}
+
+	static boolean emitido(String linha) {
+		return EMITIDO.matcher(linha).matches();
 	}
 
 	/** "Emitido em mar de 2022 · Sem validade": nome/emissor 1–2 linhas antes, link depois. */
@@ -576,7 +601,7 @@ final class LinkedinProfileBuilder {
 					url = link.group();
 					break;
 				}
-				if (faixa(linhas.get(indices.get(q))) != null || EMITIDO.matcher(linhas.get(indices.get(q))).matches()) {
+				if (faixa(linhas.get(indices.get(q))) != null || emitido(linhas.get(indices.get(q)))) {
 					break;
 				}
 			}
