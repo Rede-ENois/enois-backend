@@ -118,13 +118,18 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 		}
 	}
 
+	@Override
+	public boolean hasRepository(SuggestionTarget target) {
+		return target.publico() && repositories.containsKey(target) && !webBase.isEmpty();
+	}
+
 	/**
 	 * A tela de issue nova com título e corpo preenchidos. Só para os destinos públicos, e só quando
 	 * o repositório está configurado: destino desligado continua respondendo como desligado.
 	 */
 	@Override
 	public Optional<String> prefilledIssueUrl(SuggestionTarget target, String title, String body) {
-		if (!target.publico() || repositories.get(target) == null || webBase.isEmpty()) {
+		if (!hasRepository(target)) {
 			return Optional.empty();
 		}
 		return Optional.of(webBase + "/" + repositories.get(target) + "/issues/new?title="

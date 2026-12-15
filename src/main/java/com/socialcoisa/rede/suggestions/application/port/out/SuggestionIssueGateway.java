@@ -30,6 +30,9 @@ public interface SuggestionIssueGateway {
 	 */
 	Optional<String> prefilledIssueUrl(SuggestionTarget target, String title, String body);
 
+	/** Whether the target has a configured repository (and web address) to open issues at. */
+	boolean hasRepository(SuggestionTarget target);
+
 	enum Availability {
 		READY,
 		/** No dedicated suggestions token: every target is off. */

@@ -33,10 +33,12 @@ interface SpringDataSuggestionJpaRepository extends JpaRepository<SuggestionJpaE
 		update SuggestionJpaEntity s
 		set s.status = com.socialcoisa.rede.suggestions.domain.SuggestionStatus.PUBLISHED,
 			s.reviewedBy = :reviewedBy, s.reviewedAt = :at,
-			s.publishAttemptedAt = coalesce(s.publishAttemptedAt, :at)
+			s.publishAttemptedAt = coalesce(s.publishAttemptedAt, :at),
+			s.handedOffAt = :handedOffAt
 		where s.id = :id and s.status = com.socialcoisa.rede.suggestions.domain.SuggestionStatus.PENDING
 		""")
-	int claimForPublishing(@Param("id") String id, @Param("reviewedBy") String reviewedBy, @Param("at") Instant at);
+	int claimForPublishing(@Param("id") String id, @Param("reviewedBy") String reviewedBy, @Param("at") Instant at,
+			@Param("handedOffAt") Instant handedOffAt);
 
 	@Modifying(flushAutomatically = true, clearAutomatically = true)
 	@Query("""

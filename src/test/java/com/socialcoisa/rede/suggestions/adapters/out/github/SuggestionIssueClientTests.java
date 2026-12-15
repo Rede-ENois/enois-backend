@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.suggestions.adapters.out.github;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -81,6 +82,13 @@ class SuggestionIssueClientTests {
 			"o suporte é privado: o texto não vai para repositório público pela API");
 		assertTrue(client.prefilledIssueUrl(SuggestionTarget.SUPPORT, "", "").isEmpty());
 		assertTrue(requests.isEmpty(), "montar o link não fala com o GitHub");
+
+		// A sonda que a aprovação pela tela usa: mesmo critério do link, sem montar nada.
+		assertTrue(client.hasRepository(SuggestionTarget.FRONTEND));
+		assertFalse(client.hasRepository(SuggestionTarget.SUPPORT), "o suporte nunca tem repositório público");
+		assertFalse(client("suggestions-token", "org/backend", "", "").hasRepository(SuggestionTarget.FRONTEND));
+		assertFalse(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "org/frontend", "", "", "")
+			.hasRepository(SuggestionTarget.FRONTEND), "sem base web não há tela");
 	}
 
 	@Test

@@ -58,6 +58,9 @@ class SuggestionJpaEntity {
 	@Column(name = "publish_attempted_at")
 	private Instant publishAttemptedAt;
 
+	@Column(name = "handed_off_at")
+	private Instant handedOffAt;
+
 	protected SuggestionJpaEntity() {
 	}
 
@@ -75,11 +78,12 @@ class SuggestionJpaEntity {
 		entity.githubIssueNumber = suggestion.githubIssueNumber();
 		entity.githubIssueUrl = suggestion.githubIssueUrl();
 		entity.publishAttemptedAt = suggestion.publishAttemptedAt();
+		entity.handedOffAt = suggestion.handedOffAt();
 		return entity;
 	}
 
 	Suggestion toDomain() {
 		return new Suggestion(id, userId, target, title, body, status, createdAt, reviewedBy, reviewedAt,
-			githubIssueNumber, githubIssueUrl, publishAttemptedAt);
+			githubIssueNumber, githubIssueUrl, publishAttemptedAt, handedOffAt);
 	}
 }

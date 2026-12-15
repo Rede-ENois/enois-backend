@@ -2,6 +2,7 @@ package com.socialcoisa.rede.suggestions.application;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -113,7 +114,7 @@ public class SuggestionService {
 		String url = gateway.prefilledIssueUrl(suggestion.target(), issueTitle(suggestion), issueBody(suggestion))
 			.orElseThrow(() -> new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
 				"O repositório de destino desta sugestão ainda não foi configurado."));
-		Review review = claim(suggestion, moderatorId);
+		Review review = claim(suggestion, moderatorId, true);
 		return new Prefilled(repository.save(find(id)), url);
 	}
 
@@ -130,15 +131,20 @@ public class SuggestionService {
 				}
 			}
 		}
-		else if (gateway.prefilledIssueUrl(suggestion.target(), "", "").isEmpty()) {
+		else if (!gateway.hasRepository(suggestion.target())) {
 			throw new ApiException(503, "SUGGESTIONS_GITHUB_DISABLED",
 				"O repositório de destino desta sugestão ainda não foi configurado.");
 		}
-		return claim(suggestion, moderatorId);
+		return claim(suggestion, moderatorId, false);
 	}
 
-	private Review claim(Suggestion suggestion, String moderatorId) {
-		if (!repository.claimForPublishing(suggestion.id(), moderatorId, clock.instant())) {
+	/**
+	 * {@code handedOff} é a aprovação pela tela: o status é PUBLISHED (a fila não devolve a sugestão)
+	 * e {@code handedOffAt} grava que o texto foi para o formulário do moderador, sem link de issue.
+	 */
+	private Review claim(Suggestion suggestion, String moderatorId, boolean handedOff) {
+		Instant now = clock.instant();
+		if (!repository.claimForPublishing(suggestion.id(), moderatorId, now, handedOff ? now : null)) {
 			throw new ApiException(409, "SUGGESTION_ALREADY_REVIEWED", "Esta sugestão já foi analisada.");
 		}
 		return new Review(suggestion);

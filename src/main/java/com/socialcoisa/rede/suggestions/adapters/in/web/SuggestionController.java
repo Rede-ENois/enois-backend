@@ -97,23 +97,30 @@ class SuggestionController {
 	}
 
 	/** Visão de quem sugeriu: só o que ele mesmo escreveu e o andamento. */
+	/**
+	 * {@code handedOffAt} preenchido explica o {@code githubIssueUrl} nulo de um PUBLISHED: o texto
+	 * foi entregue ao formulário privado, não existe issue no app. Nulo nos demais casos.
+	 */
 	record SuggestionView(String id, String target, String title, String body, String status, String githubIssueUrl,
-			String createdAt) {
+			String handedOffAt, String createdAt) {
 		static SuggestionView from(Suggestion suggestion) {
 			return new SuggestionView(suggestion.id(), suggestion.target().name(), suggestion.title(),
 				suggestion.body(), suggestion.status().name(), suggestion.githubIssueUrl(),
+				suggestion.handedOffAt() == null ? null : suggestion.handedOffAt().toString(),
 				suggestion.createdAt().toString());
 		}
 	}
 
 	/** Visão do painel: o id de quem sugeriu serve para ação de moderação, nunca vai para a issue. */
 	record SuggestionAdminView(String id, String userId, String target, String title, String body, String status,
-			String githubIssueNumber, String githubIssueUrl, String reviewedBy, String reviewedAt, String createdAt) {
+			String githubIssueNumber, String githubIssueUrl, String handedOffAt, String reviewedBy, String reviewedAt,
+			String createdAt) {
 		static SuggestionAdminView from(Suggestion suggestion) {
 			return new SuggestionAdminView(suggestion.id(), suggestion.userId(), suggestion.target().name(),
 				suggestion.title(), suggestion.body(), suggestion.status().name(),
 				suggestion.githubIssueNumber() == null ? null : suggestion.githubIssueNumber().toString(),
-				suggestion.githubIssueUrl(), suggestion.reviewedBy(),
+				suggestion.githubIssueUrl(),
+				suggestion.handedOffAt() == null ? null : suggestion.handedOffAt().toString(), suggestion.reviewedBy(),
 				suggestion.reviewedAt() == null ? null : suggestion.reviewedAt().toString(),
 				suggestion.createdAt().toString());
 		}
