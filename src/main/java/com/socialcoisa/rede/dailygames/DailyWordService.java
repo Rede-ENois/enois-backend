@@ -72,7 +72,11 @@ public class DailyWordService {
 	public record Guess(String word, List<String> marks) {
 	}
 
-	public record State(LocalDate date, String status, List<Guess> guesses, int streak) {
+	/**
+	 * {@code answer} só viaja quando o desafio terminou: quem perdeu vê a palavra certa no lugar do
+	 * último palpite, e quem ainda joga não consegue ler a resposta no próprio estado.
+	 */
+	public record State(LocalDate date, String status, List<Guess> guesses, int streak, String answer) {
 	}
 
 	public record Entry(String username, String name, int attempts, String completedAt) {
@@ -119,7 +123,12 @@ public class DailyWordService {
 			streak++;
 			expected = expected.minusDays(1);
 		}
-		return new State(day, statuses.isEmpty() ? "NOT_STARTED" : statuses.get(0), guesses, streak);
+		String status = statuses.isEmpty() ? "NOT_STARTED" : statuses.get(0);
+		String answer = "WON".equals(status) || "LOST".equals(status)
+			? jdbc.queryForObject("select answer from daily_word_challenges where challenge_date=?", String.class,
+				Date.valueOf(day))
+			: null;
+		return new State(day, status, guesses, streak, answer);
 	}
 
 	@Transactional

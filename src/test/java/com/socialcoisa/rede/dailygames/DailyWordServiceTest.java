@@ -40,6 +40,27 @@ class DailyWordServiceTest {
 	}
 
 	@Test
+	void lostChallengeRevealsTheAnswerAndOnlyAfterFinishing() {
+		JdbcTemplate jdbc = database();
+		MutableClock clock = new MutableClock(Instant.parse("2026-10-18T12:00:00Z"));
+		DailyWordService service = new DailyWordService(jdbc, clock, mock(CoinService.class));
+		service.start("u1");
+		String answer = jdbc.queryForObject("select answer from daily_word_challenges", String.class);
+		List<String> wrongWords = List.of("AMIGO", "AMORA", "CARRO", "PORTA", "FORTE", "TERRA", "VERDE").stream()
+			.filter(w -> !w.equals(answer)).toList();
+		var first = service.guess("u1", wrongWords.get(0), "request_lost_0", null);
+		assertNull(first.answer(), "desafio em andamento: a resposta nao pode sair no estado");
+		var last = first;
+		for (int i = 1; i < 6; i++) {
+			last = service.guess("u1", wrongWords.get(i), "request_lost_" + i, null);
+		}
+		assertEquals("LOST", last.status());
+		// Quem errou as seis vê a palavra certa no fim, e não o ultimo palpite (#1386).
+		assertEquals(answer, last.answer());
+		assertEquals(answer, service.state("u1", null).answer());
+	}
+
+	@Test
 	void repeatedLettersOnlyConsumeAvailableOccurrences() {
 		assertArrayEquals(new String[] { "CORRECT", "ABSENT", "ABSENT", "ABSENT", "CORRECT" },
 			WordRules.evaluate("AMORA", "AAAAA"));
