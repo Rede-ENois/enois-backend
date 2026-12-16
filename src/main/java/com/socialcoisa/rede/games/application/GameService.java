@@ -384,11 +384,9 @@ public class GameService {
 		if (ledger.existsByKindAndRefId(com.socialcoisa.rede.coin.domain.CoinEntry.Kind.PURCHASE, ref)) {
 			return;
 		}
-		// A falta de faísca sai como 400 `INSUFFICIENT_SPARKS` (o código que a plataforma já usa em
-		// toda compra); o 402 não serve porque este app o reserva para pagamento exigido (#1413).
-		if (coins.balance(userId) < amount) {
-			throw new ApiException(400, "INSUFFICIENT_SPARKS", "Faíscas insuficientes.");
-		}
+		// Conferência e débito com as contas travadas: a conferência por fora deixava dois pedidos
+		// simultâneos passarem juntos e o segundo morrer no débito.
+		coins.requireBalanceToPurchase(userId, amount);
 		coins.purchase(userId, amount, ref,
 			"Gasto no jogo " + game.title() + (org.springframework.util.StringUtils.hasText(motivo)
 				? " — " + motivo.trim() : ""));

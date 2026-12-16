@@ -151,6 +151,35 @@ class GameSpendingShareTests {
 		assertThat(saldo(jogador)).isEqualTo(saldo);
 	}
 
+	@Test
+	void doisGastosDoMesmoPedidoNaMesmaContaDebitamUmaVez() throws Exception {
+		when(emailService.sendHtml(anyString(), anyString(), anyString())).thenReturn(true);
+		var jogador = new TestAuthHelper(mockMvc, objectMapper).authenticate("b3_gasto_corrida");
+		String sufixo = UUID.randomUUID().toString().replace("-", "");
+		String jogoId = "game_b3_corrida_" + sufixo;
+		Instant criadoEm = Instant.now().minusSeconds(60);
+		games.save(Game.submit(jogoId, jogador.userId(), "gasto-corrida-" + sufixo, "Jogo da corrida",
+			null, null, "https://8.8.8.8/corrida", null, criadoEm)
+			.approve("revisor_b3", "Aprovado", criadoEm));
+		long inicial = saldo(jogador);
+		assertThat(inicial).isGreaterThanOrEqualTo(3L);
+
+		// Os dois pedidos levam o mesmo requestId: é o caso em que o jogo repete o pedido depois de
+		// não ver a resposta. A segunda chamada não pode debitar outra vez — nem cair na
+		// conferência de saldo que já saiu, nem no débito depois dela.
+		for (int i = 0; i < 2; i++) {
+			mockMvc.perform(post("/games/" + jogoId + "/despesas")
+					.header("X-Session-Token", jogador.token())
+					.header("Idempotency-Key", "b3-corrida-" + sufixo + "-" + i)
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(objectMapper.writeValueAsString(Map.of(
+						"amount", 1L, "motivo", "Corrida", "requestId", "b3-corrida-pedido-" + sufixo))))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("DEBITED"));
+		}
+		assertThat(saldo(jogador)).isEqualTo(inicial - 1L);
+	}
+
 	private long saldo(TestAuthHelper.AuthSession jogador) throws Exception {
 		var result = mockMvc.perform(get("/carteira").header("X-Session-Token", jogador.token()))
 			.andExpect(status().isOk())
