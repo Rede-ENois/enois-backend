@@ -760,7 +760,11 @@ jobs:
               "IMAGEKIT_PRIVATE_KEY=${IMAGEKIT_PRIVATE_KEY}",
               "REDE_GIFS_GIPHY_KEY=${REDE_GIFS_GIPHY_KEY}",
               "MODERATION_LLM_API_KEY=${MODERATION_LLM_API_KEY}",
-              "NVIDIA_API_KEY=${NVIDIA_API_KEY}",
+              # A chave é a mesma `MODERATION_LLM_API_KEY`, com o nome do provedor (ver
+              # application.properties): a QA nunca teve `NVIDIA_API_KEY` e o `set -u` derrubava o
+              # deploy inteiro (run 49732287859, 2026-12-16). Vazio = a moderação volta ao
+              # provedor anterior, que é um estado válido.
+              "NVIDIA_API_KEY=${NVIDIA_API_KEY:-${MODERATION_LLM_API_KEY:-}}",
               "REDE_AUTH_SIGNUP_ENABLED=true",
               "SIGNUP_CAPTCHA_ENABLED=true",
               "REDE_MEDIA_STORAGE=${REDE_MEDIA_STORAGE}",
