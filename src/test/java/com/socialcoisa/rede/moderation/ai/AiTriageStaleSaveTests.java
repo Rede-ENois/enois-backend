@@ -157,7 +157,7 @@ class AiTriageStaleSaveTests {
 		var manager = new DataSourceTransactionManager(
 			new DriverManagerDataSource("jdbc:h2:mem:triage_stale;MODE=LEGACY"));
 		return new ModerationAiService(repo, NO_CONTENT, NO_MEDIA, manager, llmUrl(), "chave-teste",
-			"beta-llm/qwen3.8-27b", new tools.jackson.databind.ObjectMapper());
+			"beta-llm/qwen3.8-27b", "", 0.1, new tools.jackson.databind.ObjectMapper());
 	}
 
 	private static final ReportedContentReader NO_CONTENT =
