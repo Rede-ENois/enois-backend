@@ -880,6 +880,11 @@ public class CoinService {
 		return Duration.between(account.createdAt(), clock.instant()).compareTo(NEW_ACCOUNT_WINDOW) < 0;
 	}
 
+	/** A mensagem de um lançamento como o dono a vê: decifrada (dado pessoal em repouso). */
+	public String messageOf(CoinEntry entry) {
+		return decifrar(entry.message());
+	}
+
 	@Transactional(readOnly = true)
 	public long balance(String accountId) {
 		return ensureAccount(accountId).balance();

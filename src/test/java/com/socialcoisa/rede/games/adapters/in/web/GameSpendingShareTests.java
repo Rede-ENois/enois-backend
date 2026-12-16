@@ -83,6 +83,74 @@ class GameSpendingShareTests {
 		assertThat(compartilhamentos).isEqualTo(1L);
 	}
 
+	/**
+	 * #1413: o criador confere a despesa pelo id do pedido, e quem não criou o jogo não vê nada.
+	 */
+	@Test
+	void criadorConfereADespesaPeloPedidoENinguemMaisVe() throws Exception {
+		when(emailService.sendHtml(anyString(), anyString(), anyString())).thenReturn(true);
+		var criador = new TestAuthHelper(mockMvc, objectMapper).authenticate("b4_criador_despesa");
+		var jogador = new TestAuthHelper(mockMvc, objectMapper).authenticate("b4_jogador_despesa");
+		String sufixo = UUID.randomUUID().toString().replace("-", "");
+		String jogoId = "game_b4_" + sufixo;
+		Instant criadoEm = Instant.now().minusSeconds(60);
+		games.save(Game.submit(jogoId, criador.userId(), "despesa-b4-" + sufixo, "Jogo de status",
+			null, null, "https://8.8.8.8/b4", null, criadoEm)
+			.approve("revisor_b4", "Aprovado", criadoEm));
+		String pedido = "b4-" + sufixo;
+		assertThat(saldo(jogador)).isGreaterThanOrEqualTo(2L);
+
+		mockMvc.perform(post("/games/" + jogoId + "/despesas")
+				.header("X-Session-Token", jogador.token())
+				.header("Idempotency-Key", "b4-despesa-" + sufixo)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("amount", 2L, "motivo", "Skin azul",
+					"requestId", pedido))))
+			.andExpect(status().isOk());
+
+		mockMvc.perform(get("/games/" + jogoId + "/despesas/" + pedido)
+				.header("X-Session-Token", criador.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("DEBITED"))
+			.andExpect(jsonPath("$.requestId").value(pedido))
+			.andExpect(jsonPath("$.amount").value(2))
+			.andExpect(jsonPath("$.motivo").value("Skin azul"));
+
+		mockMvc.perform(get("/games/" + jogoId + "/despesas/" + pedido)
+				.header("X-Session-Token", jogador.token()))
+			.andExpect(status().isForbidden());
+
+		mockMvc.perform(get("/games/" + jogoId + "/despesas/nunca-" + sufixo)
+				.header("X-Session-Token", criador.token()))
+			.andExpect(status().isNotFound());
+	}
+
+	/** Sem faísca para pagar, a despesa é recusada com o código que o jogo distingue (#1413). */
+	@Test
+	void semSaldoADespesaVoltaComoFaiscasInsuficientes() throws Exception {
+		when(emailService.sendHtml(anyString(), anyString(), anyString())).thenReturn(true);
+		var criador = new TestAuthHelper(mockMvc, objectMapper).authenticate("b4_criador_caro");
+		var jogador = new TestAuthHelper(mockMvc, objectMapper).authenticate("b4_jogador_caro");
+		String sufixo = UUID.randomUUID().toString().replace("-", "");
+		String jogoId = "game_b4c_" + sufixo;
+		Instant criadoEm = Instant.now().minusSeconds(60);
+		games.save(Game.submit(jogoId, criador.userId(), "despesa-caro-" + sufixo, "Jogo caro",
+			null, null, "https://8.8.8.8/b4c", null, criadoEm)
+			.approve("revisor_b4c", "Aprovado", criadoEm));
+		long saldo = saldo(jogador);
+
+		mockMvc.perform(post("/games/" + jogoId + "/despesas")
+				.header("X-Session-Token", jogador.token())
+				.header("Idempotency-Key", "b4-caro-" + sufixo)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("amount", saldo + 1_000L, "motivo", "Item caro",
+					"requestId", "b4-caro-" + sufixo))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("INSUFFICIENT_SPARKS"));
+
+		assertThat(saldo(jogador)).isEqualTo(saldo);
+	}
+
 	private long saldo(TestAuthHelper.AuthSession jogador) throws Exception {
 		var result = mockMvc.perform(get("/carteira").header("X-Session-Token", jogador.token()))
 			.andExpect(status().isOk())

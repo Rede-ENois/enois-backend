@@ -380,9 +380,50 @@ public class GameService {
 			throw new ApiException(400, "REQUEST_ID_REQUIRED", "O pedido do jogo precisa de um id.");
 		}
 		String ref = "game:" + gameId + ":" + requestId.trim();
+		// Pedido repetido não confere saldo: o débito já saiu e o jogo só quer o mesmo resultado.
+		if (ledger.existsByKindAndRefId(com.socialcoisa.rede.coin.domain.CoinEntry.Kind.PURCHASE, ref)) {
+			return;
+		}
+		// A falta de faísca sai como 400 `INSUFFICIENT_SPARKS` (o código que a plataforma já usa em
+		// toda compra); o 402 não serve porque este app o reserva para pagamento exigido (#1413).
+		if (coins.balance(userId) < amount) {
+			throw new ApiException(400, "INSUFFICIENT_SPARKS", "Faíscas insuficientes.");
+		}
 		coins.purchase(userId, amount, ref,
 			"Gasto no jogo " + game.title() + (org.springframework.util.StringUtils.hasText(motivo)
 				? " — " + motivo.trim() : ""));
+	}
+
+	/** Despesa já debitada de um jogador neste jogo, para o criador conferir (#1413). */
+	public record SpendStatus(String requestId, long amount, String motivo, java.time.Instant createdAt) {
+	}
+
+	/**
+	 * O criador do jogo confere uma despesa pelo id do pedido. A chave do ledger esconde o
+	 * jogador: daqui não sai conta nem id de quem comprou, e o pedido de outro jogo responde 404
+	 * como se não existisse.
+	 */
+	@Transactional(readOnly = true)
+	public SpendStatus spendStatus(String creatorId, String gameId, String requestId) {
+		com.socialcoisa.rede.games.domain.Game game = games.findById(gameId)
+			.orElseThrow(() -> new ApiException(404, "GAME_NOT_FOUND", "Jogo não encontrado."));
+		if (!game.ownedBy(creatorId)) {
+			throw new ApiException(403, "NOT_THE_CREATOR", "Só o criador confere as despesas do jogo.");
+		}
+		if (!org.springframework.util.StringUtils.hasText(requestId)) {
+			throw new ApiException(400, "REQUEST_ID_REQUIRED", "O pedido do jogo precisa de um id.");
+		}
+		String ref = "game:" + gameId + ":" + requestId.trim();
+		var entrada = ledger
+			.findByRefIdAndKind(ref, com.socialcoisa.rede.coin.domain.CoinEntry.Kind.PURCHASE)
+			.orElseThrow(() -> new ApiException(404, "SPEND_NOT_FOUND", "Nenhuma despesa com esse pedido."));
+		// O motivo não tem coluna própria: ele viaja no fim da mensagem do lançamento, que é cifrada
+		// em repouso como a de qualquer transferência. Pedido sem motivo sai só com o prefixo.
+		String prefixo = "Gasto no jogo " + game.title();
+		String mensagem = coins.messageOf(entrada);
+		String motivo = mensagem != null && mensagem.startsWith(prefixo + " — ")
+			? mensagem.substring((prefixo + " — ").length()) : null;
+		return new SpendStatus(requestId.trim(), -entrada.amount(), motivo, entrada.createdAt());
 	}
 
 	/**

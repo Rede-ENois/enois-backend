@@ -190,6 +190,20 @@ class GameController {
 		return Map.of("status", "DEBITED", "requestId", request.requestId());
 	}
 
+	/**
+	 * O JOGO confere a despesa: só o CRIADOR do jogo consulta, e só o pedido de um jogador daquele
+	 * jogo volta. É por aqui que um jogo com save na nuvem libera o item sem confiar no navegador
+	 * (#1413). Pedido que não cobrou responde 404.
+	 */
+	@GetMapping("/games/{gameId}/despesas/{requestId}")
+	Map<String, Object> spendStatus(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String gameId, @PathVariable String requestId) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		var despesa = games.spendStatus(user.id().value(), gameId, requestId);
+		return Map.of("requestId", despesa.requestId(), "status", "DEBITED", "amount", despesa.amount(),
+			"motivo", despesa.motivo() == null ? "" : despesa.motivo(), "debitedAt", despesa.createdAt().toString());
+	}
+
 	record ValidateTokenRequest(String token) {
 	}
 
