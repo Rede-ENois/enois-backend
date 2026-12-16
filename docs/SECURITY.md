@@ -9,7 +9,7 @@ arquivo primeiro e siga a ordem das fases.
 | Peça | Onde | Observação |
 | --- | --- | --- |
 | Denúncia com alvo e categoria | `moderation/` (V38+) | alvos: POST, COMMENT, USER, JOB (falta GAME) |
-| Triagem por IA da denúncia | `moderation/ai/ModerationAiService` + `AiVerdictApplicationService` + `ReportAiTriageScheduler` | provedor por env (`MODERATION_LLM_*`), desligável |
+| Triagem por IA da denúncia | `moderation/ai/ModerationAiService` + `AiVerdictApplicationService` + `ReportAiTriageScheduler` | provedor NVIDIA (`integrate.api.nvidia.com`, modelo `moonshotai/kimi-k3.1-pro`), por env (`MODERATION_LLM_*`, chave em `NVIDIA_API_KEY`), desligável |
 | Penalidades e recursos | `moderation/` + `shared/sanctions/SanctionGateReader` | restrição com confiança ≥ 0,7 e sem ambiguidade; ban só com recurso negado por humano |
 | Barreira de mídia | `moderation/` (V199) — ver [`MODERACAO-MIDIA.md`](MODERACAO-MIDIA.md) | imagem publicada é classificada mesmo sem denúncia; ação automática só acima do piso de confiança |
 | Auditoria | `shared/audit/AuditLogPersistenceAdapter` | usado nas decisões administrativas |
@@ -73,7 +73,7 @@ O detalhamento está em [`CHAMADAS.md`](CHAMADAS.md); aqui fica o resumo para o 
 | STUN/TURN | Só STUN; **sem TURN/coturn** | `deploy/runtime/config.js` |
 | Evidência da denúncia | Uma imagem JPEG estática (até 4 vídeos, lado maior 1280 px), gerada no momento da denúncia | `custom.js` do Epapo, `call-report-dialog.tsx` |
 | Aviso ao participante | **Nenhum**: a captura é silenciosa e o Epapo não a registra em log | `custom.js` |
-| Triagem por IA | A triagem recebe o relato e a imagem (no máximo 2) no endpoint externo configurado em `MODERATION_LLM_*` | `ModerationAiService.reportImages` |
+| Triagem por IA | A triagem recebe o relato e a imagem (no máximo 2) no provedor externo configurado em `MODERATION_LLM_*` (NVIDIA por padrão) | `ModerationAiService.reportImages` |
 | Decisão | **Humana**: `AiVerdictApplicationService` ignora alvo `CALL` na penalidade automática | `AiVerdictApplicationService` |
 | Retenção da evidência | **Não há retenção automática**: `REPORT_CAPTURE` não gera `media_deletion_job`, e não há purge temporal de `reports`/`call_reports`/`call_sessions` | `MediaDeletionWorker`, `ModerationCleanupWorker` |
 | Acesso à evidência | Binário servido só a moderador (`private, no-store`), **mas** `GET /media/{mediaId}` é público e expõe `objectKey`/`cdnUrl` do asset | `MediaStorageProxyController`, `MediaContractController` |
