@@ -26,6 +26,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -246,15 +247,27 @@ class RbuFlowTests {
 		LocalDate dia = clock.today();
 		ExecutorService pool = Executors.newFixedThreadPool(2);
 		CountDownLatch largada = new CountDownLatch(1);
-		Callable<RbuDistributor.DayOutcome> corrida = () -> {
+		Callable<Object> corrida = () -> {
 			largada.await();
-			return distributor.closeDay(dia);
+			try {
+				return distributor.closeDay(dia);
+			}
+			catch (RuntimeException perdeu) {
+				return perdeu;
+			}
 		};
-		Future<RbuDistributor.DayOutcome> primeira = pool.submit(corrida);
-		Future<RbuDistributor.DayOutcome> segunda = pool.submit(corrida);
+		Future<Object> primeira = pool.submit(corrida);
+		Future<Object> segunda = pool.submit(corrida);
 		largada.countDown();
-		primeira.get();
-		segunda.get();
+		// As duas disputam a reserva (lock otimista da conta): uma paga, a outra PODE terminar com
+		// lock otimista em vez de devolver o desfecho. A prova é "pagou uma vez", não "as duas voltaram":
+		// o resultado de quem perdeu é aceito nas duas formas, e um erro de outra natureza falha.
+		for (Future<Object> resultado : List.of(primeira, segunda)) {
+			assertThat(resultado.get())
+				.as("quem perdeu a corrida devolve o desfecho ou o lock otimista")
+				.satisfiesAnyOf(fim -> assertThat(fim).isInstanceOf(RbuDistributor.DayOutcome.class),
+					fim -> assertThat(fim).isInstanceOf(ObjectOptimisticLockingFailureException.class));
+		}
 		pool.shutdown();
 		assertThat(creditos(a.userId(), dia)).as("concorrência não duplica").isEqualTo(1);
 		assertThat(lancamentos(a.userId(), "rbu:" + a.userId() + ":" + dia)).isEqualTo(1);
