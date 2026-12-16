@@ -710,6 +710,10 @@ jobs:
           # 0.55GB de 1GB. Subir para 2GB (reserva 1GB) e dar 60% do limite a JVM (heap ate
           # 1.2GB, em vez dos 256MB que 25% davam) cabe sem disputo com os vizinhos.
           # (O JSON abaixo NAO aceita comentario: ele vai cru no corpo do POST da Portainer.)
+          # O JSON nao aceita comentario em lugar nenhum — nem dentro do array "Env" (o comentario
+          # do #1365 na linha da NVIDIA quebrava o corpo do POST: "invalid character '#' looking for
+          # beginning of value", run 49743556460). A chave da NVIDIA e a mesma
+          # `MODERATION_LLM_API_KEY`, com o nome do provedor (ver application.properties).
           # The payload carries every secret: private temp file, removed however the step ends
           # (self-hosted runners keep /tmp between jobs).
           # REDE_DECEPTION_ENABLED (no JSON abaixo): camada de deception LIGADA na QA — decoys sob
@@ -760,11 +764,7 @@ jobs:
               "IMAGEKIT_PRIVATE_KEY=${IMAGEKIT_PRIVATE_KEY}",
               "REDE_GIFS_GIPHY_KEY=${REDE_GIFS_GIPHY_KEY}",
               "MODERATION_LLM_API_KEY=${MODERATION_LLM_API_KEY}",
-              # A chave é a mesma `MODERATION_LLM_API_KEY`, com o nome do provedor (ver
-              # application.properties): a QA nunca teve `NVIDIA_API_KEY` e o `set -u` derrubava o
-              # deploy inteiro (run 49732287859, 2026-12-16). Vazio = a moderação volta ao
-              # provedor anterior, que é um estado válido.
-              "NVIDIA_API_KEY=${NVIDIA_API_KEY:-${MODERATION_LLM_API_KEY:-}}",
+              "NVIDIA_API_KEY=${MODERATION_LLM_API_KEY}",
               "REDE_AUTH_SIGNUP_ENABLED=true",
               "SIGNUP_CAPTCHA_ENABLED=true",
               "REDE_MEDIA_STORAGE=${REDE_MEDIA_STORAGE}",
@@ -789,6 +789,11 @@ jobs:
               "REDE_CALLS_EPAPO_GATEWAY_URL=${REDE_CALLS_EPAPO_GATEWAY_URL}",
               "REDE_CALLS_EPAPO_INTERNAL_TOKEN=${REDE_CALLS_EPAPO_INTERNAL_TOKEN}",
               "REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN=${REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN}",
+              # O .properties chama de `rede.calls.epapo.url`; sem o nome que o Spring lê, as quatro
+              # variáveis do Epapo nunca chegavam ao container (o health check caía no 403 do
+              # Cloudflare porque a chamada saía sem os tokens).
+              "REDE_CALLS_EPAPO_URL=${REDE_CALLS_EPAPO_URL}",
+              "REDE_CALLS_EPAPO_GATEWAY_URL=${REDE_CALLS_EPAPO_GATEWAY_URL}",
               "REDE_NETWORK_CONFIG_SIGNING_KEY=${QA_REDE_NETWORK_CONFIG_SIGNING_KEY}",
               "REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY=${QA_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY}",
               "TRUSTED_PROXY_IPS=154.12.230.97",
