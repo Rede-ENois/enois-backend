@@ -546,8 +546,6 @@ jobs:
           # A URL é a origem pública do Epapo, com https e sem barra no fim. O gateway-url é
           # o endereço que ESTE backend alcança; hoje é o mesmo host público, porque o
           # auth-gateway só aceita o IP do backend no ufw.
-          REDE_CALLS_EPAPO_URL: ${{ vars.REDE_CALLS_EPAPO_URL }}
-          REDE_CALLS_EPAPO_GATEWAY_URL: ${{ vars.REDE_CALLS_EPAPO_GATEWAY_URL }}
           REDE_CALLS_EPAPO_INTERNAL_TOKEN: ${{ secrets.REDE_CALLS_EPAPO_INTERNAL_TOKEN }}
           REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN: ${{ secrets.REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN }}
         run: |
@@ -785,10 +783,6 @@ jobs:
               "DIDIT_MONTHLY_VERIFICATION_LIMIT=${DIDIT_MONTHLY_VERIFICATION_LIMIT}",
               "DIDIT_MONTHLY_BUDGET_USD=${DIDIT_MONTHLY_BUDGET_USD}",
               "DIDIT_AUTO_TOPUP=${DIDIT_AUTO_TOPUP}",
-              "REDE_CALLS_EPAPO_URL=${REDE_CALLS_EPAPO_URL}",
-              "REDE_CALLS_EPAPO_GATEWAY_URL=${REDE_CALLS_EPAPO_GATEWAY_URL}",
-              "REDE_CALLS_EPAPO_INTERNAL_TOKEN=${REDE_CALLS_EPAPO_INTERNAL_TOKEN}",
-              "REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN=${REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN}",
               "REDE_NETWORK_CONFIG_SIGNING_KEY=${QA_REDE_NETWORK_CONFIG_SIGNING_KEY}",
               "REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY=${QA_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY}",
               "TRUSTED_PROXY_IPS=154.12.230.97",
