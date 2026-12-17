@@ -242,7 +242,9 @@ public class CosmeticsService implements OfficialBadgeReader {
 
 	/**
 	 * Tira o look do perfil: só os espaços que ainda estão com as peças dele são esvaziados, então
-	 * uma peça trocada depois de vestir o look continua onde está. Dos emblemas saem só os do look,
+	 * uma peça trocada depois de vestir o look continua onde está; os espaços que o look tinha
+	 * guardado (cartão, placa, capa, efeito) recebem de volta o que estava ali antes. Dos emblemas
+	 * saem só os do look,
 	 * então os que já eram da pessoa (ou que ficaram de fora do teto) continuam. O status só sai se
 	 * ainda for o do look — um recado escrito depois não é apagado por engano.
 	 */
