@@ -35,6 +35,9 @@ public final class JobTaxonomy {
 		return null;
 	}
 
+	/** Os códigos de senioridade: os mesmos da régua de cargos e salários. */
+	public static final java.util.List<String> LEVELS = java.util.List.of("JUNIOR", "MID", "SENIOR", "LEAD");
+
 	/** JUNIOR, MID, SENIOR, LEAD — ou nulo. */
 	public static String level(String raw) {
 		if (raw == null || raw.isBlank()) {
