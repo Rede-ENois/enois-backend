@@ -1,0 +1,152 @@
+name: "Banco: backup"
+
+# Backup do banco de produção (MariaDB bare-metal em enois-node2) rodando na Actions.
+#
+# Roda no runner self-hosted de rótulo `backup`, que mora no host do banco e fala com ele por
+# localhost — o banco não abre porta para a internet (E-08 em docs/DEPLOYMENT.md) e o CI não
+# precisa de túnel. O rótulo é PRÓPRIO, e não o `docker-prod4` do deploy: o runner do deploy não
+# tem ferramentas de banco nem pode ser alvo de um job que lê a senha do banco. Como nos deploys,
+# números de banco não vêm de arquivo versionado: host, porta e usuário vêm de variáveis de
+# repositório, a senha de um secret, e NADA disso aparece em log. O grupo `banco-backup` garante
+# um por vez, nunca em paralelo com outro backup.
+#
+# Onde o backup fica:
+#   - no disco do host, em $BACKUP_PRIMARIO (padrão /var/backups/enois): o caminho de restauração;
+#   - no GitHub Actions como artifact (retenção BACKUP_ARTIFACT_DIAS): a cópia fora da máquina.
+#     Repositório público ⇒ o artifact é CIFRADO (age) com a chave pública da Mel; a chave privada
+#     NÃO fica em lugar nenhum do repositório nem em secret da Actions.
+#   - opcional, no rclone: BACKUP_RCLONE_REMOTE (ex.: "s3-espelho:enois-backup") espelha o diretório.
+#
+# Pré-requisito único: o secret BACKUP_AGE_PUBLIC_KEY (ver docs/RUNBOOK-MIGRACAO-NUVEM.md §Backup).
+# Sem ele o job falha antes de tocar no banco, em vez de publicar backup em claro.
+
+on:
+  schedule:
+    # 04:15 UTC = 01:15 em São Paulo: a janela mais calma do dia.
+    - cron: "15 4 * * *"
+  workflow_dispatch:
+    inputs:
+      verificar:
+        description: "Só verificar o backup mais recente (não gera outro)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: banco-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: 💾 Backup do banco → artefato cifrado
+    runs-on: [self-hosted, enois, backup]
+    timeout-minutes: 120
+    env:
+      MARIADB_HOST: ${{ vars.BACKUP_DB_HOST || '127.0.0.1' }}
+      MARIADB_PORT: ${{ vars.BACKUP_DB_PORT || '3306' }}
+      MARIADB_USER: ${{ vars.BACKUP_DB_USER || 'rede_prd' }}
+      MARIADB_DATABASE: ${{ vars.BACKUP_DB_NAME || 'rede_prd' }}
+      BACKUP_PRIMARIO: ${{ vars.BACKUP_DIR || '/var/backups/enois' }}
+      BACKUP_RETENCAO_DIAS: ${{ vars.BACKUP_RETENCAO_DIAS || '14' }}
+      BACKUP_ARTIFACT_DIAS: ${{ vars.BACKUP_ARTIFACT_DIAS || '30' }}
+      BACKUP_RCLONE_REMOTE: ${{ vars.BACKUP_RCLONE_REMOTE || '' }}
+      BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Barreira: sem chave pública não há backup cifrado, e backup em claro não entra em artifact.
+      - name: 🔐 Conferir chaves e ferramentas
+        env:
+          MARIADB_PASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "${BACKUP_AGE_PUBLIC_KEY:-}" ] || { echo "::error::secret BACKUP_AGE_PUBLIC_KEY ausente — o dump sairia em claro"; exit 1; }
+          [ -n "${MARIADB_PASSWORD:-}" ] || { echo "::error::secret BACKUP_DB_PASSWORD ausente"; exit 1; }
+          for bin in age mariadb-dump gzip sha256sum curl; do
+            command -v "$bin" >/dev/null || { echo "::error::falta $bin no runner"; exit 1; }
+          done
+          if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
+            command -v rclone >/dev/null || { echo "::error::BACKUP_RCLONE_REMOTE definido mas rclone não instalado"; exit 1; }
+          fi
+
+      - name: 🗂️ Dump completo + camada física (db-backup.sh)
+        env:
+          MARIADB_PASSWORD: ${{ secrets.BACKUP_DB_PASSWORD }}
+        if: ${{ inputs.verificar != true }}
+        run: |
+          set -euo pipefail
+          bash scripts/db-backup.sh | tee /tmp/banco-backup-saida.txt
+          dir=$(grep -oP '^==> Backup de .* em \K\S+' /tmp/banco-backup-saida.txt | tail -1)
+          echo "BACKUP_DIR_DIA=$dir" >> "$GITHUB_ENV"
+
+      - name: 🔁 Espelhar para o rclone (fora do host)
+        env:
+          BACKUP_DIR_DIA: ${{ env.BACKUP_DIR_DIA }}
+        if: ${{ inputs.verificar != true }}
+        run: |
+          set -euo pipefail
+          [ -n "${BACKUP_RCLONE_REMOTE:-}" ] || { echo "sem BACKUP_RCLONE_REMOTE: pulando espelho"; exit 0; }
+          rclone copy --immutable --checksum "$BACKUP_DIR_DIA" "${BACKUP_RCLONE_REMOTE}/$(basename "$BACKUP_DIR_DIA")"
+
+      - name: 🔑 Cifrar o backup (age) e preparar o artifact
+        if: ${{ inputs.verificar != true }}
+        run: |
+          set -euo pipefail
+          tar -C "$BACKUP_DIR_DIA" -czf /tmp/enois-banco.tgz .
+          age --encrypt --recipient "$BACKUP_AGE_PUBLIC_KEY" --output "/tmp/enois-banco-$(basename "$BACKUP_DIR_DIA").tgz.age" /tmp/enois-banco.tgz
+          rm -f /tmp/enois-banco.tgz
+          sha256sum /tmp/enois-banco-*.tgz.age | tee /tmp/enois-banco-sha256.txt
+
+      - name: 📤 Publicar artifact cifrado
+        if: ${{ inputs.verificar != true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: banco-cifrado-${{ github.run_id }}
+          path: |
+            /tmp/enois-banco-*.tgz.age
+            /tmp/enois-banco-sha256.txt
+          retention-days: ${{ env.BACKUP_ARTIFACT_DIAS }}
+          compression-level: 0
+
+      # Prova periódica de que o backup ABRE: baixa o artifact mais recente, confere o sha256 e,
+      # com a chave privada (secret BACKUP_AGE_IDENTITY, opcional), decifra e lê o manifesto do
+      # dump. Sem a chave privada, confere só a integridade do arquivo publicado.
+      - name: 🔎 Verificar o artifact mais recente
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_AGE_IDENTITY: ${{ secrets.BACKUP_AGE_IDENTITY }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=50" --jq '[.artifacts[] | select(.name | startswith("banco-cifrado-"))] | sort_by(.created_at) | last | .id')
+          [ -n "$id" ] && [ "$id" != "null" ] || { echo "::error::nenhum artifact de backup encontrado"; exit 1; }
+          mkdir -p /tmp/verifica && cd /tmp/verifica
+          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > backup.zip
+          unzip -q backup.zip
+          sha256sum --check enois-banco-sha256.txt
+          if [ -n "${BACKUP_AGE_IDENTITY:-}" ]; then
+            age --decrypt --identity <(printf '%s' "$BACKUP_AGE_IDENTITY") --output enois-banco.tgz enois-banco-*.tgz.age
+            tar -tzf enois-banco.tgz | grep -q 'logico/' || { echo "::error::o backup não tem a camada lógica"; exit 1; }
+            tar -xzf enois-banco.tgz -O --wildcards '*/MANIFESTO-*' | grep -q 'logico_verificado=true'
+            echo "==> backup $id decifra, tem o dump e o manifesto confirma logico_verificado=true"
+          else
+            echo "==> backup $id íntegro (sha256 confere); sem BACKUP_AGE_IDENTITY para decifrar aqui"
+          fi
+          rm -rf /tmp/verifica
+
+      # Limpeza dos artifacts antigos — a retenção do upload-artifact só começa depois da criação.
+      - name: 🧹 Podar artifacts vencidos
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          limite=$(( $(date -u +%s) - ${BACKUP_ARTIFACT_DIAS} * 86400 ))
+          gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq --argjson lim "$limite" '.artifacts[] | select(.name | startswith("banco-cifrado-")) | select(.created_at | fromdateiso8601 < $lim) | .id' \
+            | while read -r a; do
+                [ -n "$a" ] && gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$a" && echo "  removeu artifact $a"
+              done
