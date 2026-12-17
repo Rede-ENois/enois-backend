@@ -106,13 +106,19 @@ class InferenciaLeitor implements LeitorDeTexto {
 			java.util.Map<String, Object> payload = body(model, systemPrompt(), delimitar(texto), reasoningEffort, maxTokens);
 			String body = json.writeValueAsString(payload);
 			HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
-				.timeout(Duration.ofSeconds(25))
+				// Mesmo provedor e mesmo raciocinio da moderacao: 17-40 s medidos; 25 s cortava.
+				.timeout(Duration.ofSeconds(90))
 				.header("Content-Type", "application/json")
 				.header("User-Agent", "enois-leitura/1.0")
 				.header("Authorization", "Bearer " + apiKey)
 				.POST(HttpRequest.BodyPublishers.ofString(body))
 				.build();
 			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			if (response.statusCode() == 503) {
+				// Fila do roteador cheia (medida no provedor): uma repeticao, como na moderacao.
+				Thread.sleep(2000);
+				response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			}
 			if (response.statusCode() / 100 != 2) {
 				return Optional.empty();
 			}

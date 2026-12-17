@@ -7,6 +7,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -28,12 +29,23 @@ class ModerationProviderContractTests {
 	private HttpServer provedor;
 	private final AtomicReference<String> corpoRecebido = new AtomicReference<>();
 	private final AtomicReference<String> autorizacao = new AtomicReference<>();
+	private final AtomicInteger codigosForcados = new AtomicInteger();
 
 	@BeforeEach
 	void startFakeProvider() throws IOException {
 		provedor = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		provedor.createContext("/v1/chat/completions", exchange -> {
 			corpoRecebido.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			if (codigosForcados.getAndDecrement() > 0) {
+				// 503 "Overloaded" do roteador: o pedido nao foi processado.
+				byte[] recusa = "{\"message\":\"router policy class default queue max_wait_ms limit reached\"}"
+					.getBytes(StandardCharsets.UTF_8);
+				exchange.sendResponseHeaders(503, recusa.length);
+				try (var out = exchange.getResponseBody()) {
+					out.write(recusa);
+				}
+				return;
+			}
 			autorizacao.set(exchange.getRequestHeaders().getFirst("Authorization"));
 			String content = "{\\\"acao\\\":\\\"HUMAN_REVIEW\\\"}";
 			byte[] body = ("{\"choices\":[{\"message\":{\"content\":\"" + content + "\"}}]}")
@@ -104,6 +116,17 @@ class ModerationProviderContractTests {
 		servico("modelo-sem-raciocinio", "", 0, 0.1).complete("instrucao", "conteudo", List.of());
 
 		assertThat(JSON.readTree(corpoRecebido.get()).has("max_tokens")).isFalse();
+	}
+
+	@Test
+	void o503DaFilaDoProvedorTemUmaNovaTentativa() {
+		// Medido no provedor real: sob carga ele devolve 503 "Overloaded" sem processar o pedido.
+		// Sem repetir, o veredito simplesmente sumia. A segunda tentativa entrega a resposta.
+		codigosForcados.set(1);
+
+		assertThat(servico("moonshotai/kimi-k3.1-pro", "low", 16384, 0.1)
+			.complete("instrucao", "conteudo", List.of())).isPresent();
+		assertThat(codigosForcados.get()).isNegative();
 	}
 
 	@Test

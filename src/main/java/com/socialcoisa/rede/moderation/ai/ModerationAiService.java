@@ -51,6 +51,8 @@ public class ModerationAiService {
 	private final com.socialcoisa.rede.moderation.application.port.out.ReportedMediaReader mediaReader;
 	private final org.springframework.transaction.support.TransactionTemplate transaction;
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+	/** Espera antes da unica repeticao da chamada recusada com 503. */
+	static final long RETRY_BACKOFF_MS = 2000;
 
 	/**
 	 * O manager de transação é opcional: presente em produção (cada palpite é gravado numa
@@ -269,6 +271,11 @@ public class ModerationAiService {
 	/**
 	 * A chamada de fato, com a temperatura do campo (nao a constante 0.1 de antes): com
 	 * `reasoning-effort` preenchido o campo some e o esforco entra, porque o provedor recusa os dois.
+	 *
+	 * <p>Uma repeticao so, e apenas no 503: com o modelo raciocinando, o provedor respondeu 503
+	 * "Overloaded" (fila cheia) em boa parte das chamadas medidas, e a triagem nunca reenviaria —
+	 * o veredito simplesmente sumia. O 503 nao gasta token nem produz efeito, entao reenviar e
+	 * seguro; erro 4xx e resposta valida vazia nao se repetem.</p>
 	 */
 	Optional<String> complete(String systemInstruction, String userPromptText, List<byte[]> images) {
 		if (!available()) {
@@ -280,7 +287,9 @@ public class ModerationAiService {
 			payload.put("model", model);
 			String body = objectMapper.writeValueAsString(payload);
 			HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
-				.timeout(Duration.ofSeconds(30))
+				// Medido no provedor: 17-40 s por chamada sob carga; o raciocinio consome o teto
+				// inteiro antes de escrever. 30 s cortava chamadas validas.
+				.timeout(Duration.ofSeconds(90))
 				.header("Content-Type", "application/json")
 				// O endpoint fica atras de Cloudflare: UA de biblioteca (java-http-client) pode
 				// apanhar o bloqueio de assinatura (error 1010) — UA proprio evita.
@@ -289,6 +298,11 @@ public class ModerationAiService {
 				.POST(HttpRequest.BodyPublishers.ofString(body))
 				.build();
 			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			if (response.statusCode() == 503) {
+				// Fila do roteador cheia: o pedido nao foi processado. Espera curta e uma nova tentativa.
+				Thread.sleep(RETRY_BACKOFF_MS);
+				response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			}
 			if (response.statusCode() / 100 != 2) {
 				return Optional.empty();
 			}
