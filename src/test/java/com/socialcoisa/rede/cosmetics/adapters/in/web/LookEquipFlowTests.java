@@ -2,6 +2,7 @@ package com.socialcoisa.rede.cosmetics.adapters.in.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -201,6 +202,97 @@ class LookEquipFlowTests {
 		assertThat(me.get("avatarFrame").asText()).isEqualTo("moldura-violeta");
 		assertThat(me.get("statusText").asText()).isEqualTo("Recado novo");
 		assertThat(me.get("statusIcon").asText()).isEqualTo("cafe");
+	}
+
+	private void buy(TestAuthHelper.AuthSession user, String itemId) throws Exception {
+		mockMvc.perform(post("/loja/" + itemId + "/comprar").header("X-Session-Token", user.token()))
+			.andExpect(status().isOk());
+	}
+
+	private void equip(TestAuthHelper.AuthSession user, String itemId) throws Exception {
+		mockMvc.perform(post("/loja/" + itemId + "/equipar").header("X-Session-Token", user.token()))
+			.andExpect(status().isOk());
+	}
+
+	private void saveBanner(TestAuthHelper.AuthSession user, String key, Map<String, String> fields) throws Exception {
+		mockMvc.perform(patch("/me/profile").header("X-Session-Token", user.token()).header("Idempotency-Key", key)
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(fields)))
+			.andExpect(status().isOk());
+	}
+
+	@Test
+	void takingOffALookGivesBackThePiecesThatWereThereBefore() throws Exception {
+		var owner = wallet("look_equip_back");
+		buy(owner, "tema-noite-limpa");
+		equip(owner, "tema-noite-limpa");
+		buy(owner, "banner-noite-limpa");
+		equip(owner, "banner-noite-limpa");
+		buy(owner, "placa-noite-limpa");
+		equip(owner, "placa-noite-limpa");
+		buy(owner, "efeito-folhas-calmas");
+		equip(owner, "efeito-folhas-calmas");
+
+		// "Manhã de domingo" troca o cartão, a placa e o efeito, mas não tem capa: a capa fica.
+		mockMvc.perform(post("/loja/looks/look-manha-de-domingo/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+		JsonNode worn = me(owner);
+		assertThat(worn.get("cardTheme").asText()).isEqualTo("tema-papel");
+		assertThat(worn.get("nameplate").asText()).isEqualTo("placa-papel");
+		assertThat(worn.get("profileEffect").asText()).isEqualTo("efeito-estrelas");
+		assertThat(worn.get("bannerItem").asText()).isEqualTo("banner-noite-limpa");
+
+		takeOff(owner, "look-manha-de-domingo");
+		JsonNode back = me(owner);
+		assertThat(back.get("cardTheme").asText()).isEqualTo("tema-noite-limpa");
+		assertThat(back.get("nameplate").asText()).isEqualTo("placa-noite-limpa");
+		assertThat(back.get("profileEffect").asText()).isEqualTo("efeito-folhas-calmas");
+		assertThat(back.get("bannerItem").asText()).isEqualTo("banner-noite-limpa");
+	}
+
+	@Test
+	void takingOffALookGivesBackTheOwnBannerItCovered() throws Exception {
+		var owner = wallet("look_equip_banner");
+		String html = "<div style=\"background:linear-gradient(90deg,#7c3aed,#ec4899)\">capa</div>";
+		saveBanner(owner, "look-banner-1", Map.of("bannerHtml", html));
+		mockMvc.perform(post("/loja/looks/look-noite-limpa/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+		assertThat(me(owner).get("bannerItem").asText()).isEqualTo("banner-noite-limpa");
+
+		takeOff(owner, "look-noite-limpa");
+		JsonNode back = me(owner);
+		assertThat(back.get("bannerItem").isNull()).isTrue();
+		assertThat(back.get("bannerHtml").asText()).isEqualTo(html);
+	}
+
+	@Test
+	void aPieceChosenAfterTheLookIsNotUndoneByTakingItOff() throws Exception {
+		var owner = wallet("look_equip_own_choice");
+		buy(owner, "tema-noite-limpa");
+		equip(owner, "tema-noite-limpa");
+		mockMvc.perform(post("/loja/looks/look-manha-de-domingo/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+		// Depois de vestir o look, a pessoa escolheu a própria capa: o look não a apaga ao sair.
+		saveBanner(owner, "look-own-1", Map.of("banner", "https://ik.imagekit.io/x/capa.jpg"));
+
+		takeOff(owner, "look-manha-de-domingo");
+		JsonNode me = me(owner);
+		assertThat(me.get("cardTheme").asText()).isEqualTo("tema-noite-limpa");
+		assertThat(me.get("banner").asText()).isEqualTo("https://ik.imagekit.io/x/capa.jpg");
+		assertThat(me.get("bannerItem").isNull()).isTrue();
+	}
+
+	@Test
+	void wearingALookTwiceDoesNotForgetWhatWasThereBefore() throws Exception {
+		var owner = wallet("look_equip_twice");
+		buy(owner, "tema-noite-limpa");
+		equip(owner, "tema-noite-limpa");
+		mockMvc.perform(post("/loja/looks/look-manha-de-domingo/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+		wear(owner, "look-manha-de-domingo");
+
+		takeOff(owner, "look-manha-de-domingo");
+		assertThat(me(owner).get("cardTheme").asText()).isEqualTo("tema-noite-limpa");
 	}
 
 	@Test
