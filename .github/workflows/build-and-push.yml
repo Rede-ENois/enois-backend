@@ -713,7 +713,10 @@ jobs:
           # O JSON nao aceita comentario em lugar nenhum — nem dentro do array "Env": o comentario
           # do #1365 na linha da NVIDIA quebrava o corpo do POST ("invalid character '#' looking
           # for beginning of value", run 49743556460). A chave da NVIDIA e a mesma
-          # `MODERATION_LLM_API_KEY`, com o nome do provedor (ver application.properties).
+          # `MODERATION_LLM_API_KEY`, com o nome do provedor (ver application.properties): a linha
+          # `NVIDIA_API_KEY` do array reusa a variavel que ja esta no `env:` do step. Com
+          # `${NVIDIA_API_KEY}` cru a QA caia em "NVIDIA_API_KEY: unbound variable" (set -u) e o
+          # container novo nunca era criado (run 49697496503, 2026-12-16, commit ad370c00).
           # The payload carries every secret: private temp file, removed however the step ends
           # (self-hosted runners keep /tmp between jobs).
           # REDE_DECEPTION_ENABLED (no JSON abaixo): camada de deception LIGADA na QA — decoys sob
