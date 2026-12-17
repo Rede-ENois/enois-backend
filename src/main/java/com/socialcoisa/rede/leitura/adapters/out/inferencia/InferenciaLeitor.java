@@ -44,6 +44,8 @@ class InferenciaLeitor implements LeitorDeTexto {
 	private final boolean habilitado;
 	/** O mesmo `reasoning-effort` da moderacao: preenchido, a temperatura NAO vai na chamada. */
 	private final String reasoningEffort;
+	/** Mesmo teto de saida da moderacao: o raciocinio consome tokens antes do JSON da leitura. */
+	private final Integer maxTokens;
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
 
 	InferenciaLeitor(@Value("${rede.leitura.llm.base-url:${rede.moderation.llm.base-url:https://integrate.api.nvidia.com/v1}}") String baseUrl,
@@ -51,12 +53,14 @@ class InferenciaLeitor implements LeitorDeTexto {
 			@Value("${rede.leitura.llm.model:${rede.moderation.llm.model:moonshotai/kimi-k3.1-pro}}") String model,
 			@Value("${rede.leitura.habilitado:true}") boolean habilitado,
 			@Value("${rede.moderation.llm.reasoning-effort:low}") String reasoningEffort,
+			@Value("${rede.moderation.llm.max-tokens:0}") int maxTokens,
 			ObjectMapper json) {
 		this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
 		this.apiKey = apiKey;
 		this.model = model;
 		this.habilitado = habilitado;
 		this.reasoningEffort = reasoningEffort == null ? "" : reasoningEffort.strip();
+		this.maxTokens = maxTokens > 0 ? maxTokens : null;
 		this.json = json;
 	}
 
@@ -66,7 +70,15 @@ class InferenciaLeitor implements LeitorDeTexto {
 	 * contrato sem rede.
 	 */
 	static java.util.Map<String, Object> body(String model, String system, String user, String reasoningEffort) {
+		return body(model, system, user, reasoningEffort, null);
+	}
+
+	static java.util.Map<String, Object> body(String model, String system, String user, String reasoningEffort,
+			Integer maxTokens) {
 		java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+		if (maxTokens != null && maxTokens > 0) {
+			payload.put("max_tokens", maxTokens);
+		}
 		payload.put("model", model);
 		payload.put("messages", List.of(
 			java.util.Map.of("role", "system", "content", system),
@@ -91,7 +103,7 @@ class InferenciaLeitor implements LeitorDeTexto {
 			return Optional.empty();
 		}
 		try {
-			java.util.Map<String, Object> payload = body(model, systemPrompt(), delimitar(texto), reasoningEffort);
+			java.util.Map<String, Object> payload = body(model, systemPrompt(), delimitar(texto), reasoningEffort, maxTokens);
 			String body = json.writeValueAsString(payload);
 			HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
 				.timeout(Duration.ofSeconds(25))
