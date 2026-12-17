@@ -230,6 +230,7 @@ public class CosmeticsService implements OfficialBadgeReader {
 				}
 			}
 			else {
+				rememberLookSpace(profile, item);
 				applySlot(profile, item, true, now);
 			}
 		}
@@ -258,6 +259,9 @@ public class CosmeticsService implements OfficialBadgeReader {
 			}
 			else if (equipped(profile, item)) {
 				applySlot(profile, item, false, now);
+				if (hasLookSpace(item.kind())) {
+					profile.lookSpaceFreed(spaceOf(item.kind()), hasOwnBanner(profile));
+				}
 			}
 		}
 		profile.updateBadges(badges, now);
@@ -365,16 +369,57 @@ public class CosmeticsService implements OfficialBadgeReader {
 						now);
 				}
 			}
-			case CARD_THEME, NAMEPLATE, BANNER, PROFILE_EFFECT -> profile.updateProfileCosmetics(
-				item.kind() == CosmeticKind.CARD_THEME ? swap(profile.cardTheme(), id, equip) : profile.cardTheme(),
-				item.kind() == CosmeticKind.NAMEPLATE ? swap(profile.nameplate(), id, equip) : profile.nameplate(),
-				item.kind() == CosmeticKind.BANNER ? swap(profile.bannerItem(), id, equip) : profile.bannerItem(),
-				item.kind() == CosmeticKind.PROFILE_EFFECT ? swap(profile.profileEffect(), id, equip)
-					: profile.profileEffect(),
-				now);
+			// Um espaço por vez: `updateProfileCosmetics` regrava os quatro, e o valor que o look
+			// guardou no espaço anterior ainda não está no perfil.
+			case CARD_THEME -> profile.updateProfileCosmetics(swap(profile.cardTheme(), id, equip), profile.nameplate(),
+				profile.bannerItem(), profile.profileEffect(), now);
+			case NAMEPLATE -> profile.updateProfileCosmetics(profile.cardTheme(), swap(profile.nameplate(), id, equip),
+				profile.bannerItem(), profile.profileEffect(), now);
+			case BANNER -> profile.updateProfileCosmetics(profile.cardTheme(), profile.nameplate(),
+				swap(profile.bannerItem(), id, equip), profile.profileEffect(), now);
+			case PROFILE_EFFECT -> profile.updateProfileCosmetics(profile.cardTheme(), profile.nameplate(),
+				profile.bannerItem(), swap(profile.profileEffect(), id, equip), now);
 			case GARDEN -> profile.updateGardenStyle(swap(profile.gardenStyle(), id, equip), now);
 			case BADGE -> throw new IllegalArgumentException("Badges go to the badge list.");
 		}
+	}
+
+	/** Antes de o look ocupar um espaço, guarda o que estava ali para devolver ao tirar o look. */
+	private static void rememberLookSpace(UserProfile profile, Item item) {
+		if (!hasLookSpace(item.kind()) || item.id().equals(equippedId(profile, item.kind()))) {
+			return;
+		}
+		profile.rememberLookSpace(spaceOf(item.kind()), hasOwnBanner(profile));
+	}
+
+	/** Só estes espaços guardam o que estava ali: moldura, nome, emblemas e jardim não voltam. */
+	private static boolean hasLookSpace(CosmeticKind kind) {
+		return kind == CosmeticKind.BANNER || kind == CosmeticKind.CARD_THEME || kind == CosmeticKind.NAMEPLATE
+				|| kind == CosmeticKind.PROFILE_EFFECT;
+	}
+
+	private static String equippedId(UserProfile profile, CosmeticKind kind) {
+		return switch (kind) {
+			case CARD_THEME -> profile.cardTheme();
+			case NAMEPLATE -> profile.nameplate();
+			case BANNER -> profile.bannerItem();
+			case PROFILE_EFFECT -> profile.profileEffect();
+			default -> throw new IllegalArgumentException("Espaço do look desconhecido: " + kind);
+		};
+	}
+
+	private static boolean hasOwnBanner(UserProfile profile) {
+		return profile.banner() != null || profile.bannerHtml() != null;
+	}
+
+	private static String spaceOf(CosmeticKind kind) {
+		return switch (kind) {
+			case BANNER -> "banner";
+			case CARD_THEME -> "cardTheme";
+			case NAMEPLATE -> "nameplate";
+			case PROFILE_EFFECT -> "profileEffect";
+			default -> throw new IllegalArgumentException("Espaço do look desconhecido: " + kind);
+		};
 	}
 
 	private static String swap(String current, String id, boolean equip) {
