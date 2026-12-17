@@ -204,6 +204,66 @@ class LookEquipFlowTests {
 	}
 
 	@Test
+	void wearingALookKeepsTheBadgesAndTheNoteThePersonAlreadyHad() throws Exception {
+		var owner = wallet("look_equip_own_badge");
+		// Um emblema da pessoa e um recado escrito por ela, antes de vestir o look.
+		mockMvc.perform(post("/loja/emblema-morcego/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+		mockMvc.perform(put("/me/badges").header("X-Session-Token", owner.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("badges", List.of("emblema-morcego")))))
+			.andExpect(status().isOk());
+		mockMvc.perform(put("/me/status").header("X-Session-Token", owner.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("text", "Volto já", "icon", "cafe"))))
+			.andExpect(status().isOk());
+
+		mockMvc.perform(post("/loja/looks/look-manha-de-domingo/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+
+		// Vestir a aparência soma os emblemas do look aos dela e não apaga o recado dela.
+		JsonNode worn = me(owner);
+		assertThat(objectMapper.convertValue(worn.get("badges"), List.class))
+			.containsExactly("emblema-morcego", "emblema-papel", "emblema-estrela-calma");
+		assertThat(worn.get("statusText").asText()).isEqualTo("Volto já");
+		assertThat(worn.get("statusIcon").asText()).isEqualTo("cafe");
+
+		takeOff(owner, "look-manha-de-domingo");
+		JsonNode bare = me(owner);
+		// Tirar o look não leva junto o emblema dela.
+		assertThat(objectMapper.convertValue(bare.get("badges"), List.class)).containsExactly("emblema-morcego");
+		assertThat(bare.get("statusText").asText()).isEqualTo("Volto já");
+	}
+
+	@Test
+	void aLookTakesOnlyTheBadgeSpacesThatAreLeftAndTheRestComeBackWithIt() throws Exception {
+		// O look do quintal traz dois emblemas; a pessoa traz quatro dos seus. Uma vaga sobra pro look.
+		var owner = wallet("look_equip_ceiling");
+		for (String item : List.of("emblema-cachimbo", "emblema-pe", "emblema-morcego", "emblema-abobora",
+				"emblema-folha-calma")) {
+			mockMvc.perform(post("/loja/" + item + "/comprar").header("X-Session-Token", owner.token()))
+				.andExpect(status().isOk());
+		}
+		mockMvc.perform(put("/me/badges").header("X-Session-Token", owner.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("badges",
+						List.of("emblema-cachimbo", "emblema-pe", "emblema-morcego", "emblema-abobora")))))
+			.andExpect(status().isOk());
+		mockMvc.perform(post("/loja/looks/look-quintal-ao-meio-dia/comprar").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
+
+		// O teto não estoura: o primeiro emblema do look ocupa a vaga que sobra, o segundo fica de fora.
+		assertThat(objectMapper.convertValue(me(owner).get("badges"), List.class))
+			.containsExactly("emblema-cachimbo", "emblema-pe", "emblema-morcego", "emblema-abobora",
+					"emblema-folha-calma");
+
+		takeOff(owner, "look-quintal-ao-meio-dia");
+		// O que ficou de fora não apagou nada: os quatro dela continuam.
+		assertThat(objectMapper.convertValue(me(owner).get("badges"), List.class))
+			.containsExactly("emblema-cachimbo", "emblema-pe", "emblema-morcego", "emblema-abobora");
+	}
+
+	@Test
 	void aLookWithAPieceMissingIsNotWornAndCostsNothing() throws Exception {
 		var buyer = wallet("look_equip_partial");
 		// Uma peça do look do Saci comprada não veste o look: falta o resto.

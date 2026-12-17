@@ -480,7 +480,9 @@ jobs:
           IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
           # Busca de GIF no seletor e triagem por LLM (denuncias/quarentena): sem chave o backend
           # responde "sem provedor configurado" e a IA fica indisponível — a chave existe como
-          # secret, mas não era injetada no container.
+          # secret, mas não era injetada no container. O provedor do LLM e o NVIDIA
+          # (integrate.api.nvidia.com, modelo moonshotai/kimi-k3.1-pro, definido no
+          # application.properties); a chave guardada e o MESMO secret com o nome do provedor.
           REDE_GIFS_GIPHY_KEY: ${{ secrets.REDE_GIFS_GIPHY_KEY }}
           MODERATION_LLM_API_KEY: ${{ secrets.MODERATION_LLM_API_KEY }}
           PANIC_MODE: ${{ secrets.PANIC_MODE }}
@@ -708,6 +710,10 @@ jobs:
           # 0.55GB de 1GB. Subir para 2GB (reserva 1GB) e dar 60% do limite a JVM (heap ate
           # 1.2GB, em vez dos 256MB que 25% davam) cabe sem disputo com os vizinhos.
           # (O JSON abaixo NAO aceita comentario: ele vai cru no corpo do POST da Portainer.)
+          # O JSON nao aceita comentario em lugar nenhum — nem dentro do array "Env": o comentario
+          # do #1365 na linha da NVIDIA quebrava o corpo do POST ("invalid character '#' looking
+          # for beginning of value", run 49743556460). A chave da NVIDIA e a mesma
+          # `MODERATION_LLM_API_KEY`, com o nome do provedor (ver application.properties).
           # The payload carries every secret: private temp file, removed however the step ends
           # (self-hosted runners keep /tmp between jobs).
           # REDE_DECEPTION_ENABLED (no JSON abaixo): camada de deception LIGADA na QA — decoys sob
@@ -758,6 +764,7 @@ jobs:
               "IMAGEKIT_PRIVATE_KEY=${IMAGEKIT_PRIVATE_KEY}",
               "REDE_GIFS_GIPHY_KEY=${REDE_GIFS_GIPHY_KEY}",
               "MODERATION_LLM_API_KEY=${MODERATION_LLM_API_KEY}",
+              "NVIDIA_API_KEY=${MODERATION_LLM_API_KEY}",
               "REDE_AUTH_SIGNUP_ENABLED=true",
               "SIGNUP_CAPTCHA_ENABLED=true",
               "REDE_MEDIA_STORAGE=${REDE_MEDIA_STORAGE}",
@@ -1095,7 +1102,9 @@ jobs:
           IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
           # Busca de GIF no seletor e triagem por LLM (denuncias/quarentena): sem chave o backend
           # responde "sem provedor configurado" e a IA fica indisponível — a chave existe como
-          # secret, mas não era injetada no container.
+          # secret, mas não era injetada no container. O provedor do LLM e o NVIDIA
+          # (integrate.api.nvidia.com, modelo moonshotai/kimi-k3.1-pro, definido no
+          # application.properties); a chave guardada e o MESMO secret com o nome do provedor.
           REDE_GIFS_GIPHY_KEY: ${{ secrets.REDE_GIFS_GIPHY_KEY }}
           MODERATION_LLM_API_KEY: ${{ secrets.MODERATION_LLM_API_KEY }}
           # Web Push (VAPID), par de PRODUÇÃO — distinto do da QA, para que um teste na QA nunca
@@ -1318,6 +1327,7 @@ jobs:
                 IMAGEKIT_PRIVATE_KEY: __VARIAVEL:IMAGEKIT_PRIVATE_KEY__
                 REDE_GIFS_GIPHY_KEY: __VARIAVEL:REDE_GIFS_GIPHY_KEY__
                 MODERATION_LLM_API_KEY: __VARIAVEL:MODERATION_LLM_API_KEY__
+                NVIDIA_API_KEY: __VARIAVEL:NVIDIA_API_KEY__
                 VAPID_PUBLIC_KEY: __VARIAVEL:VAPID_PUBLIC_KEY__
                 VAPID_PRIVATE_KEY: __VARIAVEL:VAPID_PRIVATE_KEY__
                 # Verificação de identidade (Didit). A chave existe; um dia sem ela o deploy para

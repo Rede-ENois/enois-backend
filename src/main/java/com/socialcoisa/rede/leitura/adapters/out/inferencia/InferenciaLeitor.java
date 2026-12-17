@@ -42,18 +42,42 @@ class InferenciaLeitor implements LeitorDeTexto {
 	private final String model;
 	private final ObjectMapper json;
 	private final boolean habilitado;
+	/** O mesmo `reasoning-effort` da moderacao: preenchido, a temperatura NAO vai na chamada. */
+	private final String reasoningEffort;
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
 
-	InferenciaLeitor(@Value("${rede.leitura.llm.base-url:${rede.moderation.llm.base-url:https://infer.flatt.com.br/v1}}") String baseUrl,
+	InferenciaLeitor(@Value("${rede.leitura.llm.base-url:${rede.moderation.llm.base-url:https://integrate.api.nvidia.com/v1}}") String baseUrl,
 			@Value("${rede.leitura.llm.api-key:${rede.moderation.llm.api-key:}}") String apiKey,
-			@Value("${rede.leitura.llm.model:${rede.moderation.llm.model:qwen3.8-27b}}") String model,
+			@Value("${rede.leitura.llm.model:${rede.moderation.llm.model:moonshotai/kimi-k3.1-pro}}") String model,
 			@Value("${rede.leitura.habilitado:true}") boolean habilitado,
+			@Value("${rede.moderation.llm.reasoning-effort:low}") String reasoningEffort,
 			ObjectMapper json) {
 		this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
 		this.apiKey = apiKey;
 		this.model = model;
 		this.habilitado = habilitado;
+		this.reasoningEffort = reasoningEffort == null ? "" : reasoningEffort.strip();
 		this.json = json;
+	}
+
+	/**
+	 * Corpo da chamada. Com `reasoning-effort` o provedor recusa a temperatura junto (422), entao
+	 * ela so sai quando o esforco esta vazio. Estatico e publico de pacote para o teste provar o
+	 * contrato sem rede.
+	 */
+	static java.util.Map<String, Object> body(String model, String system, String user, String reasoningEffort) {
+		java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+		payload.put("model", model);
+		payload.put("messages", List.of(
+			java.util.Map.of("role", "system", "content", system),
+			java.util.Map.of("role", "user", "content", user)));
+		if (reasoningEffort == null || reasoningEffort.isBlank()) {
+			payload.put("temperature", 0.0);
+		}
+		else {
+			payload.put("reasoning_effort", reasoningEffort.strip());
+		}
+		return payload;
 	}
 
 	@Override
@@ -67,12 +91,8 @@ class InferenciaLeitor implements LeitorDeTexto {
 			return Optional.empty();
 		}
 		try {
-			String body = json.writeValueAsString(java.util.Map.of(
-				"model", model,
-				"messages", List.of(
-					java.util.Map.of("role", "system", "content", systemPrompt()),
-					java.util.Map.of("role", "user", "content", delimitar(texto))),
-				"temperature", 0.0));
+			java.util.Map<String, Object> payload = body(model, systemPrompt(), delimitar(texto), reasoningEffort);
+			String body = json.writeValueAsString(payload);
 			HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
 				.timeout(Duration.ofSeconds(25))
 				.header("Content-Type", "application/json")

@@ -13,7 +13,7 @@ public final class BlocksEngine {
 	public static final int MAX_TICKS = 6_000;
 	public static final int MAX_ACTIONS = MAX_TICKS;
 	public static final int TICK_MILLIS = 100;
-	public static final int RULES_VERSION = 3;
+	public static final int RULES_VERSION = 4;
 
 	public enum Action { LEFT, RIGHT, ROTATE, SOFT_DROP, HARD_DROP, WAIT }
 	public enum Status { PLAYING, WON, LOST, TIMED_OUT }
@@ -44,6 +44,11 @@ public final class BlocksEngine {
 	 *
 	 * The replay is the action sequence itself, in order: the client sends {@code SOFT_DROP} for
 	 * every gravity step and {@code HARD_DROP} to lock, so the server needs no clock at all.
+	 *
+	 * The client's gravity is the one that runs on the tick loop, not the one inside
+	 * {@code SOFT_DROP}: a piece steered by the player moves on the client and only falls by itself
+	 * on the gravity tick, so replaying a {@code SOFT_DROP} as a fall would drop it on the server
+	 * where the player never saw it. {@code SOFT_DROP} is a wait here; {@code HARD_DROP} still locks.
 	 */
 	public static Result replay(long seed, int targetLines, List<Action> actions) {
 		if (targetLines < 1 || targetLines > 100 || actions == null || actions.size() > MAX_ACTIONS) {
@@ -127,8 +132,7 @@ public final class BlocksEngine {
 				case RIGHT -> { if (fits(x + 1, y, rotation)) x++; }
 				case ROTATE -> { if (fits(x, y, (rotation + 1) % 4)) rotation = (rotation + 1) % 4; }
 				case HARD_DROP -> { while (fits(x, y + 1, rotation)) y++; lock(); return; }
-				case SOFT_DROP -> gravity();
-				case WAIT -> { }
+				case SOFT_DROP, WAIT -> { }
 			}
 		}
 

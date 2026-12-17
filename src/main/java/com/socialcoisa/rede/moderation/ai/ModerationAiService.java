@@ -36,6 +36,9 @@ public class ModerationAiService {
 	private final String baseUrl;
 	private final String apiKey;
 	private final String model;
+	/** `reasoning_effort` do provedor; vazio omite o campo (nem todo provedor aceita). */
+	private final String reasoningEffort;
+	private final Double temperature;
 	private final ObjectMapper objectMapper;
 	private final ReportRepository reportRepository;
 	private final ReportedContentReader contentReader;
@@ -51,9 +54,14 @@ public class ModerationAiService {
 	public ModerationAiService(ReportRepository reportRepository, ReportedContentReader contentReader,
 			com.socialcoisa.rede.moderation.application.port.out.ReportedMediaReader mediaReader,
 			@org.springframework.lang.Nullable org.springframework.transaction.PlatformTransactionManager transactionManager,
-			@Value("${rede.moderation.llm.base-url:https://infer.flatt.com.br/v1}") String baseUrl,
-			@Value("${rede.moderation.llm.api-key:}") String apiKey,
-			@Value("${rede.moderation.llm.model:qwen3.8-27b}") String model,
+			@Value("${rede.moderation.llm.base-url:https://integrate.api.nvidia.com/v1}") String baseUrl,
+			@Value("${rede.moderation.llm.api-key:${NVIDIA_API_KEY:}}") String apiKey,
+			@Value("${rede.moderation.llm.model:moonshotai/kimi-k3.1-pro}") String model,
+			// Vazio omite o campo. Com ele preenchido, a temperatura NAO vai no corpo: o provedor
+			// recusa os dois juntos (422) e o modelo raciocina sem amostragem.
+			@Value("${rede.moderation.llm.reasoning-effort:low}") String reasoningEffort,
+			// So vale quando `reasoning-effort` esta vazio (provedor sem raciocinio).
+			@Value("${rede.moderation.llm.temperature:0.1}") double temperature,
 			ObjectMapper objectMapper) {
 		this.reportRepository = reportRepository;
 		this.contentReader = contentReader;
@@ -63,6 +71,8 @@ public class ModerationAiService {
 		this.baseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
 		this.apiKey = apiKey;
 		this.model = model;
+		this.reasoningEffort = reasoningEffort == null ? "" : reasoningEffort.strip();
+		this.temperature = temperature;
 		this.objectMapper = objectMapper;
 	}
 
@@ -236,17 +246,30 @@ public class ModerationAiService {
 	 * a montagem da requisicao (timeout, UA, tratamento de erro) que ja existe aqui.
 	 */
 	public Optional<String> triageVision(String systemInstruction, String userPromptText, List<byte[]> images) {
+		return complete(systemInstruction, userPromptText, images);
+	}
+
+	/**
+	 * Corpo do conteudo do usuario: so o texto, ou as partes do protocolo de visao quando ha
+	 * imagem. Estatico e publico de pacote porque o teste prova o contrato do provedor sem rede.
+	 */
+	static Object userContent(String text, List<byte[]> images) {
+		return images == null || images.isEmpty() ? text : contentParts(text, images);
+	}
+
+	/**
+	 * A chamada de fato, com a temperatura do campo (nao a constante 0.1 de antes): com
+	 * `reasoning-effort` preenchido o campo some e o esforco entra, porque o provedor recusa os dois.
+	 */
+	Optional<String> complete(String systemInstruction, String userPromptText, List<byte[]> images) {
 		if (!available()) {
 			return Optional.empty();
 		}
 		try {
-			Object userContent = images == null || images.isEmpty() ? userPromptText : contentParts(userPromptText, images);
-			String body = objectMapper.writeValueAsString(java.util.Map.of(
-				"model", model,
-				"messages", List.of(
-					java.util.Map.of("role", "system", "content", systemInstruction),
-					java.util.Map.of("role", "user", "content", userContent)),
-				"temperature", 0.1));
+			java.util.Map<String, Object> payload = requestBody(systemInstruction, userContent(userPromptText, images),
+				reasoningEffort, temperature);
+			payload.put("model", model);
+			String body = objectMapper.writeValueAsString(payload);
 			HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
 				.timeout(Duration.ofSeconds(30))
 				.header("Content-Type", "application/json")
@@ -277,12 +300,39 @@ public class ModerationAiService {
 	 * Partes do conteudo do usuario para o protocolo de visao: o texto primeiro, as imagens
 	 * depois, cada uma como data URL JPEG (o adaptador ja entrega reduzido e sem EXIF).
 	 */
+	/**
+	 * O corpo da chamada de chat. Estatico e publico de pacote para o teste provar o contrato do
+	 * provedor sem subir Spring: `reasoning_effort` preenchido tira a `temperature` do corpo (os dois
+	 * juntos sao recusados com 422); vazio omite o campo.
+	 */
+	static java.util.Map<String, Object> requestBody(String systemInstruction, Object userContent) {
+		return requestBody(systemInstruction, userContent, "", 0.1);
+	}
+
+	static java.util.Map<String, Object> requestBody(String systemInstruction, Object userContent,
+			String reasoningEffort, double temperature) {
+		java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+		body.put("messages", List.of(
+			java.util.Map.of("role", "system", "content", systemInstruction),
+			java.util.Map.of("role", "user", "content", userContent)));
+		if (reasoningEffort != null && !reasoningEffort.isBlank()) {
+			body.put("reasoning_effort", reasoningEffort.strip());
+		}
+		else {
+			body.put("temperature", temperature);
+		}
+		return body;
+	}
+
 	static List<java.util.Map<String, Object>> contentParts(String text, List<byte[]> images) {
 		List<java.util.Map<String, Object>> parts = new java.util.ArrayList<>();
 		parts.add(java.util.Map.of("type", "text", "text", text));
 		for (byte[] image : images) {
+			// `detail: high`: minimo e auto podem reduzir a imagem a poucos tokens, e um close de
+			// orgao sexual (diretriz 9) nao se decide pelo texto do post — a imagem E a prova.
 			parts.add(java.util.Map.of("type", "image_url", "image_url",
-				java.util.Map.of("url", "data:image/jpeg;base64," + java.util.Base64.getEncoder().encodeToString(image))));
+				java.util.Map.of("url", "data:image/jpeg;base64," + java.util.Base64.getEncoder().encodeToString(image),
+					"detail", "high")));
 		}
 		return parts;
 	}

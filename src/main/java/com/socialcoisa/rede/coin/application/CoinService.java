@@ -55,6 +55,8 @@ public class CoinService {
 	public static final String TREASURY_ACCOUNT = "coin_tesouraria";
 	/** Conta de RETENÇÃO do escrow: não pertence a ninguém; as faíscas ficam paradas aqui. */
 	public static final String ESCROW_ACCOUNT = "coin_escrow";
+	/** Menor gasto que um jogo pede: o teto que o pedido respeita (GameService). */
+	public static final long MIN_GAME_SPEND = 20L;
 	/** Taxa da plataforma sobre vendas (Fase 4/D1): 10% do preço, ida para a tesouraria. */
 	public static final long MARKETPLACE_FEE_PERCENT = 10L;
 	/**
@@ -663,6 +665,30 @@ public class CoinService {
 		grant(TREASURY_ACCOUNT, amount, CoinEntry.Kind.GENESIS_TREASURY, "loja-tesouraria:" + ref, message, now);
 	}
 
+	/**
+	 * A conta que compra uma {@code ref} e a que recebe (tesouraria) são a primeira coisa que o
+	 * lançamento trava: checar o saldo por fora e debitar depois era corrida — dois clientes do
+	 * mesmo dono pediam dois gastos, os dois passavam na conferência e o segundo morria em
+	 * `INSUFFICIENT_SPARKS` no meio da transação. Aqui a conferência e o débito acontecem com as
+	 * contas travadas, e a conferência é sobre o valor pedido — não só o piso: um pedido de 100 com
+	 * saldo 50 é recusado aqui, não no débito depois do lock. Sem `@Transactional` aqui: o lock vivo
+	 * até o commit do chamador (o gasto) é o desejado.
+	 */
+	public void requireBalanceToPurchase(String accountId, long amount) {
+		ensureTreasury();
+		CoinAccount account = ledger.lockAccount(accountId)
+			// Saldo zero é saldo: a conta só nasce no débito, e conta sem linha não tem faísca.
+			.orElseGet(() -> CoinAccount.create(accountId, 0, Instant.now(clock)));
+		if (amount <= 0) {
+			throw new ApiException(400, "INVALID_AMOUNT", "O preço precisa ser positivo.");
+		}
+		// A falta de faísca sai como 400 `INSUFFICIENT_SPARKS`, o código que a plataforma já usa em
+		// toda compra; o 402 não serve porque este app o reserva para pagamento exigido (#1413).
+		if (account.balance() < amount) {
+			throw new ApiException(400, "INSUFFICIENT_SPARKS", "Faíscas insuficientes.");
+		}
+	}
+
 	/** Recompensas do mês por prefixo (teto mensal do earned, ex.: microprojetos 3/mês). */
 	public long rewardCountByPrefix(String prefix) {
 		return ledger.countRewardsByRefPrefix(prefix);
@@ -878,6 +904,11 @@ public class CoinService {
 
 	private boolean isNewAccount(CoinAccount account) {
 		return Duration.between(account.createdAt(), clock.instant()).compareTo(NEW_ACCOUNT_WINDOW) < 0;
+	}
+
+	/** A mensagem de um lançamento como o dono a vê: decifrada (dado pessoal em repouso). */
+	public String messageOf(CoinEntry entry) {
+		return decifrar(entry.message());
 	}
 
 	@Transactional(readOnly = true)

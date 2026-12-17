@@ -29,6 +29,7 @@ import com.socialcoisa.rede.calendar.application.CalendarSourceService;
 import com.socialcoisa.rede.calendar.domain.CalendarKind;
 import com.socialcoisa.rede.calendar.domain.CalendarScope;
 import com.socialcoisa.rede.coin.application.CoinService;
+import com.socialcoisa.rede.identity.application.EmailService;
 import com.socialcoisa.rede.mentoring.application.port.out.MentorRepository;
 import com.socialcoisa.rede.mentoring.domain.Mentor;
 import com.socialcoisa.rede.mentoring.domain.MentorAvailability;
@@ -70,14 +71,17 @@ public class MentorService {
 	private final CalendarSourceService calendar;
 	private final com.socialcoisa.rede.notifications.application.NotificationService notifications;
 	private final com.socialcoisa.rede.profile.application.port.out.UserProfileRepository profiles;
+	private final EmailService emails;
 	private final TransactionTemplate settlement;
 
 	public MentorService(MentorRepository repository, Clock clock, CoinService coins, MentoringRooms rooms,
 			CalendarSourceService calendar, PlatformTransactionManager transactionManager,
 			com.socialcoisa.rede.notifications.application.NotificationService notifications,
-			com.socialcoisa.rede.profile.application.port.out.UserProfileRepository profiles) {
+			com.socialcoisa.rede.profile.application.port.out.UserProfileRepository profiles,
+			EmailService emails) {
 		this.notifications = notifications;
 		this.profiles = profiles;
+		this.emails = emails;
 		this.repository = repository;
 		this.clock = clock;
 		this.coins = coins;
@@ -354,6 +358,39 @@ public class MentorService {
 			: quando + (session.message() == null || session.message().isBlank() ? "" : " — " + session.message());
 		notifications.create(mentor.userId(), "MENTORING", menteeId,
 			quem + " agendou uma mentoria com você", body, "/mentoria", "Ver mentoria");
+		emailMentor(mentor, quem, quando, session.message());
+	}
+
+	/**
+	 * O pedido literal do chamado #1326: "também não chegou e-mail avisando". Best-effort — a sessão
+	 * já está gravada e o sino já avisou; falha de e-mail não desfaz o agendamento (o mesmo cuidado
+	 * de `notifySupport` na moderação). Mentor sem e-mail não recebe e nada quebra.
+	 */
+	private void emailMentor(Mentor mentor, String quem, String quando, String recado) {
+		String to = profiles.findById(mentor.userId()).map(profile -> profile.email()).orElse(null);
+		if (to == null || to.isBlank()) {
+			return;
+		}
+		StringBuilder corpo = new StringBuilder();
+		corpo.append("<h2 style=\"margin:0 0 12px\">Alguém agendou uma mentoria com você</h2>");
+		corpo.append("<ul>")
+			.append("<li><b>Quem marcou:</b> ").append(EmailService.escapeHtml(quem)).append("</li>");
+		if (!quando.isEmpty()) {
+			corpo.append("<li><b>Quando:</b> ").append(EmailService.escapeHtml(quando)).append("</li>");
+		}
+		corpo.append("</ul>");
+		if (recado != null && !recado.isBlank()) {
+			corpo.append("<p><b>Recado:</b></p><blockquote style=\"margin:8px 0;padding:8px 12px;")
+				.append("border-left:3px solid #ccc;white-space:pre-wrap\">")
+				.append(EmailService.escapeHtml(recado)).append("</blockquote>");
+		}
+		corpo.append("<p>A sessão já está na sua agenda, em Mentoria.</p>");
+		try {
+			emails.sendHtml(to, "Nova mentoria agendada com você", corpo.toString());
+		}
+		catch (RuntimeException falha) {
+			// O envio já registra a falha em `email_logs`; aqui só não deixa ela derrubar a sessão.
+		}
 	}
 
 	private String agendaTitle(Mentor mentor) {
