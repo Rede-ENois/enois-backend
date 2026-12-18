@@ -91,7 +91,7 @@ class AiTriageGuardTests {
 	private ModerationAiService serviceSemDependencias() {
 		return new ModerationAiService(null, (targetType, targetId) -> java.util.Optional.empty(),
 			(targetType, targetId, limit) -> java.util.List.of(), null,
-			"https://provedor.invalido/v1", "", "modelo-de-teste", "", 0.1, MAPPER);
+			"https://provedor.invalido/v1", "", "modelo-de-teste", "", 0, 0.1, MAPPER);
 	}
 
 	private com.socialcoisa.rede.moderation.domain.Report relatorioSemConteudo() {

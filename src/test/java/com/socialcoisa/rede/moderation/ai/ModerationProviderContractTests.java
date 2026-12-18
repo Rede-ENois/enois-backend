@@ -53,9 +53,13 @@ class ModerationProviderContractTests {
 	}
 
 	private ModerationAiService servico(String modelo, String esforco, double temperatura) {
+		return servico(modelo, esforco, 0, temperatura);
+	}
+
+	private ModerationAiService servico(String modelo, String esforco, int maxTokens, double temperatura) {
 		String base = "http://127.0.0.1:" + provedor.getAddress().getPort() + "/v1";
 		return new ModerationAiService(null, (tipo, id) -> Optional.empty(), (tipo, id, limite) -> List.of(),
-			null, base, "chave-teste", modelo, esforco, temperatura, JSON);
+			null, base, "chave-teste", modelo, esforco, maxTokens, temperatura, JSON);
 	}
 
 	@Test
@@ -79,6 +83,27 @@ class ModerationProviderContractTests {
 		var corpo = JSON.readTree(corpoRecebido.get());
 		assertThat(corpo.has("reasoning_effort")).isFalse();
 		assertThat(corpo.path("temperature").asDouble()).isEqualTo(0.1);
+	}
+
+	@Test
+	void oOrcamentoDeSaidaVaiNoCorpoDoProvedorDaNvidia() {
+		// O modelo raciocina antes de escrever o JSON: sem max_tokens o padrao do provedor trunca a
+		// resposta no meio do raciocinio e a classificacao cai em "sem palpite", em silencio.
+		assertThat(servico("moonshotai/kimi-k3.1-pro", "low", 16384, 0.1)
+			.complete("instrucao", "conteudo", List.of())).isPresent();
+
+		var corpo = JSON.readTree(corpoRecebido.get());
+		assertThat(corpo.path("max_tokens").asInt()).isEqualTo(16384);
+		assertThat(corpo.path("reasoning_effort").asString()).isEqualTo("low");
+		assertThat(corpo.has("temperature")).isFalse();
+	}
+
+	@Test
+	void semOrcamentoConfiguradoOCampoNaoVai() {
+		// Zero = nao mandar: o campo so existe se alguem configurar (provedor sem raciocinio).
+		servico("modelo-sem-raciocinio", "", 0, 0.1).complete("instrucao", "conteudo", List.of());
+
+		assertThat(JSON.readTree(corpoRecebido.get()).has("max_tokens")).isFalse();
 	}
 
 	@Test

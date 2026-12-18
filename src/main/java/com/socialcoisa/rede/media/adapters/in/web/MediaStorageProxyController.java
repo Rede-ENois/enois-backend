@@ -162,22 +162,28 @@ class MediaStorageProxyController {
 
 	/**
 	 * PDF com página ainda sem veredito, lido por outra pessoa: responder 404 mantém a rota pública e
-	 * não confirma o conteúdo a quem só sabe a chave.
+	 * não confirma o conteúdo a quem só sabe a chave. Quem enviou continua lendo o próprio arquivo —
+	 * a tela ainda mostra o documento no post, e é justamente a prévia que a pessoa precisa ver para
+	 * conferir se o arquivo saiu certo.
+	 *
+	 * <p>Sem sessão (ou com sessão que não é do dono) a leitura continua 404 — é o que mantém a
+	 * rota pública sem confirmar conteúdo a quem só sabe a chave.</p>
 	 */
 	private boolean awaitingPages(MediaAsset asset, String sessionToken) {
-		if (asset.mimeType() == null || !"application/pdf".equals(asset.mimeType())
-				|| pages.uncheckedOf(asset.id()).isEmpty()) {
+		if (asset.mimeType() == null || !"application/pdf".equals(asset.mimeType())) {
 			return false;
 		}
-		if (sessionToken == null) {
-			return true;
+		if (sessionToken != null) {
+			try {
+				if (asset.ownerId().value().equals(currentUserResolver.resolve(sessionToken).id().value())) {
+					return false;
+				}
+			}
+			catch (RuntimeException semSessao) {
+				// Sessão inválida segue como anônima: só o 404 mantém a rota pública.
+			}
 		}
-		try {
-			return !asset.ownerId().value().equals(currentUserResolver.resolve(sessionToken).id().value());
-		}
-		catch (RuntimeException semSessao) {
-			return true;
-		}
+		return !pages.uncheckedOf(asset.id()).isEmpty();
 	}
 
 	/**

@@ -17,6 +17,12 @@ class InferenciaLeitorBodyTests {
 	}
 
 	@Test
+	void oOrcamentoDeSaidaAcompanhaORaciocinio() {
+		assertThat(InferenciaLeitor.body("moonshotai/kimi-k3.1-pro", "s", "u", "low", 16384))
+			.containsEntry("max_tokens", 16384).containsEntry("reasoning_effort", "low");
+	}
+
+	@Test
 	void semEsforcoATemperaturaZeroContinuaDeterministica() {
 		var corpo = InferenciaLeitor.body("qualquer", "s", "u", "");
 

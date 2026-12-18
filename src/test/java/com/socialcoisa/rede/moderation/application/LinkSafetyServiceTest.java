@@ -85,7 +85,7 @@ class LinkSafetyServiceTest {
 	private LinkSafetyService servico(String vereditoDoModelo, boolean enabled) {
 		ModerationAiService ai = new ModerationAiService(null, (tipo, id) -> Optional.empty(),
 			(tipo, id, limite) -> List.of(), null, "https://provedor.invalido/v1", "chave-teste", "modelo-teste",
-			"", 0.1, objectMapper);
+			"", 0, 0.1, objectMapper);
 		LinkSafetyAnalyzer analyzer = new LinkSafetyAnalyzer(ai, objectMapper) {
 			@Override
 			public Optional<Verdict> analyze(PageSummary page) {
