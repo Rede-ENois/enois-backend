@@ -467,6 +467,12 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.QA_SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.QA_SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.QA_SUGGESTIONS_REPO_DESIGN_SYSTEM }}
+          # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
+          # Sem token/repo o espelho fica desligado (o painel continua funcionando so com e-mail);
+          # sem o segredo do webhook a rota /webhooks/github recusa tudo (fail-closed).
+          GITHUB_ISSUES_TOKEN: ${{ secrets.QA_GITHUB_ISSUES_TOKEN }}
+          GITHUB_ISSUES_REPO: ${{ vars.QA_GITHUB_ISSUES_REPO }}
+          GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.QA_GITHUB_ISSUES_WEBHOOK_SECRET }}
           # Issue so conta para o selo com a label de triagem `seal:qualified`, que nenhum template
           # de issue aplica (o template de bug aplica `bug` sozinho, entao `bug` nao serve). Sem a
           # label, a issue espera revisao no painel. O worker roda a cada 10 minutos para os selos
@@ -1095,6 +1101,12 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.SUGGESTIONS_REPO_DESIGN_SYSTEM }}
+          # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
+          # Sem token/repo o espelho fica desligado (o painel critico segue com e-mail); sem o
+          # segredo do webhook a rota /webhooks/github recusa tudo.
+          GITHUB_ISSUES_TOKEN: ${{ secrets.GITHUB_ISSUES_TOKEN }}
+          GITHUB_ISSUES_REPO: ${{ vars.GITHUB_ISSUES_REPO }}
+          GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.GITHUB_ISSUES_WEBHOOK_SECRET }}
           # Issue so conta para o selo com a label de triagem `seal:qualified` (nenhum template de
           # issue a aplica), como na QA.
           GITHUB_QUALIFIED_ISSUE_LABELS: "seal:qualified"
@@ -1318,6 +1330,9 @@ jobs:
                 GITHUB_SUGGESTIONS_REPO_BACKEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_BACKEND__
                 GITHUB_SUGGESTIONS_REPO_FRONTEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_FRONTEND__
                 GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM__
+                GITHUB_ISSUES_TOKEN: __VARIAVEL:GITHUB_ISSUES_TOKEN__
+                GITHUB_ISSUES_REPO: __VARIAVEL:GITHUB_ISSUES_REPO__
+                GITHUB_ISSUES_WEBHOOK_SECRET: __VARIAVEL:GITHUB_ISSUES_WEBHOOK_SECRET__
                 GITHUB_QUALIFIED_ISSUE_LABELS: __VARIAVEL:GITHUB_QUALIFIED_ISSUE_LABELS__
                 GITHUB_SYNC_ENABLED: "true"
                 GITHUB_SYNC_CRON: "0 */10 * * * *"
