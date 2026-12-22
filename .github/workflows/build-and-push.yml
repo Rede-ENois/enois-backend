@@ -731,8 +731,13 @@ jobs:
           # PROD_REDE_DECEPTION_ENABLED=true (ver o passo do endpoint enois-node2).
           DEPLOY_JSON=$(mktemp)
           trap 'rm -f "$DEPLOY_JSON"' EXIT
-          cat > "$DEPLOY_JSON" <<EOF
-          {
+          # O corpo do POST é montado pelo python e validado por json.tool antes de sair: um token com
+          # aspa dupla ou barra invertida vira JSON escapado em vez de derrubar o create
+          # (issue #1381; antes um # cru no array "Env" quebrou com run 49743556460).
+          python3 - "$DEPLOY_JSON" <<'PYJSON'
+          import json, sys
+
+          payload = {
             "Image": "${IMAGE_REF}",
             "Env": [
               "SPRING_PROFILES_ACTIVE=qa",
@@ -821,7 +826,14 @@ jobs:
               }
             }
           }
-          EOF
+
+          with open(sys.argv[1], "w", encoding="utf-8") as out:
+              json.dump(payload, out)
+          PYJSON
+          if ! python3 -m json.tool "$DEPLOY_JSON" >/dev/null; then
+            echo "!! corpo do /containers/create inválido; o container atual NÃO foi tocado."
+            exit 1
+          fi
 
           if ! call POST "/containers/create?name=${NEW_NAME}" \
               -H "Content-Type: application/json" -d @"$DEPLOY_JSON" > /tmp/enois-create.json; then
