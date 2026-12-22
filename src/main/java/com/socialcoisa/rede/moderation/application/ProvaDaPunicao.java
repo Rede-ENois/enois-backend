@@ -55,6 +55,7 @@ public class ProvaDaPunicao {
 			case VIOLENCE -> "o conteúdo foi considerado violência";
 			case SEXUAL_CONTENT -> "o conteúdo foi considerado nudez ou ato sexual explícito";
 			case COPYRIGHT -> "o conteúdo usa material protegido por direitos autorais";
+			case WRONG_CATEGORY -> "o conteúdo foi considerado na categoria errada";
 			case OTHER -> "o conteúdo foi considerado fora das regras de uso";
 		};
 	}
