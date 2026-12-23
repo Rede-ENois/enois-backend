@@ -59,7 +59,8 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 			@Value("${rede.suggestions.github.token:}") String token,
 			@Value("${rede.suggestions.github.repo.backend:}") String backendRepo,
 			@Value("${rede.suggestions.github.repo.frontend:}") String frontendRepo,
-			@Value("${rede.suggestions.github.repo.design-system:}") String designSystemRepo) {
+			@Value("${rede.suggestions.github.repo.design-system:}") String designSystemRepo,
+			@Value("${rede.suggestions.github.repo.support:}") String supportRepo) {
 		this.objectMapper = objectMapper;
 		this.apiBase = apiBase == null ? "" : apiBase.trim();
 		this.webBase = webBase == null ? "" : webBase.trim();
@@ -68,6 +69,7 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 		register(SuggestionTarget.BACKEND, backendRepo);
 		register(SuggestionTarget.FRONTEND, frontendRepo);
 		register(SuggestionTarget.DESIGN_SYSTEM, designSystemRepo);
+		register(SuggestionTarget.SUPPORT, supportRepo);
 	}
 
 	private void register(SuggestionTarget target, String repository) {
@@ -91,7 +93,7 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 	@Override
 	public Optional<IssueRef> publish(SuggestionTarget target, String key, String title, String body,
 			Instant previousAttempt) {
-		if (availability(target) != Availability.READY) {
+		if (availability(target) != Availability.READY || !target.publico()) {
 			return Optional.empty();
 		}
 		String repository = repositories.get(target);
@@ -120,21 +122,24 @@ class SuggestionIssueClient implements SuggestionIssueGateway {
 
 	@Override
 	public boolean hasRepository(SuggestionTarget target) {
-		return target.publico() && repositories.containsKey(target) && !webBase.isEmpty();
+		return repositories.containsKey(target) && !webBase.isEmpty();
 	}
 
 	/**
-	 * A tela de issue nova com título e corpo preenchidos. Só para os destinos públicos, e só quando
-	 * o repositório está configurado: destino desligado continua respondendo como desligado.
+	 * A tela de issue nova com o formulário do destino já escolhido e o texto no campo {@code detalhe}.
+	 * Públicos apontam para o repositório do destino; o suporte, para o repositório privado. Sem
+	 * repositório configurado o link não existe (o chamador responde 503 e a sugestão fica pendente).
 	 */
 	@Override
 	public Optional<String> prefilledIssueUrl(SuggestionTarget target, String title, String body) {
 		if (!hasRepository(target)) {
 			return Optional.empty();
 		}
-		return Optional.of(webBase + "/" + repositories.get(target) + "/issues/new?title="
-				+ URLEncoder.encode(title, StandardCharsets.UTF_8) + "&body="
-				+ URLEncoder.encode(body, StandardCharsets.UTF_8));
+		String template = target.issueTemplate();
+		String query = "?template=" + URLEncoder.encode(template, StandardCharsets.UTF_8)
+				+ "&title=" + URLEncoder.encode(title, StandardCharsets.UTF_8)
+				+ "&detalhe=" + URLEncoder.encode(body, StandardCharsets.UTF_8);
+		return Optional.of(webBase + "/" + repositories.get(target) + "/issues/new" + query);
 	}
 
 	/** Hidden in the rendered issue; an opaque id, never anything about the author. */
