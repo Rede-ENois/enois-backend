@@ -42,7 +42,7 @@ class GameProgressTests {
 	@Autowired
 	private ObjectMapper objectMapper;
 
-	private TestAuthHelper auth;
+	private TestAuthHelper helper;
 
 	@org.springframework.test.context.DynamicPropertySource
 	static void adminAllowlist(org.springframework.test.context.DynamicPropertyRegistry registry) {
@@ -51,7 +51,11 @@ class GameProgressTests {
 
 	@BeforeEach
 	void setUp() {
-		auth = new TestAuthHelper(mockMvc, objectMapper);
+		helper = new TestAuthHelper(mockMvc, objectMapper);
+	}
+
+	private TestAuthHelper.AuthSession auth(String name) throws Exception {
+		return helper.authenticate(name);
 	}
 
 	private String publicar(String titulo, String url) throws Exception {

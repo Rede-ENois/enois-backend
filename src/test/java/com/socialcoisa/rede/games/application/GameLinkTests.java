@@ -92,8 +92,10 @@ class GameLinkTests {
 		jogos.guardar(publicado("g3"));
 		progresso.link("g1", "u1");
 		vinculos.moverParaFim("g1", "u1", AGORA.plusSeconds(60));
+		vinculos.moverParaFim("g1", "u1", AGORA.minusSeconds(60));
 		progresso.link("g2", "u1");
 		vinculos.moverParaFim("g2", "u1", AGORA.plusSeconds(30));
+		vinculos.moverParaFim("g2", "u1", AGORA.minusSeconds(30));
 		progresso.link("g3", "u2");
 		progresso.link("g1", "u2");
 
