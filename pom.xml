@@ -38,8 +38,10 @@
 		<!-- Cache em memoria dos agregados da landing (ver CacheConfig). 2.9.x porque e a versao
 		     que ja esta no repositorio local; a API usada e a mesma das 3.x. -->
 		<caffeine.version>3.3.1</caffeine.version>
-		<!-- 3 CVEs críticas em 11.0.24 corrigidas em 11.0.25 (relatório Trivy de 23/10). -->
-		<tomcat.version>11.0.25</tomcat.version>
+		<!-- 3 CVEs críticas em 11.0.24 corrigidas em 11.0.25 (relatório Trivy de 23/10).
+		     11.0.29: CVE-2026-118028 (CRÍTICA, Execution After Redirect no RewriteValve) que
+		     derrubou o deploy da main em 23/12 — o Trivy passou a acusar a 11.0.25. -->
+		<tomcat.version>11.0.29</tomcat.version>
 		<!-- O H2 2.4.240 (a versao que o Boot 4.1.2 gerencia) invalida as check constraints quando
 		     a conexao que as criou e fechada: na sessao seguinte todo insert falha com
 		     "Check constraint invalid ... [23514]" mesmo com valor valido. Na suite isso aparecia
