@@ -467,6 +467,9 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.QA_SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.QA_SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.QA_SUGGESTIONS_REPO_DESIGN_SYSTEM }}
+          # Destino SUPPORT (sugestao de acesso): repositorio PRIVADO do time, link pre-preenchido
+          # aberto pelo moderador; nunca recebe o token de servico. Na QA, sandbox (QA_).
+          GITHUB_SUGGESTIONS_REPO_SUPPORT: ${{ vars.QA_SUGGESTIONS_REPO_SUPPORT }}
           # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
           # Sem token/repo o espelho fica desligado (o painel continua funcionando so com e-mail);
           # sem o segredo do webhook a rota /webhooks/github recusa tudo (fail-closed). Reusa o
@@ -777,6 +780,7 @@ jobs:
               "GITHUB_SUGGESTIONS_REPO_BACKEND=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_BACKEND", ""),
               "GITHUB_SUGGESTIONS_REPO_FRONTEND=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_FRONTEND", ""),
               "GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM", ""),
+              "GITHUB_SUGGESTIONS_REPO_SUPPORT=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_SUPPORT", ""),
               "GITHUB_ISSUES_TOKEN=" + os.environ.get("GITHUB_ISSUES_TOKEN", ""),
               "GITHUB_ISSUES_REPO=" + os.environ.get("GITHUB_ISSUES_REPO", ""),
               "GITHUB_ISSUES_WEBHOOK_SECRET=" + os.environ.get("GITHUB_ISSUES_WEBHOOK_SECRET", ""),
@@ -1123,6 +1127,8 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.SUGGESTIONS_REPO_DESIGN_SYSTEM }}
+          # Destino SUPPORT: repositorio PRIVADO do time (link pre-preenchido, sem token de servico).
+          GITHUB_SUGGESTIONS_REPO_SUPPORT: ${{ vars.SUGGESTIONS_REPO_SUPPORT }}
           # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
           # Sem token/repo o espelho fica desligado (o painel critico segue com e-mail); sem o
           # segredo do webhook a rota /webhooks/github recusa tudo. Reusa o PAT existente de
@@ -1353,6 +1359,9 @@ jobs:
                 GITHUB_SUGGESTIONS_REPO_BACKEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_BACKEND__
                 GITHUB_SUGGESTIONS_REPO_FRONTEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_FRONTEND__
                 GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM__
+                # O destino SUPPORT e opcional: sem a variavel cadastrada o link pre-preenchido
+                # responde 503 e o resto do deploy nao cai (fail-off).
+                GITHUB_SUGGESTIONS_REPO_SUPPORT: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_SUPPORT:-=__
                 # O espelho do suporte e opcional: sem os segredos cadastrados o container sobe
                 # desligado, em vez de o marcador sem valor derrubar o deploy (fail-off).
                 GITHUB_ISSUES_TOKEN: __VARIAVEL:GITHUB_ISSUES_TOKEN:-=__
