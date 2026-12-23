@@ -64,8 +64,12 @@ class MentoringContractController {
 			@RequestParam(required = false) String cursor, @RequestParam(defaultValue = "20") int limit) {
 		Instant before = cursorCodec.decode(cursor).orElse(null);
 		List<Mentor> mentors = mentorService.list(expertise, query, before, limit);
+		// Um round-trip de perfis para a pagina inteira, nunca um por card.
+		Map<String, UserProfile> owners = profiles.findAllByIds(mentors.stream().map(Mentor::userId).distinct().toList())
+			.stream()
+			.collect(java.util.stream.Collectors.toMap(UserProfile::id, p -> p, (a, b) -> a));
 		var items = mentors.stream()
-			.map(m -> mentorView(m))
+			.map(m -> mentorView(m, owners.get(m.userId())))
 			.toList();
 		String nextCursor = mentors.size() == limit
 			? cursorCodec.encode(mentors.get(mentors.size() - 1).createdAt()) : null;
@@ -165,9 +169,12 @@ class MentoringContractController {
 	/**
 	 * Vitrine publica do mentor. O link da sala NAO entra aqui: ele e privado e so o dono o recebe
 	 * por {@code GET /mentors/{id}/room}. Quem agenda recebe a sala da propria sessao.
+	 * Nome, username, avatar e headline ja valem junto: o card nao precisa bater em
+	 * {@code /users/by-id}, que e private e devolvia 401 para visitante.
 	 */
 	record MentorView(String id, String userId, List<String> expertise, double rating, int sessions, String price,
-			String banner, Long sparksPrice, String roomMode, String nextSlot) {
+			String banner, Long sparksPrice, String roomMode, String nextSlot, String name, String username,
+			String avatar, String headline) {
 	}
 
 	/** Inscrições recebidas (agenda do mentor): quem marcou, quando e o recado. Só o dono. */
@@ -386,8 +393,14 @@ class MentoringContractController {
 	}
 
 	private MentorView mentorView(Mentor m) {
+		return mentorView(m, profiles.findById(m.userId()).orElse(null));
+	}
+
+	private MentorView mentorView(Mentor m, UserProfile owner) {
 		return new MentorView(m.id(), m.userId(), m.expertise(), m.rating(), m.sessionsCount(), m.price(),
-			m.banner(), m.sparksPrice(), m.roomMode().name(), mentorService.nextAvailableSlot(m.id()));
+			m.banner(), m.sparksPrice(), m.roomMode().name(), mentorService.nextAvailableSlot(m.id()),
+			owner == null ? null : owner.name(), owner == null ? null : owner.username(),
+			owner == null ? null : owner.avatar(), owner == null ? null : owner.headline());
 	}
 
 	record CreateSlotRequest(Instant startsAt, Instant endsAt) {
