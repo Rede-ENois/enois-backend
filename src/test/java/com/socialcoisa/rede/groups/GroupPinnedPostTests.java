@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -135,8 +136,9 @@ class GroupPinnedPostTests {
 				.header("Idempotency-Key", "gpin-unpin"))
 			.andExpect(status().isOk());
 
+		// Sem fixado nao e falha: o GET devolve 204, e o console nao marca a leitura como erro.
 		mockMvc.perform(get("/groups/" + groupId + "/pinned").header("X-Session-Token", dono.token()))
-			.andExpect(status().isNotFound())
-			.andExpect(jsonPath("$.code").value("NO_PINNED_POST"));
+			.andExpect(status().isNoContent())
+			.andExpect(content().string(""));
 	}
 }
