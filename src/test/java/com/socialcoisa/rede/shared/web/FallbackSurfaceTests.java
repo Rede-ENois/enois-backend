@@ -72,20 +72,21 @@ class FallbackSurfaceTests {
 	}
 
 	@Test
-	void documentoLegadoRespondeComCorpo() throws Exception {
+	void documentoLegadoNaoEEMaisServido() throws Exception {
+		// #1416: /.env, /.git/config e /admin/ respondiam 200 com credenciais falsas ao público.
 		String caminho = LegacyPack.exatos()[0];
 		MvcResult resultado = mockMvc.perform(get(caminho)).andReturn();
 		assertThat(resultado.getResponse().getStatus()).isEqualTo(200);
-		assertThat(resultado.getResponse().getContentAsString()).isNotEmpty();
+		assertThat(resultado.getResponse().getContentAsString()).isEmpty();
 	}
 
 	@Test
-	void familiaLegadaRespondeComCorpo() throws Exception {
+	void familiaLegadaTambemRespondeEmBranco() throws Exception {
 		String caminho = "/painel_antigo_9f2c.php";
 		assertThat(LegacyPack.familia(caminho)).isNotNull();
 		MvcResult resultado = mockMvc.perform(get(caminho)).andReturn();
 		assertThat(resultado.getResponse().getStatus()).isEqualTo(200);
-		assertThat(resultado.getResponse().getContentAsString()).isNotEmpty();
+		assertThat(resultado.getResponse().getContentAsString()).isEmpty();
 	}
 
 

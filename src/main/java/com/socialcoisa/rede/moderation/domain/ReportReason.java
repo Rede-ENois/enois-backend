@@ -16,5 +16,7 @@ public enum ReportReason {
 	 */
 	SEXUAL_CONTENT,
 	COPYRIGHT,
+	/** O post está na categoria errada; a moderação confere e ajusta o tipo. */
+	WRONG_CATEGORY,
 	OTHER
 }

@@ -463,14 +463,16 @@ jobs:
           # os oficiais, para um teste na QA nao publicar issue de verdade. Sem eles a aprovacao
           # na QA responde 503 e nada sai. O token e so das sugestoes (Issues: write nos repos de
           # destino), separado do token do suporte.
-          SUGGESTIONS_GITHUB_TOKEN: ${{ secrets.QA_SUGGESTIONS_GITHUB_TOKEN }}
+          SUGGESTIONS_GITHUB_TOKEN: ${{ secrets.QA_GITHUB_CONTRIBUTIONS_TOKEN }}
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.QA_SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.QA_SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.QA_SUGGESTIONS_REPO_DESIGN_SYSTEM }}
           # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
           # Sem token/repo o espelho fica desligado (o painel continua funcionando so com e-mail);
-          # sem o segredo do webhook a rota /webhooks/github recusa tudo (fail-closed).
-          GITHUB_ISSUES_TOKEN: ${{ secrets.QA_GITHUB_ISSUES_TOKEN }}
+          # sem o segredo do webhook a rota /webhooks/github recusa tudo (fail-closed). Reusa o
+          # PAT existente da QA (mesmo token do sync de contribuicoes); o repositorio da QA e
+          # sandbox (variavel QA_GITHUB_ISSUES_REPO), sem ela o espelho fica desligado.
+          GITHUB_ISSUES_TOKEN: ${{ secrets.QA_GITHUB_CONTRIBUTIONS_TOKEN }}
           GITHUB_ISSUES_REPO: ${{ vars.QA_GITHUB_ISSUES_REPO }}
           GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.QA_GITHUB_ISSUES_WEBHOOK_SECRET }}
           # Issue so conta para o selo com a label de triagem `seal:qualified`, que nenhum template
@@ -731,8 +733,13 @@ jobs:
           # PROD_REDE_DECEPTION_ENABLED=true (ver o passo do endpoint enois-node2).
           DEPLOY_JSON=$(mktemp)
           trap 'rm -f "$DEPLOY_JSON"' EXIT
-          cat > "$DEPLOY_JSON" <<EOF
-          {
+          # O corpo do POST é montado pelo python e validado por json.tool antes de sair: um token com
+          # aspa dupla ou barra invertida vira JSON escapado em vez de derrubar o create
+          # (issue #1381; antes um # cru no array "Env" quebrou com run 49743556460).
+          python3 - "$DEPLOY_JSON" <<'PYJSON'
+          import json, sys
+
+          payload = {
             "Image": "${IMAGE_REF}",
             "Env": [
               "SPRING_PROFILES_ACTIVE=qa",
@@ -821,7 +828,14 @@ jobs:
               }
             }
           }
-          EOF
+
+          with open(sys.argv[1], "w", encoding="utf-8") as out:
+              json.dump(payload, out)
+          PYJSON
+          if ! python3 -m json.tool "$DEPLOY_JSON" >/dev/null; then
+            echo "!! corpo do /containers/create inválido; o container atual NÃO foi tocado."
+            exit 1
+          fi
 
           if ! call POST "/containers/create?name=${NEW_NAME}" \
               -H "Content-Type: application/json" -d @"$DEPLOY_JSON" > /tmp/enois-create.json; then
@@ -1100,15 +1114,16 @@ jobs:
           # Sugestoes da comunidade (issue publica apos aprovacao). Token proprio, separado do
           # token do suporte (que enxerga o repositorio privado): fine-grained, Issues: write so nos
           # repositorios publicos de destino abaixo.
-          SUGGESTIONS_GITHUB_TOKEN: ${{ secrets.SUGGESTIONS_GITHUB_TOKEN }}
+          SUGGESTIONS_GITHUB_TOKEN: ${{ secrets.OAUTH_GITHUB_CONTRIBUTIONS_TOKEN }}
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.SUGGESTIONS_REPO_DESIGN_SYSTEM }}
           # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
           # Sem token/repo o espelho fica desligado (o painel critico segue com e-mail); sem o
-          # segredo do webhook a rota /webhooks/github recusa tudo.
-          GITHUB_ISSUES_TOKEN: ${{ secrets.GITHUB_ISSUES_TOKEN }}
-          GITHUB_ISSUES_REPO: ${{ vars.GITHUB_ISSUES_REPO }}
+          # segredo do webhook a rota /webhooks/github recusa tudo. Reusa o PAT existente de
+          # producao (mesmo token do sync de contribuicoes); o repositorio e o privado do time.
+          GITHUB_ISSUES_TOKEN: ${{ secrets.OAUTH_GITHUB_CONTRIBUTIONS_TOKEN }}
+          GITHUB_ISSUES_REPO: Rede-ENois/enois-suporte
           GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.GITHUB_ISSUES_WEBHOOK_SECRET }}
           # Issue so conta para o selo com a label de triagem `seal:qualified` (nenhum template de
           # issue a aplica), como na QA.

@@ -86,14 +86,14 @@ class DeceptionPilhaHttpTests {
 	}
 
 	@Test
-	void documentoLegadoContinuaPeloFallbackEEventoNaoEEscrito() throws Exception {
+	void documentoLegadoFicaEmBrancoEoEventoNaoEEscrito() throws Exception {
 		MvcResult resposta = mvc.perform(get("/wp-login.php").with(pedido -> {
 			pedido.setRemoteAddr("10.90.3.1");
 			return pedido;
 		})).andReturn();
 		assertThat(resposta.getResponse().getStatus()).isEqualTo(200);
 		assertThat(resposta.getResponse().getHeader("X-Camada")).isNull();
-		assertThat(resposta.getResponse().getContentAsString()).isNotBlank();
+		assertThat(resposta.getResponse().getContentAsString()).isEmpty();
 		assertThat(eventos.porOrigem("10.90.3.1")).isEmpty();
 	}
 

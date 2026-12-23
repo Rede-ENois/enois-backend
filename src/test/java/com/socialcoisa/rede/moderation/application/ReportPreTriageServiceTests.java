@@ -112,6 +112,25 @@ class ReportPreTriageServiceTests {
 		assertThat(service.shouldCallAi(report)).isTrue();
 	}
 
+
+	@Test
+	void wrongCategoryReportStaysForHumanReviewAndHasPublicJustification() {
+		// "Não concordo com a categoria do post" é um pedido à moderação, não um caso de risco:
+		// o sinal é REASON_OTHER e a fila humana decide; a justificativa pública cobre o motivo.
+		ReportRepository reports = mock(ReportRepository.class);
+		when(reports.countAgainstTargetSince(anyString(), anyString(), any())).thenReturn(1L);
+		ReportPreTriageService service = service(reports, (type, id) -> Optional.of("texto do post"),
+			(type, id) -> Optional.empty(), mock(UserProfileRepository.class));
+
+		Report report = Report.create("rep_cat", "user_rep", TargetType.POST, "post_cat",
+			ReportReason.WRONG_CATEGORY, "", now);
+
+		var score = service.score(report, "texto do post", null);
+
+		assertThat(score.signals()).contains(ModerationSignalCatalog.REASON_OTHER);
+		assertThat(ProvaDaPunicao.justificativaPublica(ReportReason.WRONG_CATEGORY)).contains("categoria errada");
+	}
+
 	private ReportPreTriageService service(ReportRepository reports, ReportedContentReader content,
 			ReportedContentAuthorReader authors, UserProfileRepository profiles) {
 		ModerationLearningRepositoryStub learning = new ModerationLearningRepositoryStub();
