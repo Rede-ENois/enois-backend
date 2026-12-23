@@ -12,6 +12,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.socialcoisa.rede.games.application.port.out.GameProgressRepository;
 import com.socialcoisa.rede.games.application.port.out.GameRepository;
 import com.socialcoisa.rede.games.domain.GameStatus;
 import com.socialcoisa.rede.shared.web.ApiException;
@@ -39,11 +40,14 @@ public class GameIdentityService {
 
 	private final GameTokenRepository tokens;
 	private final GameRepository games;
+	private final GameProgressRepository links;
 	private final Clock clock;
 
-	public GameIdentityService(GameTokenRepository tokens, GameRepository games, Clock clock) {
+	public GameIdentityService(GameTokenRepository tokens, GameRepository games, GameProgressRepository links,
+			Clock clock) {
 		this.tokens = tokens;
 		this.games = games;
+		this.links = links;
 		this.clock = clock;
 	}
 
@@ -53,13 +57,22 @@ public class GameIdentityService {
 	public record PlayerIdentity(String gameId, String playerRef) {
 	}
 
-	/** Emite o token para UMA partida (só jogo publicado; sessão do Énóis obrigatória). */
+	/**
+	 * Emite o token para UMA partida (só jogo publicado e vinculado à conta; sessão do Énóis
+	 * obrigatória). Sem o vínculo a identidade não sai: é o consentimento do `enois:link`.
+	 */
 	@Transactional
 	public IssuedToken mint(String userId, String gameId) {
 		var game = games.findById(gameId)
 			.orElseThrow(() -> new ApiException(404, "GAME_NOT_FOUND", "Jogo não encontrado."));
 		if (game.status() != GameStatus.PUBLISHED) {
 			throw new ApiException(409, "GAME_NOT_PUBLISHED", "Só jogo publicado identifica jogador.");
+		}
+		// A identidade é o que o jogo usa para reconhecer o vínculo: só sai depois que a pessoa
+		// aceitou (enois:link) e desvincular para de emitir. O PUT /vinculo é o consentimento.
+		if (links.find(gameId, userId).isEmpty()) {
+			throw new ApiException(409, "LINK_REQUIRED",
+				"Vincule este jogo à sua conta para o jogo reconhecer você.");
 		}
 		byte[] raw = new byte[32];
 		new SecureRandom().nextBytes(raw);

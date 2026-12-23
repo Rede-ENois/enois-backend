@@ -39,6 +39,7 @@ public class GameService {
 	private final com.socialcoisa.rede.feed.application.PublishPostService feed;
 	private final com.socialcoisa.rede.games.application.port.out.GameFavoriteRepository favorites;
 	private final GameIdentityService identities;
+	private final com.socialcoisa.rede.games.application.port.out.GameProgressRepository progresso;
 
 	private final com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate;
 
@@ -53,8 +54,10 @@ public class GameService {
 			com.socialcoisa.rede.games.application.port.out.GameEventRepository events,
 			com.socialcoisa.rede.feed.application.PublishPostService feed,
 			com.socialcoisa.rede.games.application.port.out.GameFavoriteRepository favorites,
-			GameIdentityService identities, com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate) {
+			GameIdentityService identities, com.socialcoisa.rede.games.application.port.out.GameProgressRepository progresso,
+			com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate) {
 		this.sanctionGate = sanctionGate;
+		this.progresso = progresso;
 		this.games = games;
 		this.profiles = profiles;
 		this.urlGuard = urlGuard;
@@ -173,6 +176,7 @@ public class GameService {
 		favorites.deleteByGame(gameId);
 		events.deleteByGame(gameId);
 		identities.revokeForGame(gameId);
+		progresso.deleteByGame(gameId);
 		games.delete(gameId);
 	}
 
