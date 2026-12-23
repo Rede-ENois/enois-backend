@@ -3,6 +3,7 @@ package com.socialcoisa.rede.feed;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -119,14 +120,14 @@ class ProfilePinTests {
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("POST_NOT_PINNABLE"));
 
-		// Desafixar devolve o perfil a ordem cronologica; sem fixado, o GET /pin da 404.
+		// Desafixar devolve o perfil a ordem cronologica; sem fixado, o GET /pin e 204 (leitura boa).
 		mockMvc.perform(delete("/users/" + username + "/pin")
 				.header("X-Session-Token", dona.token())
 				.header("Idempotency-Key", "ppin-unpin"))
 			.andExpect(status().isOk());
 		mockMvc.perform(get("/users/" + username + "/pin").header("X-Session-Token", dona.token()))
-			.andExpect(status().isNotFound())
-			.andExpect(jsonPath("$.code").value("NO_PINNED_POST"));
+			.andExpect(status().isNoContent())
+			.andExpect(content().string(""));
 		mockMvc.perform(get("/users/" + username + "/posts"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items[?(@.id == '" + artigo + "')]").isEmpty())

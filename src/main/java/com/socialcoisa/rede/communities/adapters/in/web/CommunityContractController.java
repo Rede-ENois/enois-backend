@@ -337,14 +337,18 @@ class CommunityContractController {
 			user != null ? user.id() : new com.socialcoisa.rede.feed.domain.UserId("anonymous"));
 	}
 
-	/** O post fixado no topo (um só). Visitante pode ler: o feed da comunidade é público. */
+	/**
+	 * O post fixado no topo (um só). Visitante pode ler: o feed da comunidade é público. Sem fixado
+	 * é o estado normal, não uma falha: responde 204 (como 404 o navegador marcava erro no console).
+	 */
 	@GetMapping("/{communityId}/pin")
 	Object pinned(@PathVariable String communityId,
 			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
 		CurrentUser user = resolveSafely(sessionToken);
-		String postId = communityService.pinnedPostId(communityId)
-			.orElseThrow(() -> new com.socialcoisa.rede.shared.web.ApiException(404, "NO_PINNED_POST",
-				"Nao ha publicacao fixada nesta comunidade."));
+		String postId = communityService.pinnedPostId(communityId).orElse(null);
+		if (postId == null) {
+			return ResponseEntity.noContent().build();
+		}
 		return getFeedService.getPost(postId, user != null ? user.id() : null);
 	}
 

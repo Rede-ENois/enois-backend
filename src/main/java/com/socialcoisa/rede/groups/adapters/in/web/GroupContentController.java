@@ -31,7 +31,6 @@ import com.socialcoisa.rede.media.application.port.in.GetMediaSummariesUseCase;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.application.NameStyleView;
 import com.socialcoisa.rede.profile.domain.UserProfile;
-import com.socialcoisa.rede.shared.web.ApiException;
 import com.socialcoisa.rede.shared.web.CurrentUser;
 import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 import com.socialcoisa.rede.shared.web.CursorCodec;
@@ -175,13 +174,18 @@ class GroupContentController {
 		return new PageResponse<>(items, nextCursor);
 	}
 
-	/** A única publicação fixada no topo do grupo; 404 quando não há. */
+	/**
+	 * A única publicação fixada no topo do grupo; 204 quando não há — ausência é o estado normal, e
+	 * como 404 o navegador marcava a leitura boa como erro no console.
+	 */
 	@GetMapping("/{groupId}/pinned")
-	GroupPostView pinned(@RequestHeader(value = "X-Session-Token", required = false) String token,
+	Object pinned(@RequestHeader(value = "X-Session-Token", required = false) String token,
 			@PathVariable String groupId) {
 		CurrentUser user = currentUserResolver.resolve(token);
-		GroupPost post = feed.pinnedPost(groupId, user.id().value())
-			.orElseThrow(() -> new ApiException(404, "NO_PINNED_POST", "Nao ha publicacao fixada neste grupo."));
+		GroupPost post = feed.pinnedPost(groupId, user.id().value()).orElse(null);
+		if (post == null) {
+			return ResponseEntity.noContent().build();
+		}
 		return postView(post, feed.myReactions(groupId, user.id().value(), List.of(post.id())).get(post.id()),
 			author(post.authorId()));
 	}
