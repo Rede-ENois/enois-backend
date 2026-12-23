@@ -226,3 +226,31 @@ consegue publicar sem o clique humano na prévia.
 Só conquistas publicadas geram `SHARE`, usado no limite diário e na série de compartilhamentos.
 Despesas continuam registradas como `PURCHASE` no ledger de moedas e não geram evento de
 compartilhamento.
+
+## Vincular o progresso à conta (#514)
+
+O progresso pode viver no servidor do Énóis e acompanhar a pessoa entre aparelhos. Antes de
+guardar ou ler qualquer estado, o jogo precisa do **vínculo** — o consentimento explícito da
+pessoa:
+
+1. Dentro do iframe o jogo envia `{ type: "enois:link" }` (mesma validação de origem do
+   `enois:share`/`enois:spend`).
+2. A página mostra o aviso de consentimento ("Este jogo quer vincular seu progresso à sua
+   conta. Ele vai receber apenas um código, sem seu nome, e-mail ou perfil."). Recusar responde
+   `{ type: "enois:link", vinculado: false }`; aceitar chama `PUT /games/{gameId}/vinculo` e
+   responde `{ type: "enois:link", vinculado: true }`.
+3. Com o vínculo, `POST /games/{gameId}/identity` volta a emitir o token opaco (15 min, uso
+   único) + `playerRef`; o jogo troca em `POST /games/tokens/validate` e usa o `playerRef`
+   (estável por pessoa e jogo) como chave do save no próprio servidor.
+4. Sem vínculo: `GET /games/{gameId}/progresso` devolve `progresso: null`,
+   `PUT /games/{gameId}/progresso` responde `409 LINK_REQUIRED`, e `POST /games/{gameId}/identity`
+   também responde `409 LINK_REQUIRED`. O PUT sozinho não cria o vínculo.
+
+O estado é opaco (até 32.000 caracteres); "último estado vence". Vincular cria a linha de
+`game_progress` com o marcador `{}` — o jogo pode gravar por cima.
+
+A pessoa vê e desfaz o vínculo em `GET /games/vinculados` (lista dos jogos vinculados ainda
+publicados, do mais recente para o mais antigo) e `DELETE /games/{gameId}/vinculo` — que apaga
+o progresso guardado e faz o jogo parar de emitir identidade. `PUT` e `DELETE` de vínculo
+exigem jogo publicado (409 `GAME_NOT_PUBLISHED` caso contrário). Os dados que o jogo de
+desenvolvedor guardar no próprio servidor continuam sendo responsabilidade dele.

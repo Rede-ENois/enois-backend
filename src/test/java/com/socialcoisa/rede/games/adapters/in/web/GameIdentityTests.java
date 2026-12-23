@@ -2,6 +2,7 @@ package com.socialcoisa.rede.games.adapters.in.web;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,6 +63,14 @@ class GameIdentityTests {
 
 		// Sem sessão, sem identidade.
 		mockMvc.perform(post("/games/" + gameId + "/identity")).andExpect(status().isUnauthorized());
+
+		// A identidade só sai depois do vínculo consentido (#514).
+		mockMvc.perform(post("/games/" + gameId + "/identity")
+				.header("X-Session-Token", player.token()))
+			.andExpect(status().isConflict());
+		mockMvc.perform(put("/games/" + gameId + "/vinculo")
+				.header("X-Session-Token", player.token()))
+			.andExpect(status().isOk());
 
 		// Emite o token + pseudônimo.
 		MvcResult minted = mockMvc.perform(post("/games/" + gameId + "/identity")

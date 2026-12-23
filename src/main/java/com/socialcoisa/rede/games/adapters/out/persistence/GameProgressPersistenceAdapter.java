@@ -1,5 +1,6 @@
 package com.socialcoisa.rede.games.adapters.out.persistence;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Component;
@@ -24,5 +25,20 @@ class GameProgressPersistenceAdapter implements GameProgressRepository {
 	@Override
 	public Optional<GameProgress> find(String gameId, String userId) {
 		return repository.findByGameIdAndUserId(gameId, userId).map(GameProgressJpaEntity::toDomain);
+	}
+
+	@Override
+	public void delete(String gameId, String userId) {
+		repository.deleteByGameIdAndUserId(gameId, userId);
+	}
+
+	@Override
+	public List<String> findGameIds(String userId) {
+		return repository.findByUserIdOrderByUpdatedAtDesc(userId).stream().map(GameProgressJpaEntity::gameId).toList();
+	}
+
+	@Override
+	public void deleteByGame(String gameId) {
+		repository.deleteByGameId(gameId);
 	}
 }

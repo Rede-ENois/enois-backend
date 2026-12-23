@@ -52,4 +52,8 @@ class GameProgressJpaEntity {
 	GameProgress toDomain() {
 		return new GameProgress(id, gameId, userId, state, createdAt, updatedAt);
 	}
+
+	String gameId() {
+		return gameId;
+	}
 }
