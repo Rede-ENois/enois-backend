@@ -41,7 +41,8 @@ class DraftPostPersistenceAdapter implements DraftPostRepository {
 
 	@Override
 	public Optional<DraftPost> findByUser(String userId) {
-		return repository.findByUserId(userId).map(this::toDomain);
+		List<DraftPostJpaEntity> rascunhos = repository.findByUserIdOrderByUpdatedAtDesc(userId);
+		return rascunhos.isEmpty() ? Optional.empty() : Optional.of(toDomain(rascunhos.get(0)));
 	}
 
 	@Override
@@ -57,6 +58,11 @@ class DraftPostPersistenceAdapter implements DraftPostRepository {
 	@Override
 	public void delete(String id) {
 		repository.deleteById(id);
+	}
+
+	@Override
+	public void deleteAllByUser(String userId) {
+		repository.deleteByUserId(userId);
 	}
 
 	private DraftPost toDomain(DraftPostJpaEntity entity) {
