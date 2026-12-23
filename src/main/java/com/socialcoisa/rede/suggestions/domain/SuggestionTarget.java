@@ -15,4 +15,9 @@ public enum SuggestionTarget {
 	public boolean publico() {
 		return this != SUPPORT;
 	}
+
+	/** Formulário de issue (issue form) que o link pré-preenchido abre. */
+	public String issueTemplate() {
+		return this == BACKEND ? "bug.yml" : "sugestao.yml";
+	}
 }

@@ -1,0 +1,20 @@
+name: "Sugestão"
+description: Uma sugestão que chegou pelo Énóis (aberta pelo painel de moderação)
+title: "[Sugestão] Enois: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: onde
+    attributes:
+      label: Onde
+      description: Onde a ideia se aplica (fique com "Enois" no app; a área no começo do texto).
+      placeholder: Enois
+    validations:
+      required: true
+  - type: textarea
+    id: detalhe
+    attributes:
+      label: Detalhe
+      description: A ideia como a pessoa escreveu. Sem e-mail, senha ou dado pessoal.
+    validations:
+      required: true
