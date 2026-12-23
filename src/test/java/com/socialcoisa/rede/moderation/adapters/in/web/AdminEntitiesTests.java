@@ -506,7 +506,170 @@ class AdminEntitiesTests {
 			+ "and target_id = ?", groupId)).isEqualTo(1);
 	}
 
+	// ---------------------------------------------------------------------- dono inativo (#1392)
+
+	@Test
+	void adminPassaAdministracaoParaMembroAtivoQuandoODonoEstaSemLoginHaMaisDeUmaSemana() throws Exception {
+		var admin = admin("aent_tr_admin");
+		var dono = auth().authenticate("aent_tr_dono");
+		var ativo = auth().authenticate("aent_tr_ativo");
+		var inativo = auth().authenticate("aent_tr_inativo");
+		String communityId = createCommunity(dono, "Comunidade Inativa", "aent-tr-com");
+		String groupId = createGroup(dono, "Grupo Inativo", "aent-tr-grp");
+		joinCommunity(ativo, communityId, "aent-tr-com-ativo");
+		joinCommunity(inativo, communityId, "aent-tr-com-inativo");
+		joinGroup(ativo, groupId, "aent-tr-grp-ativo");
+		joinGroup(inativo, groupId, "aent-tr-grp-inativo");
+
+		// As sessões nascem agora; recuar o created_at da sessão do dono e do inativo é o que os
+		// deixa "sem login há mais de uma semana" (o critério lê auth_sessions.created_at). O
+		// ativo continua com a sessão de agora, que é o sinal que o backend exige do novo dono.
+		backdateSessions(dono.userId(), 30);
+		backdateSessions(inativo.userId(), 30);
+
+		// O overview expõe o sinal que a tela usa para oferecer a troca: dono inativo e último login.
+		mockMvc.perform(get("/admin/moderation/communities/" + communityId).header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.ownerInactive").value(true))
+			.andExpect(jsonPath("$.ownerLastLoginAt").isNotEmpty());
+		mockMvc.perform(get("/admin/moderation/groups/" + groupId).header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.ownerInactive").value(true));
+
+		// A lista de membros traz o último login de cada um: o membro ativo é quem entrou recentemente.
+		mockMvc.perform(get("/admin/moderation/communities/" + communityId + "/members?size=50")
+				.header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.items[?(@.userId == '" + ativo.userId() + "')].lastLoginAt").isNotEmpty())
+			.andExpect(jsonPath("$.items[?(@.userId == '" + inativo.userId() + "')].lastLoginAt").isNotEmpty());
+
+		// Novo dono inativo é recusado: a troca só muda o problema de conta.
+		mockMvc.perform(post("/admin/moderation/communities/" + communityId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr-com-inativo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", inativo.userId(), "reason", REASON))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("NEW_OWNER_INACTIVE"));
+		assertThat(one("select created_by from communities where id = ?", communityId)).isEqualTo(dono.userId());
+
+		// Comunidade: passa para o membro ativo, que vira ADMIN e o antigo dono volta a MEMBER.
+		mockMvc.perform(post("/admin/moderation/communities/" + communityId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr-com-ativo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", ativo.userId(), "reason", REASON))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.newOwnerId").value(ativo.userId()))
+			.andExpect(jsonPath("$.previousOwnerId").value(dono.userId()))
+			.andExpect(jsonPath("$.outcome").value("TRANSFERRED"));
+		assertThat(one("select created_by from communities where id = ?", communityId)).isEqualTo(ativo.userId());
+		assertThat(one("select role from community_members where community_id = ? and user_id = ?", communityId,
+			ativo.userId())).isEqualTo("ADMIN");
+		assertThat(one("select role from community_members where community_id = ? and user_id = ?", communityId,
+			dono.userId())).isEqualTo("MEMBER");
+
+		// Grupo: o novo dono vira OWNER e o antigo continua como ADMIN (transferência normal do grupo).
+		mockMvc.perform(post("/admin/moderation/groups/" + groupId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr-grp-ativo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", ativo.userId(), "reason", REASON))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.newOwnerId").value(ativo.userId()));
+		assertThat(one("select owner_id from groups where id = ?", groupId)).isEqualTo(ativo.userId());
+		assertThat(one("select role from group_members where group_id = ? and user_id = ?", groupId,
+			ativo.userId())).isEqualTo("OWNER");
+		assertThat(one("select role from group_members where group_id = ? and user_id = ?", groupId,
+			dono.userId())).isEqualTo("ADMIN");
+
+		// Auditoria com quem decidiu, de quem para quem e o motivo.
+		assertThat(count("select count(*) from audit_logs where action = 'ADMIN_COMMUNITY_OWNER_TRANSFERRED' "
+			+ "and target_id = ? and actor_id = ?", communityId, admin.userId())).isEqualTo(1);
+		assertThat(count("select count(*) from audit_logs where action = 'ADMIN_GROUP_OWNER_TRANSFERRED' "
+			+ "and target_id = ? and actor_id = ?", groupId, admin.userId())).isEqualTo(1);
+
+		// Agora o dono está ativo: a próxima troca é dele, a plataforma recusa.
+		mockMvc.perform(post("/admin/moderation/communities/" + communityId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr-com-de-novo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", dono.userId(), "reason", REASON))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("OWNER_ACTIVE"));
+	}
+
+	@Test
+	void transferenciaAdminRecusaDonoAtivoNaoMembroEQuemNaoEAdmin() throws Exception {
+		var admin = admin("aent_tr2_admin");
+		var dono = auth().authenticate("aent_tr2_dono");
+		var membro = auth().authenticate("aent_tr2_membro");
+		var estranho = auth().authenticate("aent_tr2_estranho");
+		String communityId = createCommunity(dono, "Comunidade Ativa", "aent-tr2-com");
+		String groupId = createGroup(dono, "Grupo Ativo", "aent-tr2-grp");
+		joinCommunity(membro, communityId, "aent-tr2-com-membro");
+		joinGroup(membro, groupId, "aent-tr2-grp-membro");
+
+		// Dono com login recente (o próprio teste acabou de autenticar): a via administrativa não age.
+		mockMvc.perform(post("/admin/moderation/communities/" + communityId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr2-com-ativo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", membro.userId(), "reason", REASON))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("OWNER_ACTIVE"));
+		mockMvc.perform(post("/admin/moderation/groups/" + groupId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr2-grp-ativo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", membro.userId(), "reason", REASON))))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("OWNER_ACTIVE"));
+
+		// Dono inativo, mas alvo não é membro: 404; motivo curto: 400.
+		backdateSessions(dono.userId(), 30);
+		mockMvc.perform(post("/admin/moderation/communities/" + communityId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr2-com-estranho")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", estranho.userId(), "reason", REASON))))
+			.andExpect(status().isNotFound())
+			.andExpect(jsonPath("$.code").value("NOT_MEMBER"));
+		mockMvc.perform(post("/admin/moderation/groups/" + groupId + "/transfer")
+				.header("X-Session-Token", admin.token())
+				.header("Idempotency-Key", "aent-tr2-grp-sem-motivo")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("newOwnerId", membro.userId(), "reason", "curto"))))
+			.andExpect(status().isBadRequest());
+
+		// O dono e o membro comum não usam a superfície administrativa.
+		for (var quem : List.of(dono, membro)) {
+			mockMvc.perform(post("/admin/moderation/communities/" + communityId + "/transfer")
+					.header("X-Session-Token", quem.token())
+					.header("Idempotency-Key", "aent-tr2-neg-com-" + quem.userId())
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(objectMapper.writeValueAsString(Map.of("newOwnerId", membro.userId(), "reason", REASON))))
+				.andExpect(status().isForbidden());
+			mockMvc.perform(post("/admin/moderation/groups/" + groupId + "/transfer")
+					.header("X-Session-Token", quem.token())
+					.header("Idempotency-Key", "aent-tr2-neg-grp-" + quem.userId())
+					.contentType(MediaType.APPLICATION_JSON)
+					.content(objectMapper.writeValueAsString(Map.of("newOwnerId", membro.userId(), "reason", REASON))))
+				.andExpect(status().isForbidden());
+		}
+		assertThat(one("select created_by from communities where id = ?", communityId)).isEqualTo(dono.userId());
+		assertThat(one("select owner_id from groups where id = ?", groupId)).isEqualTo(dono.userId());
+		assertThat(count("select count(*) from audit_logs where action in ('ADMIN_COMMUNITY_OWNER_TRANSFERRED',"
+			+ "'ADMIN_GROUP_OWNER_TRANSFERRED') and target_id in (?, ?)", communityId, groupId)).isZero();
+	}
+
 	// ------------------------------------------------------------------------ helpers
+
+	/** Recua todas as sessões da pessoa em {@code days} dias: simula "sem login há mais de uma semana". */
+	private void backdateSessions(String userId, int days) {
+		jdbc.update("update auth_sessions set created_at = dateadd('DAY', ?, created_at) where user_id = ?", -days,
+			userId);
+	}
 
 	private TestAuthHelper auth() {
 		return new TestAuthHelper(mockMvc, objectMapper);
