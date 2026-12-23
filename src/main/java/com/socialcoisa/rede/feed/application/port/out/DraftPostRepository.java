@@ -19,4 +19,7 @@ public interface DraftPostRepository {
 	Optional<DraftPost> findById(String id);
 
 	void delete(String id);
+
+	/** Apaga todos os rascunhos da pessoa (o `DELETE /feed/draft` sem id). */
+	void deleteAllByUser(String userId);
 }
