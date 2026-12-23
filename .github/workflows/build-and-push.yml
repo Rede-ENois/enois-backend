@@ -467,17 +467,16 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.QA_SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.QA_SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.QA_SUGGESTIONS_REPO_DESIGN_SYSTEM }}
-          # Destino SUPPORT (sugestao de acesso): repositorio PRIVADO do time, link pre-preenchido
-          # aberto pelo moderador; nunca recebe o token de servico. Na QA, sandbox (QA_).
-          GITHUB_SUGGESTIONS_REPO_SUPPORT: ${{ vars.QA_SUGGESTIONS_REPO_SUPPORT }}
-          # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
-          # Sem token/repo o espelho fica desligado (o painel continua funcionando so com e-mail);
-          # sem o segredo do webhook a rota /webhooks/github recusa tudo (fail-closed). Reusa o
-          # PAT existente da QA (mesmo token do sync de contribuicoes); o repositorio da QA e
-          # sandbox (variavel QA_GITHUB_ISSUES_REPO), sem ela o espelho fica desligado.
+          # Destino SUPPORT (sugestao de acesso) e espelho dos chamados (issue #1324): o MESMO
+          # repositorio PRIVADO do time, o unico criado na org para isso (Rede-ENois/enois-suporte).
+          # Nao precisa de variavel nova: reusa a que ja existe, como production faz desde o #1389.
+          # O link pre-preenchido e aberto pelo moderador e nunca recebe o token de servico; sem o
+          # segredo do webhook a rota /webhooks/github recusa tudo (fail-closed). Reusa o PAT
+          # existente da QA (mesmo token do sync de contribuicoes).
           GITHUB_ISSUES_TOKEN: ${{ secrets.QA_GITHUB_CONTRIBUTIONS_TOKEN }}
-          GITHUB_ISSUES_REPO: ${{ vars.QA_GITHUB_ISSUES_REPO }}
+          GITHUB_ISSUES_REPO: Rede-ENois/enois-suporte
           GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.QA_GITHUB_ISSUES_WEBHOOK_SECRET }}
+          GITHUB_SUGGESTIONS_REPO_SUPPORT: Rede-ENois/enois-suporte
           # Issue so conta para o selo com a label de triagem `seal:qualified`, que nenhum template
           # de issue aplica (o template de bug aplica `bug` sozinho, entao `bug` nao serve). Sem a
           # label, a issue espera revisao no painel. O worker roda a cada 10 minutos para os selos
@@ -1127,8 +1126,9 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.SUGGESTIONS_REPO_DESIGN_SYSTEM }}
-          # Destino SUPPORT: repositorio PRIVADO do time (link pre-preenchido, sem token de servico).
-          GITHUB_SUGGESTIONS_REPO_SUPPORT: ${{ vars.SUGGESTIONS_REPO_SUPPORT }}
+          # Destino SUPPORT (link pre-preenchido, sem token de servico) e espelho dos chamados
+          # (issue #1324): o MESMO repositorio PRIVADO do time, sem variavel nova (o compose
+          # usa o marcador do GITHUB_ISSUES_REPO).
           # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
           # Sem token/repo o espelho fica desligado (o painel critico segue com e-mail); sem o
           # segredo do webhook a rota /webhooks/github recusa tudo. Reusa o PAT existente de
@@ -1136,6 +1136,7 @@ jobs:
           GITHUB_ISSUES_TOKEN: ${{ secrets.OAUTH_GITHUB_CONTRIBUTIONS_TOKEN }}
           GITHUB_ISSUES_REPO: Rede-ENois/enois-suporte
           GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.GITHUB_ISSUES_WEBHOOK_SECRET }}
+          GITHUB_SUGGESTIONS_REPO_SUPPORT: Rede-ENois/enois-suporte
           # Issue so conta para o selo com a label de triagem `seal:qualified` (nenhum template de
           # issue a aplica), como na QA.
           GITHUB_QUALIFIED_ISSUE_LABELS: "seal:qualified"
@@ -1359,9 +1360,9 @@ jobs:
                 GITHUB_SUGGESTIONS_REPO_BACKEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_BACKEND__
                 GITHUB_SUGGESTIONS_REPO_FRONTEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_FRONTEND__
                 GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM__
-                # O destino SUPPORT e opcional: sem a variavel cadastrada o link pre-preenchido
-                # responde 503 e o resto do deploy nao cai (fail-off).
-                GITHUB_SUGGESTIONS_REPO_SUPPORT: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_SUPPORT:-=__
+                # Destino SUPPORT e espelho dos chamados (#1324): o MESMO repositorio privado do
+                # time, fixo como o GITHUB_ISSUES_REPO; nenhuma variavel nova para cadastrar.
+                GITHUB_SUGGESTIONS_REPO_SUPPORT: __VARIAVEL:GITHUB_ISSUES_REPO:-=__
                 # O espelho do suporte e opcional: sem os segredos cadastrados o container sobe
                 # desligado, em vez de o marcador sem valor derrubar o deploy (fail-off).
                 GITHUB_ISSUES_TOKEN: __VARIAVEL:GITHUB_ISSUES_TOKEN:-=__
