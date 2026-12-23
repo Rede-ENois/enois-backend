@@ -140,12 +140,10 @@ class SupportRouteAuthorizationTests {
 					}
 				}
 				else {
-					// O 200 vem do filtro de fallback, sem selecionar um handler MVC.
+					// O 200 em branco vem do filtro de fallback, sem selecionar um handler MVC.
 					assertThat(result.getHandler()).as(path).isNull();
 					assertThat(result.getResponse().getStatus()).as(path).isEqualTo(200);
-					assertThat(result.getResponse().getContentType()).as(path).startsWith("text/html");
-					assertThat(result.getResponse().getContentAsString()).as(path)
-						.contains("<title>Control Panel</title>");
+					assertThat(result.getResponse().getContentAsString()).as(path).isEmpty();
 				}
 				verify(adminInterceptor, never()).preHandle(any(), any(), any());
 				verifyNoInteractions(adminGuard, moderatorGuard);
