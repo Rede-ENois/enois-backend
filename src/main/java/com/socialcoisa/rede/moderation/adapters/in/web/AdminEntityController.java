@@ -79,6 +79,22 @@ class AdminEntityController {
 			() -> entities.deleteCommunity(user.id().value(), communityId, reason));
 	}
 
+	/**
+	 * Passa a administração da comunidade para um membro ativo quando o dono está sem login há mais
+	 * de uma semana (issue #1392). Corpo: {@code {"newOwnerId": "...", "reason": "..."}}.
+	 */
+	@PostMapping("/admin/moderation/communities/{communityId}/transfer")
+	Object transferCommunity(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@PathVariable String communityId, @RequestBody(required = false) TransferRequest request) {
+		CurrentUser admin = requireAdmin(sessionToken);
+		String newOwnerId = request == null || request.newOwnerId() == null ? "" : request.newOwnerId();
+		String reason = request == null || request.reason() == null ? "" : request.reason();
+		return write(admin, "POST", "/api/admin/moderation/communities/{communityId}/transfer", idempotencyKey,
+			Map.of("communityId", communityId, "newOwnerId", newOwnerId, "reason", reason), 200,
+			() -> entities.transferCommunityOwnership(admin.id().value(), communityId, newOwnerId, reason));
+	}
+
 	@PostMapping("/admin/moderation/communities/{communityId}/members/{userId}/remove")
 	Object removeCommunityMember(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
@@ -132,6 +148,19 @@ class AdminEntityController {
 			() -> entities.closeGroup(user.id().value(), groupId, reason));
 	}
 
+	/** Passa a propriedade do grupo para um membro ativo quando o dono está sem login há mais de 7 dias. */
+	@PostMapping("/admin/moderation/groups/{groupId}/transfer")
+	Object transferGroup(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@PathVariable String groupId, @RequestBody(required = false) TransferRequest request) {
+		CurrentUser admin = requireAdmin(sessionToken);
+		String newOwnerId = request == null || request.newOwnerId() == null ? "" : request.newOwnerId();
+		String reason = request == null || request.reason() == null ? "" : request.reason();
+		return write(admin, "POST", "/api/admin/moderation/groups/{groupId}/transfer", idempotencyKey,
+			Map.of("groupId", groupId, "newOwnerId", newOwnerId, "reason", reason), 200,
+			() -> entities.transferGroupOwnership(admin.id().value(), groupId, newOwnerId, reason));
+	}
+
 	@PostMapping("/admin/moderation/groups/{groupId}/members/{userId}/remove")
 	Object removeGroupMember(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
@@ -169,5 +198,8 @@ class AdminEntityController {
 	}
 
 	record ReasonRequest(String reason) {
+	}
+
+	record TransferRequest(String newOwnerId, String reason) {
 	}
 }
