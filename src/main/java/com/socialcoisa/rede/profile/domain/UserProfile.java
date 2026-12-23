@@ -30,6 +30,16 @@ public class UserProfile {
 	private String bannerItem;
 	private String profileEffect;
 	/**
+	 * O que o look vestido tirou de cada espaço. Ao desequipar, o look devolve isso; a capa própria
+	 * (foto ou HTML) vem guardada com o próprio conteúdo, em `lookBannerHtml`. Trocar o espaço pela
+	 * loja depois de vestir descarta o guardado — a escolha nova não é apagada por um look que saiu.
+	 */
+	private String lookBannerItem;
+	private String lookBannerHtml;
+	private String lookCardTheme;
+	private String lookNameplate;
+	private String lookProfileEffect;
+	/**
 	 * Aparência da vitrine (perfil social e profissional, independentes). Nula enquanto a
 	 * pessoa não escolheu nada — aí o perfil usa o padrão da plataforma.
 	 */
@@ -207,6 +217,9 @@ public class UserProfile {
 		String nextBanner = keep(banner, this.banner);
 		if (!java.util.Objects.equals(nextBanner, this.banner)) {
 			this.bannerItem = null;
+			// Escolheu a capa por conta própria: o que o look guardou do espaço não volta mais.
+			this.lookBannerItem = null;
+			this.lookBannerHtml = null;
 		}
 		this.banner = nextBanner;
 		this.badge = keep(badge, this.badge);
@@ -641,6 +654,118 @@ public class UserProfile {
 		return profileEffect;
 	}
 
+	/**
+	 * Desequipou uma peça de cartão, placa, capa ou efeito. Se o espaço ficou vazio e o look tinha
+	 * guardado o que estava ali, o guardado volta para o espaço; trocar por outra peça pela loja
+	 * descarta o guardado, porque a escolha nova é da pessoa e não é do look apagá-la.
+	 */
+	public void lookSpaceFreed(String space, boolean hasOwnBanner) {
+		switch (space) {
+			case "banner" -> {
+				if (bannerItem != null) {
+					lookBannerItem = null;
+					lookBannerHtml = null;
+				}
+				else if (hasOwnBanner) {
+					// O look só desenha por cima da capa própria: nada a devolver.
+					lookBannerItem = null;
+					lookBannerHtml = null;
+				}
+				else if (lookBannerHtml != null) {
+					bannerHtml = lookBannerHtml;
+					lookBannerHtml = null;
+					lookBannerItem = null;
+				}
+				else {
+					bannerItem = lookBannerItem;
+					lookBannerItem = null;
+				}
+			}
+			case "cardTheme" -> {
+				if (cardTheme != null) {
+					lookCardTheme = null;
+				}
+				else {
+					cardTheme = lookCardTheme;
+					lookCardTheme = null;
+				}
+			}
+			case "nameplate" -> {
+				if (nameplate != null) {
+					lookNameplate = null;
+				}
+				else {
+					nameplate = lookNameplate;
+					lookNameplate = null;
+				}
+			}
+			case "profileEffect" -> {
+				if (profileEffect != null) {
+					lookProfileEffect = null;
+				}
+				else {
+					profileEffect = lookProfileEffect;
+					lookProfileEffect = null;
+				}
+			}
+			default -> throw new IllegalArgumentException("Espaço do look desconhecido: " + space);
+		}
+	}
+
+	public String lookBannerItem() {
+		return lookBannerItem;
+	}
+
+	public String lookBannerHtml() {
+		return lookBannerHtml;
+	}
+
+	public String lookCardTheme() {
+		return lookCardTheme;
+	}
+
+	public String lookNameplate() {
+		return lookNameplate;
+	}
+
+	public String lookProfileEffect() {
+		return lookProfileEffect;
+	}
+
+	/**
+	 * Guarda o que o look vai tirar de um espaço antes de vesti-lo: só o espaço já ocupado por outra
+	 * peça (ou, na capa, pela capa própria) é guardado, então tirar o look de um espaço que estava
+	 * limpo o deixa limpo. No desequipar, o look só devolve o espaço que ainda está com a peça dele.
+	 */
+	public void rememberLookSpace(String space, boolean hasOwnBanner) {
+		switch (space) {
+			case "banner" -> {
+				if (bannerItem != null) {
+					lookBannerItem = bannerItem;
+					lookBannerHtml = null;
+				}
+				else if (hasOwnBanner) {
+					lookBannerItem = null;
+					lookBannerHtml = bannerHtml;
+				}
+			}
+			case "cardTheme" -> lookCardTheme = cardTheme;
+			case "nameplate" -> lookNameplate = nameplate;
+			case "profileEffect" -> lookProfileEffect = profileEffect;
+			default -> throw new IllegalArgumentException("Espaço do look desconhecido: " + space);
+		}
+	}
+
+	/** Hidrata o que o look guardou dos espaços (vem da coluna, não do fluxo de vestir). */
+	public void hydrateLookSlots(String lookBannerItem, String lookBannerHtml, String lookCardTheme,
+			String lookNameplate, String lookProfileEffect) {
+		this.lookBannerItem = lookBannerItem;
+		this.lookBannerHtml = lookBannerHtml;
+		this.lookCardTheme = lookCardTheme;
+		this.lookNameplate = lookNameplate;
+		this.lookProfileEffect = lookProfileEffect;
+	}
+
 	/** Nunca nulo: sem escolha, os dois lados vêm vazios e o front usa o padrão. */
 	public ProfileAppearance profileAppearance() {
 		return profileAppearance == null ? ProfileAppearance.empty() : profileAppearance;
@@ -746,6 +871,13 @@ public class UserProfile {
 	public void updateBannerHtml(String sanitizedHtml, Instant now) {
 		if (!java.util.Objects.equals(sanitizedHtml, this.bannerHtml)) {
 			this.bannerItem = null;
+			this.lookBannerItem = null;
+			this.lookBannerHtml = null;
+		}
+		else if (sanitizedHtml != null) {
+			// A capa própria voltou a existir: o que o look guardou do espaço não volta mais.
+			this.lookBannerItem = null;
+			this.lookBannerHtml = null;
 		}
 		this.bannerHtml = sanitizedHtml;
 		this.updatedAt = now;

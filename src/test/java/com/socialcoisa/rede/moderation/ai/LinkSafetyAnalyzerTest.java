@@ -19,7 +19,7 @@ class LinkSafetyAnalyzerTest {
 	private LinkSafetyAnalyzer analyzer(String apiKey) {
 		ModerationAiService ai = new ModerationAiService(null, (tipo, id) -> Optional.empty(),
 			(tipo, id, limite) -> java.util.List.of(), null, "https://provedor.invalido/v1", apiKey,
-			"modelo-teste", "", 0.1, objectMapper);
+			"modelo-teste", "", 0, 0.1, objectMapper);
 		return new LinkSafetyAnalyzer(ai, objectMapper);
 	}
 

@@ -67,6 +67,22 @@ public class UserProfileJpaEntity {
 	@Column(name = "profile_effect", length = 64)
 	private String profileEffect;
 
+	/** O que o look vestido tirou de cada espaço; lido ao desequipar (ver UserProfile). */
+	@Column(name = "look_banner_item", length = 128)
+	private String lookBannerItem;
+
+	@Column(name = "look_banner_html", columnDefinition = "longtext")
+	private String lookBannerHtml;
+
+	@Column(name = "look_card_theme", length = 64)
+	private String lookCardTheme;
+
+	@Column(name = "look_nameplate", length = 64)
+	private String lookNameplate;
+
+	@Column(name = "look_profile_effect", length = 64)
+	private String lookProfileEffect;
+
 	/** Aparência da vitrine (social + profissional) em JSON; null = padrão da plataforma. */
 	@Column(name = "profile_appearance", columnDefinition = "longtext")
 	private String profileAppearance;
@@ -235,6 +251,11 @@ public class UserProfileJpaEntity {
 		entity.nameplate = profile.nameplate();
 		entity.bannerItem = profile.bannerItem();
 		entity.profileEffect = profile.profileEffect();
+		entity.lookBannerItem = profile.lookBannerItem();
+		entity.lookBannerHtml = profile.lookBannerHtml();
+		entity.lookCardTheme = profile.lookCardTheme();
+		entity.lookNameplate = profile.lookNameplate();
+		entity.lookProfileEffect = profile.lookProfileEffect();
 		entity.profileAppearance = ProfileAppearanceJson.encode(profile.profileAppearance());
 		entity.gardenStyle = profile.gardenStyle();
 		entity.statusText = profile.statusText();
@@ -314,6 +335,7 @@ public class UserProfileJpaEntity {
 		profile.hydrateNameStyle(nameTheme, nameFont, nameColor);
 		profile.hydrateContributorTagColor(contributorTagColor);
 		profile.hydrateProfileCosmetics(cardTheme, nameplate, bannerItem, profileEffect);
+		profile.hydrateLookSlots(lookBannerItem, lookBannerHtml, lookCardTheme, lookNameplate, lookProfileEffect);
 		profile.hydrateProfileAppearance(ProfileAppearanceJson.decode(profileAppearance));
 		profile.hydrateGardenStyle(gardenStyle);
 		profile.hydrateStatus(statusText, statusIcon);

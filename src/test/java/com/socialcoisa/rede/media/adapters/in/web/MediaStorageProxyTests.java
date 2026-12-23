@@ -65,6 +65,12 @@ class MediaStorageProxyTests {
 	@Autowired
 	private StubFfmpegRunner ffmpeg;
 
+	@Autowired
+	private com.socialcoisa.rede.media.application.port.out.MediaPageSets analise;
+
+	@Autowired
+	private com.socialcoisa.rede.media.application.port.out.MediaAssetRepository assets;
+
 	private TestAuthHelper auth;
 
 	@BeforeEach
@@ -522,6 +528,63 @@ class MediaStorageProxyTests {
 				.contentType(MediaType.IMAGE_JPEG)
 				.content(captura))
 			.andExpect(status().isForbidden());
+	}
+
+	/**
+	 * A prévia do post abre o PDF pela URL do storage. Se a pessoa só entrou depois de o PDF subir,
+	 * nenhuma leva de análise foi pedida para ele, e o endereço respondia 404 para todo mundo — o
+	 * próprio dono não conseguia ler o documento que acabou de anexar.
+	 */
+	@Test
+	void pdfDoProprioPostAbreAntesDaAnalise() throws Exception {
+		var dono = auth.authenticate("media_proxy_pdf_dono");
+		var outra = auth.authenticate("media_proxy_pdf_outra");
+		// PDF de verdade: a limpeza de metadados confere o arquivo antes de gravar.
+		byte[] pdf = com.socialcoisa.rede.media.adapters.out.render.PdfBoxPageRendererTests.pdfCom(1, false);
+
+		var criado = mockMvc.perform(post("/media/uploads")
+				.header("X-Session-Token", dono.token())
+				.header("Idempotency-Key", "media-proxy-pdf-dono-1")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("fileName", "anexo.pdf",
+					"mimeType", "application/pdf", "size", pdf.length, "purpose", "POST_FILE"))))
+			.andExpect(status().isCreated())
+			.andReturn();
+		var corpo = objectMapper.readTree(criado.getResponse().getContentAsString());
+		String objectKey = corpo.path("objectKey").asText();
+		var asset = assets.findById(corpo.path("id").asText()).orElseThrow();
+		mockMvc.perform(put("/storage/" + objectKey)
+				.header("X-Session-Token", dono.token())
+				.contentType(MediaType.APPLICATION_PDF)
+				.content(pdf))
+			.andExpect(status().isOk());
+		// O que o PDF vira no bucket não interessa aqui: a regra da leitura consulta a análise.
+		store().tipo = "application/pdf";
+		try {
+			// Sem leva de análise pedida o documento fica com todas as páginas por decidir.
+			assertThat(analise.uncheckedOf(asset.id())).isNotEmpty();
+
+			var leitura = mockMvc.perform(get("/storage/" + objectKey)
+					.header("X-Session-Token", dono.token()))
+				.andExpect(status().isOk())
+				.andExpect(header().string("Content-Type", "application/pdf"))
+				.andReturn();
+			assertCorpoEmStreaming(leitura, store().conteudo);
+			// Quem não enviou continua sem o documento antes do veredito das páginas.
+			mockMvc.perform(get("/storage/" + objectKey).header("X-Session-Token", outra.token()))
+				.andExpect(status().isNotFound());
+			mockMvc.perform(get("/storage/" + objectKey)).andExpect(status().isNotFound());
+
+			// Decidido o pedido, o dono continua abrindo o próprio arquivo — o 404 é só para os outros.
+			analise.analyseQueued(java.time.Instant.now().minusSeconds(60));
+			assertThat(analise.uncheckedOf(asset.id())).isNotEmpty();
+			mockMvc.perform(get("/storage/" + objectKey).header("X-Session-Token", dono.token()))
+				.andExpect(status().isOk());
+			mockMvc.perform(get("/storage/" + objectKey)).andExpect(status().isNotFound());
+		}
+		finally {
+			store().tipo = "image/jpeg";
+		}
 	}
 
 	@Test

@@ -38,6 +38,12 @@ public class ModerationAiService {
 	private final String model;
 	/** `reasoning_effort` do provedor; vazio omite o campo (nem todo provedor aceita). */
 	private final String reasoningEffort;
+	/**
+	 * Teto de tokens da resposta. O modelo de raciocinio gastas estes tokens pensando antes de
+	 * escrever o JSON: sem teto explicito, o padrao do provedor corta a resposta no meio do
+	 * raciocinio e o veredito volta vazio (a classificacao cai em "sem palpite").
+	 */
+	private final Integer maxTokens;
 	private final Double temperature;
 	private final ObjectMapper objectMapper;
 	private final ReportRepository reportRepository;
@@ -60,6 +66,8 @@ public class ModerationAiService {
 			// Vazio omite o campo. Com ele preenchido, a temperatura NAO vai no corpo: o provedor
 			// recusa os dois juntos (422) e o modelo raciocina sem amostragem.
 			@Value("${rede.moderation.llm.reasoning-effort:low}") String reasoningEffort,
+			// Orcamento de saida (raciocinio + resposta); sem ele o padrao do provedor trunca.
+			@Value("${rede.moderation.llm.max-tokens:0}") int maxTokens,
 			// So vale quando `reasoning-effort` esta vazio (provedor sem raciocinio).
 			@Value("${rede.moderation.llm.temperature:0.1}") double temperature,
 			ObjectMapper objectMapper) {
@@ -72,6 +80,7 @@ public class ModerationAiService {
 		this.apiKey = apiKey;
 		this.model = model;
 		this.reasoningEffort = reasoningEffort == null ? "" : reasoningEffort.strip();
+		this.maxTokens = maxTokens > 0 ? maxTokens : null;
 		this.temperature = temperature;
 		this.objectMapper = objectMapper;
 	}
@@ -267,7 +276,7 @@ public class ModerationAiService {
 		}
 		try {
 			java.util.Map<String, Object> payload = requestBody(systemInstruction, userContent(userPromptText, images),
-				reasoningEffort, temperature);
+				reasoningEffort, maxTokens, temperature);
 			payload.put("model", model);
 			String body = objectMapper.writeValueAsString(payload);
 			HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
@@ -311,10 +320,20 @@ public class ModerationAiService {
 
 	static java.util.Map<String, Object> requestBody(String systemInstruction, Object userContent,
 			String reasoningEffort, double temperature) {
+		return requestBody(systemInstruction, userContent, reasoningEffort, null, temperature);
+	}
+
+	static java.util.Map<String, Object> requestBody(String systemInstruction, Object userContent,
+			String reasoningEffort, Integer maxTokens, double temperature) {
 		java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
 		body.put("messages", List.of(
 			java.util.Map.of("role", "system", "content", systemInstruction),
 			java.util.Map.of("role", "user", "content", userContent)));
+		if (maxTokens != null && maxTokens > 0) {
+			// `max_tokens` e o nome que o provedor publica (o `max_completion_tokens` do padrao
+			// OpenAI nao esta no doc dele); a classificacao quebra em silencio se o provedor recusar.
+			body.put("max_tokens", maxTokens);
+		}
 		if (reasoningEffort != null && !reasoningEffort.isBlank()) {
 			body.put("reasoning_effort", reasoningEffort.strip());
 		}
