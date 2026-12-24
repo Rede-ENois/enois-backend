@@ -523,6 +523,18 @@ jobs:
           VAPID_PUBLIC_KEY: ${{ secrets.QA_VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.QA_VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: "mailto:suporte@enois.ia.br"
+          # Fallback PUBLICO de imagem (GitHub Rede-ENois/public-assets via jsDelivr, ver
+          # docs/MIDIA-FALLBACK-GITHUB.md). Desligado ate existir o secret do token; com ele, so
+          # imagem publica de proposito conhecido cai para o GitHub quando a B7 falha/lentida.
+          # O token e fine-grained (Contents: read/write SO nesse repositorio publico) e vive
+          # apenas neste env: nunca em codigo, log ou resposta. QA e PROD usam o MESMO secret
+          # (o repositorio publico e compartilhado; a barreira publico/privado e do backend).
+          # enabled=e so com o secret do token preenchido; o token vai para o container pelo
+          # mesmo nome (REDE_MEDIA_FALLBACK_GITHUB_TOKEN) que o backend le. Nada disso e
+          # cadastrado como variavel: e derivado do secret no proprio workflow.
+          REDE_MEDIA_FALLBACK_GITHUB_ENABLED: ${{ secrets.REDE_MEDIA_FALLBACK_GITHUB_TOKEN != '' && 'true' || 'false' }}
+          REDE_MEDIA_FALLBACK_GITHUB_TOKEN: ${{ secrets.REDE_MEDIA_FALLBACK_GITHUB_TOKEN }}
+          REDE_MEDIA_FALLBACK_GITHUB_REPO: Rede-ENois/public-assets
           # Didit (verificacao de identidade / selo Humanidade Comprovada). A QA usa a API de
           # SANDBOX da Didit (chave sk_test_): nenhuma verificacao cobrada, nenhum documento
           # real. O webhook tem segredo proprio porque o backend so aceita confirmacao assinada
@@ -801,6 +813,11 @@ jobs:
               "REDE_MEDIA_S3_FORCE_PATH_STYLE=" + os.environ.get("REDE_MEDIA_S3_FORCE_PATH_STYLE", ""),
               "REDE_MEDIA_S3_PUBLIC_BASE_URL=" + os.environ.get("REDE_MEDIA_S3_PUBLIC_BASE_URL", ""),
               "REDE_MEDIA_S3_PREFIX=" + os.environ.get("REDE_MEDIA_S3_PREFIX", ""),
+              "REDE_MEDIA_FALLBACK_GITHUB_ENABLED=" + os.environ.get("REDE_MEDIA_FALLBACK_GITHUB_ENABLED", "false"),
+              "REDE_MEDIA_FALLBACK_GITHUB_TOKEN=" + os.environ.get("REDE_MEDIA_FALLBACK_GITHUB_TOKEN", ""),
+              "REDE_MEDIA_FALLBACK_GITHUB_REPO=Rede-ENois/public-assets",
+              "REDE_MEDIA_FALLBACK_GITHUB_BRANCH=main",
+              "REDE_MEDIA_FALLBACK_GITHUB_DIRECTORY=uploads",
               "AWS_ACCESS_KEY_ID=" + os.environ.get("AWS_ACCESS_KEY_ID", ""),
               "AWS_SECRET_ACCESS_KEY=" + os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
               "VAPID_PUBLIC_KEY=" + os.environ.get("VAPID_PUBLIC_KEY", ""),
@@ -1159,6 +1176,13 @@ jobs:
           VAPID_PUBLIC_KEY: ${{ secrets.PROD_VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.PROD_VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: "mailto:suporte@enois.ia.br"
+          # Fallback PUBLICO de imagem (GitHub Rede-ENois/public-assets via jsDelivr, ver
+          # docs/MIDIA-FALLBACK-GITHUB.md). Desligado ate existir o secret do token; com ele, so
+          # imagem publica de proposito conhecido cai para o GitHub quando a B7 falha/lentida.
+          # Mesmo secret da QA: o repositorio publico e um so. Sem o secret, enabled=false e o
+          # token cai no default do marcador ('') — o container sobe desligado.
+          REDE_MEDIA_FALLBACK_GITHUB_TOKEN: ${{ secrets.REDE_MEDIA_FALLBACK_GITHUB_TOKEN }}
+          REDE_MEDIA_FALLBACK_GITHUB_ENABLED: ${{ secrets.REDE_MEDIA_FALLBACK_GITHUB_TOKEN != '' && 'true' || 'false' }}
           # Observability channel (Telegram via the Kof Agent bot). Production only: QA has no token,
           # so the channel stays inert there. docs/KOF_AGENT.md
           KOF_AGENT_API_TOKEN: ${{ secrets.KOF_AGENT_API_TOKEN }}
@@ -1348,6 +1372,14 @@ jobs:
                 REDE_MEDIA_S3_ENDPOINT: __VARIAVEL:REDE_MEDIA_S3_ENDPOINT__
                 REDE_MEDIA_S3_FORCE_PATH_STYLE: __VARIAVEL:REDE_MEDIA_S3_FORCE_PATH_STYLE__
                 REDE_MEDIA_S3_PUBLIC_BASE_URL: __VARIAVEL:REDE_MEDIA_S3_PUBLIC_BASE_URL__
+                # Fallback PUBLICO de imagem (GitHub public-assets). Sem o secret do token, os
+                # dois marcadores caem no default (lidos do env do passo, onde ja resolvemos
+                # enabled=false e token=""): o container sobe desligado, nunca meio-configurado.
+                REDE_MEDIA_FALLBACK_GITHUB_ENABLED: __VARIAVEL:REDE_MEDIA_FALLBACK_GITHUB_ENABLED__
+                REDE_MEDIA_FALLBACK_GITHUB_TOKEN: __VARIAVEL:REDE_MEDIA_FALLBACK_GITHUB_TOKEN:-=__
+                REDE_MEDIA_FALLBACK_GITHUB_REPO: Rede-ENois/public-assets
+                REDE_MEDIA_FALLBACK_GITHUB_BRANCH: main
+                REDE_MEDIA_FALLBACK_GITHUB_DIRECTORY: uploads
                 AWS_ACCESS_KEY_ID: __VARIAVEL:AWS_ACCESS_KEY_ID__
                 AWS_SECRET_ACCESS_KEY: __VARIAVEL:AWS_SECRET_ACCESS_KEY__
                 GOOGLE_CLIENT_ID: __VARIAVEL:GOOGLE_CLIENT_ID__
