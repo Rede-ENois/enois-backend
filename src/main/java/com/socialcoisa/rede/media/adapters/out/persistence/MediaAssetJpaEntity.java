@@ -88,6 +88,22 @@ class MediaAssetJpaEntity {
 	@Column(name = "dimension_attempts", nullable = false)
 	private int dimensionAttempts;
 
+	/** Objeto de conversa privada (marcado no envio da mensagem): nunca vai para o fallback publico. */
+	@Column(name = "private_content", nullable = false)
+	private boolean privateContent;
+
+	@Column(name = "fallback_path", length = 512)
+	private String fallbackPath;
+
+	@Column(name = "fallback_commit", length = 64)
+	private String fallbackCommit;
+
+	@Column(name = "fallback_stored_at")
+	private Instant fallbackStoredAt;
+
+	@Column(name = "fallback_sha256", length = 64)
+	private String fallbackSha256;
+
 	protected MediaAssetJpaEntity() {
 	}
 
@@ -114,12 +130,18 @@ class MediaAssetJpaEntity {
 		entity.width = asset.width();
 		entity.height = asset.height();
 		entity.dimensionAttempts = asset.dimensionAttempts();
+		entity.privateContent = asset.privateContent();
+		entity.fallbackPath = asset.fallbackPath();
+		entity.fallbackCommit = asset.fallbackCommit();
+		entity.fallbackStoredAt = asset.fallbackStoredAt();
+		entity.fallbackSha256 = asset.fallbackSha256();
 		return entity;
 	}
 
 	MediaAsset toDomain() {
 		return MediaAsset.restore(id, new UserId(ownerId), fileName, mimeType, sizeBytes, purpose, objectKey, cdnUrl,
 			status, deleteStatus, createdAt, expiresAt, deletedAt, storageProvider, s3CdnUrl, s3MigratedAt,
-			s3MigrationAttempts, s3LastError, width, height, dimensionAttempts);
+			s3MigrationAttempts, s3LastError, width, height, dimensionAttempts, privateContent, fallbackPath,
+			fallbackCommit, fallbackStoredAt, fallbackSha256);
 	}
 }

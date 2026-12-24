@@ -42,7 +42,8 @@ class GroupCreationQueryCountTests {
 		new ConversationReachPolicy(agePolicy, connections, blockedUsers, sanctions, profiles),
 		mock(com.socialcoisa.rede.corporate.application.CorporateProfileService.class),
 		mock(com.socialcoisa.rede.coin.application.CoinService.class),
-		mock(org.springframework.context.ApplicationEventPublisher.class), new ConversationViewers(Clock.systemUTC()));
+		mock(org.springframework.context.ApplicationEventPublisher.class), new ConversationViewers(Clock.systemUTC()),
+		new org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(com.socialcoisa.rede.media.application.port.out.MediaAssetRepository.class));
 
 	private final List<String> members = IntStream.range(0, 99).mapToObj(i -> "member-" + i).toList();
 

@@ -87,8 +87,8 @@ class MediaLeituraEmCacheTests {
 	@Test
 	void outroBucketNaoReaproveitaOQueJaEstavaGuardado() {
 		var store = new StoreDeMentira();
-		var daQa = new MediaLeituraEmCache(provedor(store), "bucket-qa", "qa/");
-		var daProducao = new MediaLeituraEmCache(provedor(store), "bucket-producao", "qa/");
+		var daQa = new MediaLeituraEmCache(provedor(store), null, provedorVazio(), "bucket-qa", "qa/");
+		var daProducao = new MediaLeituraEmCache(provedor(store), null, provedorVazio(), "bucket-producao", "qa/");
 
 		String chave = "qa/media_1/file.png";
 		daQa.read(chave, null);
@@ -107,8 +107,60 @@ class MediaLeituraEmCacheTests {
 		assertThat(MediaLeituraEmCache.tipoEmCache(null)).isFalse();
 	}
 
+	@Test
+	void assetNoFallbackPublicoEaLidoPeloCdnSemIrAoBucket() {
+		var store = new StoreDeMentira();
+		var assets = org.mockito.Mockito.mock(
+			com.socialcoisa.rede.media.application.port.out.MediaAssetRepository.class);
+		var asset = com.socialcoisa.rede.media.domain.MediaAsset.pending("media_fb", new com.socialcoisa.rede.feed.domain.UserId("u1"),
+			"file.png", "image/png", PNG.length, "POST_IMAGE", "uploads/media_fb/file.png", "https://antigo/x.png",
+			java.time.Instant.now(), java.time.Instant.now().plusSeconds(60),
+			com.socialcoisa.rede.media.domain.MediaStorageProvider.S3);
+		asset.markFallbackStored("uploads/media_fb/file.png", "abc", "https://cdn.jsdelivr.net/gh/Rede-ENois/public-assets@abc/uploads/media_fb/file.png",
+			java.time.Instant.now(), "sha");
+		org.mockito.Mockito.when(assets.findByObjectKey("uploads/media_fb/file.png"))
+			.thenReturn(java.util.Optional.of(asset));
+		var fallback = new com.socialcoisa.rede.media.application.port.out.PublicImageFallback() {
+			@Override
+			public boolean available() {
+				return true;
+			}
+
+			@Override
+			public StoredImage store(String objectKey, String mimeType, byte[] bytes) {
+				throw new UnsupportedOperationException();
+			}
+
+			@Override
+			public StoredObject read(String cdnUrl) {
+				org.assertj.core.api.Assertions.assertThat(cdnUrl).contains("@abc/");
+				return new StoredObject(PNG, "image/png");
+			}
+		};
+		var fabrica = new StaticListableBeanFactory();
+		fabrica.addBean("store", store);
+		fabrica.addBean("fallback", fallback);
+		var cache = new MediaLeituraEmCache(fabrica.getBeanProvider(MediaObjectStore.class), assets,
+			fabrica.getBeanProvider(com.socialcoisa.rede.media.application.port.out.PublicImageFallback.class),
+			"bucket-de-teste", "qa/");
+
+		var lido = cache.read("uploads/media_fb/file.png", null);
+
+		try (var corpo = lido.body()) {
+			org.assertj.core.api.Assertions.assertThat(corpo.readAllBytes()).isEqualTo(PNG);
+		}
+		catch (java.io.IOException failure) {
+			throw new IllegalStateException(failure);
+		}
+		org.assertj.core.api.Assertions.assertThat(store.leituras.get()).isZero();
+	}
+
 	private static MediaLeituraEmCache cachePara(StoreDeMentira store) {
-		return new MediaLeituraEmCache(provedor(store), "bucket-de-teste", "qa/");
+		return new MediaLeituraEmCache(provedor(store), null, provedorVazio(), "bucket-de-teste", "qa/");
+	}
+
+	private static org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.media.application.port.out.PublicImageFallback> provedorVazio() {
+		return new StaticListableBeanFactory().getBeanProvider(com.socialcoisa.rede.media.application.port.out.PublicImageFallback.class);
 	}
 
 	private static org.springframework.beans.factory.ObjectProvider<MediaObjectStore> provedor(
