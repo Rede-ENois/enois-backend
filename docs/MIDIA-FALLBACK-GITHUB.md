@@ -93,6 +93,31 @@ Token: fine-grained PAT com **Contents: Read and write** apenas no repositório
 (`REDE_MEDIA_FALLBACK_GITHUB_TOKEN`) no repositório do backend; nunca em código, PR, log ou
 histórico. Trocar o token = atualizar o secret e reiniciar o pod.
 
+### Ligação no deploy (`.github/workflows/build-and-push.yml`)
+
+Os jobs `deploy-qa` (array `Env` do container, via Portainer) e `deploy-prod` (template do compose
+da stack, via Portainer) já repassam o bloco `REDE_MEDIA_FALLBACK_GITHUB_*` ao container:
+
+- `REDE_MEDIA_FALLBACK_GITHUB_TOKEN` — lido do secret `REDE_MEDIA_FALLBACK_GITHUB_TOKEN`
+  (o **único** valor que precisa ser cadastrado; um secret só, o mesmo para QA e produção, porque
+  o repositório público é um só);
+- `REDE_MEDIA_FALLBACK_GITHUB_ENABLED` — `true` **somente se o secret do token existir/estiver
+  preenchido**, calculado no workflow (`secrets.REDE_MEDIA_FALLBACK_GITHUB_TOKEN != '' && 'true' ||
+  'false'`); não é preciso criar variável nenhuma;
+- `REDE_MEDIA_FALLBACK_GITHUB_REPO=Rede-ENois/public-assets`, `..._BRANCH=main`,
+  `..._DIRECTORY=uploads` — literais no workflow (mesmo default do `application.properties`);
+- os demais limites (`max-bytes`, `timeout-ms`, `max-attempts`, `image-latency-ms`,
+  `video-latency-ms`, `api-base`, `cdn-base`) não são passados pelo deploy: valem os defaults da
+  imagem (5 MB, 10 s, 2 tentativas, 1 s imagem, 5 s vídeo, `https://api.github.com`,
+  `https://cdn.jsdelivr.net/gh`).
+
+Sem o secret cadastrado o container sobe com `REDE_MEDIA_FALLBACK_GITHUB_ENABLED=false` e o
+comportamento é exatamente o de hoje. **Nenhuma dessas variáveis é obrigatória para o boot.**
+Para ativar: cadastrar o secret `REDE_MEDIA_FALLBACK_GITHUB_TOKEN` em Settings → Secrets and
+variables → Actions do repositório `Rede-ENois/enois-backend` (token fine-grained com
+Contents: read/write apenas em `Rede-ENois/public-assets`) e rodar o deploy da branch desejada
+(merge em `qa` → deploy-qa; ou `workflow_dispatch` em `main` → deploy-prod).
+
 ## Observabilidade
 
 Logs estruturados (chave=valor, sem token, sem conteúdo de arquivo, sem URL privada):
