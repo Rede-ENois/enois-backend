@@ -7,7 +7,7 @@ create table if not exists mentor_session_ratings (
   session_id varchar(255) not null,
   mentor_id varchar(255) not null,
   mentee_id varchar(255) not null,
-  score tinyint not null,
+  score int not null,
   comment varchar(1000) null,
   created_at datetime(6) not null,
   primary key (session_id),
