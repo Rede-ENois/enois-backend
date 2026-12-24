@@ -52,4 +52,28 @@ public class MediaUploadStageMetrics {
 			.register(registry)
 			.record(System.nanoTime() - startedAtNanos, TimeUnit.NANOSECONDS);
 	}
+
+	/**
+	 * Registra o desfecho de uma gravacao do fallback publico. Tags fixas (provider, outcome)
+	 * — nunca path, mimetype ou id de asset. Serve para a taxa de fallback e falhas por provedor.
+	 */
+	public void recordWrite(String provider, String outcome, long startedAtNanos) {
+		MeterRegistry registry = meters.getIfAvailable();
+		if (registry == null) {
+			return;
+		}
+		io.micrometer.core.instrument.Counter.builder("rede_media_storage_writes")
+			.tag("provider", provider)
+			.tag("outcome", outcome)
+			.description("Gravacoes de midia por provedor e desfecho (ok/timeout/unavailable/error/blocked)")
+			.register(registry)
+			.increment();
+		Timer.builder("rede_media_storage_write")
+			.tag("provider", provider)
+			.tag("outcome", outcome)
+			.description("Duracao da gravacao no provedor de storage")
+			.publishPercentiles(0.5, 0.95)
+			.register(registry)
+			.record(System.nanoTime() - startedAtNanos, TimeUnit.NANOSECONDS);
+	}
 }

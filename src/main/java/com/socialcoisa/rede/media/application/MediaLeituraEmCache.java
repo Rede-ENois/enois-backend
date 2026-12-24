@@ -43,19 +43,42 @@ public class MediaLeituraEmCache {
 	private static final Pattern CHAVE_GUARDAVEL = Pattern.compile("^[A-Za-z0-9\\-_./=+]{1,512}$");
 
 	private final ObjectProvider<MediaObjectStore> storeProvider;
+	private final com.socialcoisa.rede.media.application.port.out.MediaAssetRepository assetRepository;
+	private final ObjectProvider<com.socialcoisa.rede.media.application.port.out.PublicImageFallback> fallbackProvider;
 	/** Prefixo do bucket: trocar de bucket não devolve arquivo guardado do anterior. */
 	private final String namespace;
 	private final Lru<Arquivo> guardados = new Lru<>(MAX_ENTRADAS, MAX_MEMORIA_BYTES);
 
 	public MediaLeituraEmCache(ObjectProvider<MediaObjectStore> storeProvider,
+			com.socialcoisa.rede.media.application.port.out.MediaAssetRepository assetRepository,
+			ObjectProvider<com.socialcoisa.rede.media.application.port.out.PublicImageFallback> fallbackProvider,
 			@org.springframework.beans.factory.annotation.Value("${rede.media.s3.bucket:}") String bucket,
 			@org.springframework.beans.factory.annotation.Value("${rede.media.s3.prefix:}") String prefixo) {
 		this.storeProvider = storeProvider;
+		this.assetRepository = assetRepository;
+		this.fallbackProvider = fallbackProvider;
 		this.namespace = (prefixo == null ? "" : prefixo) + "|" + (bucket == null ? "" : bucket) + "|";
 	}
 
 	/** O objeto inteiro, da memória quando ele está lá; `Range` (player de vídeo) vai direto. */
 	public MediaObjectStore.StoredObject read(String key, String range) {
+		// Objeto no fallback publico (GITHUB): o cdnUrl do asset aponta para o jsDelivr imutavel.
+		// Ler pelo CDN entrega o mesmo arquivo e evita dizer "404" para quem so tem o id do asset.
+		if (key != null && assetRepository != null && fallbackProvider != null) {
+			java.util.Optional<com.socialcoisa.rede.media.domain.MediaAsset> asset = assetRepository
+				.findByObjectKey(key);
+			if (asset.isPresent() && asset.get().storageProvider() == com.socialcoisa.rede.media.domain.MediaStorageProvider.GITHUB) {
+				com.socialcoisa.rede.media.application.port.out.PublicImageFallback fallback = fallbackProvider.getIfAvailable();
+				if (fallback != null) {
+					com.socialcoisa.rede.media.application.port.out.PublicImageFallback.StoredObject remote =
+						fallback.read(asset.get().cdnUrl());
+					if (remote != null) {
+						return new MediaObjectStore.StoredObject(new ByteArrayInputStream(remote.bytes()),
+							remote.bytes().length, remote.contentType(), null, null);
+					}
+				}
+			}
+		}
 		if (range != null && !range.isBlank()) {
 			return store().read(key, range);
 		}

@@ -34,6 +34,13 @@ class S3MediaStorageGateway implements MediaStorageGateway {
 
 	@Override
 	public void deleteObject(MediaAsset asset) {
+		if (asset.storageProvider() == com.socialcoisa.rede.media.domain.MediaStorageProvider.GITHUB) {
+			// Objeto do fallback publico mora no GitHub (repo publico, historico imutavel): nao ha
+			// delete de objeto nessa API sem reescrever a arvore. O asset fica marcado como removido
+			// e o conteudo deixa de ser servido pelo app (o cdnUrl aponta para o commit do GitHub);
+			// lavar o historico e procedimento manual documentado em docs/MIDIA-FALLBACK-GITHUB.md.
+			return;
+		}
 		client.deleteObject(builder -> builder.bucket(bucket).key(s3Key(asset.objectKey())));
 	}
 

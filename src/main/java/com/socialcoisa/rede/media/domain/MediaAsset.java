@@ -32,12 +32,21 @@ public class MediaAsset {
 	private final Integer height;
 	/** Failed dimension reads by the backfill worker (it gives up after a few). */
 	private final int dimensionAttempts;
+	/** Marcado no envio de mensagem: objeto de conversa privada. NUNCA vai para o fallback publico. */
+	private boolean privateContent;
+	/** Fallback GitHub: caminho no repositorio, commit imutavel e data da gravacao (null se nunca). */
+	private String fallbackPath;
+	private String fallbackCommit;
+	private Instant fallbackStoredAt;
+	/** Hash SHA-256 do conteudo gravado no fallback (identificacao/integridade). */
+	private String fallbackSha256;
 
 	private MediaAsset(String id, UserId ownerId, String fileName, String mimeType, long size, String purpose,
 			String objectKey, String cdnUrl, MediaStatus status, MediaDeleteStatus deleteStatus, Instant createdAt,
 			Instant expiresAt, Instant deletedAt, MediaStorageProvider storageProvider, String s3CdnUrl,
 			Instant s3MigratedAt, int s3MigrationAttempts, String s3LastError, Integer width, Integer height,
-			int dimensionAttempts) {
+			int dimensionAttempts, boolean privateContent, String fallbackPath, String fallbackCommit,
+			Instant fallbackStoredAt, String fallbackSha256) {
 		this.id = id;
 		this.ownerId = ownerId;
 		this.fileName = fileName;
@@ -59,6 +68,11 @@ public class MediaAsset {
 		this.width = width;
 		this.height = height;
 		this.dimensionAttempts = dimensionAttempts;
+		this.privateContent = privateContent;
+		this.fallbackPath = fallbackPath;
+		this.fallbackCommit = fallbackCommit;
+		this.fallbackStoredAt = fallbackStoredAt;
+		this.fallbackSha256 = fallbackSha256;
 	}
 
 	public static MediaAsset pending(String id, UserId ownerId, String fileName, String mimeType, long size,
@@ -77,7 +91,7 @@ public class MediaAsset {
 		boolean onS3 = provider == MediaStorageProvider.S3;
 		return new MediaAsset(id, ownerId, fileName, mimeType, size, purpose, objectKey, cdnUrl, MediaStatus.PENDING,
 			MediaDeleteStatus.NONE, createdAt, expiresAt, null, provider, onS3 ? cdnUrl : null,
-			onS3 ? createdAt : null, 0, null, null, null, 0);
+			onS3 ? createdAt : null, 0, null, null, null, 0, false, null, null, null, null);
 	}
 
 	public static MediaAsset restore(String id, UserId ownerId, String fileName, String mimeType, long size,
@@ -85,9 +99,42 @@ public class MediaAsset {
 			Instant createdAt, Instant expiresAt, Instant deletedAt, MediaStorageProvider storageProvider,
 			String s3CdnUrl, Instant s3MigratedAt, int s3MigrationAttempts, String s3LastError, Integer width,
 			Integer height, int dimensionAttempts) {
+		return restore(id, ownerId, fileName, mimeType, size, purpose, objectKey, cdnUrl, status, deleteStatus,
+			createdAt, expiresAt, deletedAt, storageProvider, s3CdnUrl, s3MigratedAt, s3MigrationAttempts,
+			s3LastError, width, height, dimensionAttempts, false, null, null, null, null);
+	}
+
+	public static MediaAsset restore(String id, UserId ownerId, String fileName, String mimeType, long size,
+			String purpose, String objectKey, String cdnUrl, MediaStatus status, MediaDeleteStatus deleteStatus,
+			Instant createdAt, Instant expiresAt, Instant deletedAt, MediaStorageProvider storageProvider,
+			String s3CdnUrl, Instant s3MigratedAt, int s3MigrationAttempts, String s3LastError, Integer width,
+			Integer height, int dimensionAttempts, boolean privateContent, String fallbackPath,
+			String fallbackCommit, Instant fallbackStoredAt, String fallbackSha256) {
 		return new MediaAsset(id, ownerId, fileName, mimeType, size, purpose, objectKey, cdnUrl, status, deleteStatus,
 			createdAt, expiresAt, deletedAt, storageProvider, s3CdnUrl, s3MigratedAt, s3MigrationAttempts,
-			s3LastError, width, height, dimensionAttempts);
+			s3LastError, width, height, dimensionAttempts, privateContent, fallbackPath, fallbackCommit,
+			fallbackStoredAt, fallbackSha256);
+	}
+
+	/**
+	 * O asset passou a ser referenciado por conteudo privado (mensagem). O objeto pode ja ter sido
+	 * gravado no fallback publico: quem chama deve mover/limpar o objeto (o bloqueio nova origem e
+	 * imediato pelo marcador; a URL antiga continua apontando para o objeto que precisa ser apagado).
+	 */
+	public void markPrivateContent() {
+		this.privateContent = true;
+	}
+
+	/** Fallback publico concluido: o cdn_url passa a apontar para o objeto no GitHub (jsDelivr). */
+	public void markFallbackStored(String path, String commitSha, String cdnUrl, Instant now, String sha256) {
+		this.cdnUrl = cdnUrl;
+		this.storageProvider = MediaStorageProvider.GITHUB;
+		this.fallbackPath = path;
+		this.fallbackCommit = commitSha;
+		this.fallbackStoredAt = now;
+		this.fallbackSha256 = sha256;
+		this.s3CdnUrl = cdnUrl;
+		this.s3MigratedAt = now;
 	}
 
 	public boolean belongsTo(UserId userId) {
@@ -238,6 +285,26 @@ public class MediaAsset {
 
 	public int dimensionAttempts() {
 		return dimensionAttempts;
+	}
+
+	public boolean privateContent() {
+		return privateContent;
+	}
+
+	public String fallbackPath() {
+		return fallbackPath;
+	}
+
+	public String fallbackCommit() {
+		return fallbackCommit;
+	}
+
+	public Instant fallbackStoredAt() {
+		return fallbackStoredAt;
+	}
+
+	public String fallbackSha256() {
+		return fallbackSha256;
 	}
 
 	/** Not removed and not on its way out: the only assets a post may still show. */
