@@ -57,6 +57,8 @@ class MediaStorageProxyController {
 	private final com.socialcoisa.rede.media.application.MediaPageRenderService pageRender;
 	/** Leitura do documento enquanto as páginas ainda estão em análise. */
 	private final com.socialcoisa.rede.media.application.port.out.MediaPageSets pages;
+	/** Gravacao com fallback publico (B7 primario -> GitHub so para imagem publica elegivel). */
+	private final com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas;
 
 	MediaStorageProxyController(ObjectProvider<MediaObjectStore> storeProvider,
 			com.socialcoisa.rede.media.application.MediaLeituraEmCache leituras, MediaAssetRepository assets,
@@ -67,7 +69,8 @@ class MediaStorageProxyController {
 			ObjectProvider<io.micrometer.core.instrument.MeterRegistry> meters,
 			com.socialcoisa.rede.media.application.MediaUploadStageMetrics stageMetrics,
 			com.socialcoisa.rede.media.application.MediaPageRenderService pageRender,
-			com.socialcoisa.rede.media.application.port.out.MediaPageSets pages) {
+			com.socialcoisa.rede.media.application.port.out.MediaPageSets pages,
+			com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas) {
 		this.storeProvider = storeProvider;
 		this.leituras = leituras;
 		this.assets = assets;
@@ -79,6 +82,7 @@ class MediaStorageProxyController {
 		this.stageMetrics = stageMetrics;
 		this.pageRender = pageRender;
 		this.pages = pages;
+		this.escritas = escritas;
 	}
 
 	private MediaObjectStore store() {
@@ -245,9 +249,10 @@ class MediaStorageProxyController {
 				}
 				stageMetrics.record("sanitize", com.socialcoisa.rede.media.application.MediaUploadStageMetrics.Outcome.OK, sanitizeStartedAt);
 				try {
-					try (var body = java.nio.file.Files.newInputStream(sanitized)) {
-						writeToBucket(objectKey, mime, java.nio.file.Files.size(sanitized), body, length, startedAt);
-					}
+					// Video/audio/PDF nao vao para o fallback publico (so imagem publica): a rota segue
+					// com o primario apenas, mas passa pelo mesmo ponto para o log/metrica unicos.
+					writeToBucket(asset, objectKey, mime, java.nio.file.Files.size(sanitized),
+						java.nio.file.Files.readAllBytes(sanitized), length, startedAt);
 				}
 				finally {
 					java.nio.file.Files.deleteIfExists(sanitized);
@@ -273,8 +278,7 @@ class MediaStorageProxyController {
 					.equals(asset.purpose())) {
 					imageModeration.verifyBeforeStorage(clean, mime);
 				}
-				writeToBucket(objectKey, mime, clean.length, new java.io.ByteArrayInputStream(clean), length,
-					startedAt);
+				writeToBucket(asset, objectKey, mime, clean.length, clean, length, startedAt);
 				dimensions.recordUploaded(asset, clean);
 			}
 			// O classificador de imagem não lê PDF: o arquivo passa inteiro e o que está desenhado nas
@@ -302,16 +306,17 @@ class MediaStorageProxyController {
 	}
 
 	/**
-	 * Grava no bucket. Falha do storage (gateway fora do ar, recusa, corte de conexao) deixava de ser
-	 * um erro nomeado: virava o "Erro interno inesperado" generico, sem tamanho, tipo nem causa no log.
-	 * Agora sai 502 com codigo proprio e a excecao original anexada — o log e o monitoramento 5xx
-	 * mostram a causa real. A mensagem ao usuario continua sem detalhe de infraestrutura.
+	 * Grava no storage. Falha da B7 sem fallback elegivel vira 502 {@code MEDIA_STORAGE_WRITE_FAILED}
+	 * com a causa anexada (log e monitoramento 5xx mostram a causa real; a mensagem ao usuario nao
+	 * expoe infraestrutura). Imagem publica com falha OPERACIONAL da B7 (timeout, conexao, 5xx)
+	 * cai para o GitHub publico [[MediaWriteWithFallback]]; validacao, arquivo invalido, objeto
+	 * privado e erro de negocio NUNCA viram tentativa no GitHub.
 	 */
-	private void writeToBucket(String objectKey, String mime, long storedBytes, java.io.InputStream body,
+	private void writeToBucket(MediaAsset asset, String objectKey, String mime, long storedBytes, byte[] body,
 			long receivedBytes, long startedAt) {
 		long writeStartedAt = System.nanoTime();
 		try {
-			store().write(objectKey, mime, storedBytes, body);
+			escritas.write(asset, objectKey, mime, storedBytes, body);
 			stageMetrics.record("write", com.socialcoisa.rede.media.application.MediaUploadStageMetrics.Outcome.OK, writeStartedAt);
 			recordStoredSize(mime, storedBytes, receivedBytes, startedAt);
 		}

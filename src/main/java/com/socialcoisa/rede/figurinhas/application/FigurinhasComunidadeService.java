@@ -74,6 +74,7 @@ public class FigurinhasComunidadeService {
 	private final MediaService mediaService;
 	private final MediaAssetRepository assets;
 	private final ObjectProvider<MediaObjectStore> store;
+	private final com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas;
 	private final MediaImageModerationService imageModeration;
 	private final MediaDimensionsService dimensions;
 	private final UserProfileRepository profiles;
@@ -86,6 +87,7 @@ public class FigurinhasComunidadeService {
 
 	public FigurinhasComunidadeService(FigurinhasComunidadeRepository figurinhas, MediaService mediaService,
 			MediaAssetRepository assets, ObjectProvider<MediaObjectStore> store,
+			com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas,
 			MediaImageModerationService imageModeration, MediaDimensionsService dimensions,
 			UserProfileRepository profiles, CacheInvalidator caches, AuditTrail audit,
 			org.springframework.transaction.support.TransactionTemplate transactions, UserRateLimiter rateLimiter,
@@ -94,6 +96,7 @@ public class FigurinhasComunidadeService {
 		this.mediaService = mediaService;
 		this.assets = assets;
 		this.store = store;
+		this.escritas = escritas;
 		this.imageModeration = imageModeration;
 		this.dimensions = dimensions;
 		this.profiles = profiles;
@@ -164,7 +167,17 @@ public class FigurinhasComunidadeService {
 		try {
 			// A imagem SÓ entra pelo storage quando o storage existe: sem ele não há arquivo conferido
 			// gravado, e publicar pelo resto do caminho seria publicar um asset vazio.
-			storage.write(asset.objectKey(), asset.mimeType(), bytes.length, new java.io.ByteArrayInputStream(bytes));
+			// Passa pelo MESMO ponto de gravacao do proxy: fallback publico so para imagem publica
+			// (a figurinha tem purpose FIGURINHA, que a politica classifica como publica).
+			escritas.write(asset, asset.objectKey(), asset.mimeType(), bytes.length, bytes);
+		}
+		catch (ApiException recusa) {
+			// Erro nomeado do ponto de gravacao (502 MEDIA_STORAGE_WRITE_FAILED): a figurinha tem
+			// codigo proprio na tela, mas a causa fica no log do ponto unico.
+			LOG.error("figurinha_storage_write_failed key={} mime={} bytes={} cause={}", asset.objectKey(),
+				asset.mimeType(), bytes.length, recusa.getClass().getName());
+			throw new ApiException(502, "FIGURINHAS_ENVIO_FALHOU",
+				"Não foi possível salvar a imagem agora. Tente novamente em instantes.", recusa);
 		}
 		catch (RuntimeException falha) {
 			// O motivo fica no log do container: sem ele o 502 não diz se foi credencial, bucket

@@ -70,7 +70,8 @@ class ConversationRecipientPolicyTests {
 			mock(com.socialcoisa.rede.corporate.application.CorporateProfileService.class),
 			mock(com.socialcoisa.rede.coin.application.CoinService.class),
 			mock(org.springframework.context.ApplicationEventPublisher.class),
-			new ConversationViewers(Clock.systemUTC()));
+			new ConversationViewers(Clock.systemUTC()),
+			new org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(com.socialcoisa.rede.media.application.port.out.MediaAssetRepository.class));
 	}
 
 	@Test

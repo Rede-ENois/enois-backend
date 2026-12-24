@@ -67,6 +67,10 @@ class MessageSendHotPathTests {
 	private final org.springframework.context.ApplicationEventPublisher events =
 		mock(org.springframework.context.ApplicationEventPublisher.class);
 
+	private static org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.media.application.port.out.MediaAssetRepository> semMidias() {
+		return new org.springframework.beans.factory.support.StaticListableBeanFactory().getBeanProvider(com.socialcoisa.rede.media.application.port.out.MediaAssetRepository.class);
+	}
+
 	private MessagingService service;
 
 	@BeforeEach
@@ -75,7 +79,8 @@ class MessageSendHotPathTests {
 			timingGuard, ageGate, sanctionGate, new ConversationReachPolicy(agePolicy, connections, blockedUsers,
 				mock(com.socialcoisa.rede.shared.sanctions.SanctionGateReader.class),
 				mock(com.socialcoisa.rede.profile.application.port.out.UserProfileRepository.class)),
-			corporateProfiles, coins, events, new ConversationViewers(Clock.fixed(NOW, ZoneOffset.UTC)));
+			corporateProfiles, coins, events, new ConversationViewers(Clock.fixed(NOW, ZoneOffset.UTC)),
+			semMidias());
 
 		when(repository.findConversationById(CONVERSATION_ID))
 			.thenReturn(Optional.of(Conversation.create(CONVERSATION_ID, "DIRECT", null, SENDER_ID, NOW)));

@@ -41,6 +41,8 @@ public class MessagingService {
 	private final com.socialcoisa.rede.coin.application.CoinService coins;
 	private final org.springframework.context.ApplicationEventPublisher events;
 	private final ConversationViewers viewers;
+	/** Midias anexadas a conversa sao PRIVADAS: marcadas aqui para nunca irem ao fallback publico. */
+	private final org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.media.application.port.out.MediaAssetRepository> mediaAssets;
 
 	public MessagingService(MessagingRepository repository, NotificationService notificationService, Clock clock,
 			UserRateLimiter userRateLimiter, BehavioralTimingGuard behavioralTimingGuard,
@@ -48,7 +50,9 @@ public class MessagingService {
 			com.socialcoisa.rede.shared.sanctions.SanctionGate sanctionGate, ConversationReachPolicy reach,
 			com.socialcoisa.rede.corporate.application.CorporateProfileService corporateProfiles,
 			com.socialcoisa.rede.coin.application.CoinService coins,
-			org.springframework.context.ApplicationEventPublisher events, ConversationViewers viewers) {
+			org.springframework.context.ApplicationEventPublisher events, ConversationViewers viewers,
+			org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.media.application.port.out.MediaAssetRepository> mediaAssets) {
+		this.mediaAssets = mediaAssets;
 		this.viewers = viewers;
 		this.coins = coins;
 		this.events = events;
@@ -244,6 +248,7 @@ public class MessagingService {
 				&& duplicate.get().mediaSpoiler() == mediaSpoiler) {
 			return duplicate.get();
 		}
+		marcarMidiasPrivadas(senderId, midias);
 		String id = "message_" + UUID.randomUUID().toString().replace("-", "");
 		Message message = Message.create(id, conversationId, senderId, corpo, midias, mediaSpoiler, replyToId,
 			nextMessageInstant(conversationId));
@@ -329,6 +334,7 @@ public class MessagingService {
 				&& duplicate.get().mediaSpoiler() == mediaSpoiler) {
 			return duplicate.get();
 		}
+		marcarMidiasPrivadas(senderId, midias);
 		String id = "message_" + UUID.randomUUID().toString().replace("-", "");
 		Message message = encryptedKeys != null
 			? Message.createE2ePerMessage(id, conversationId, senderId, ciphertext, iv, encryptedKeys,
@@ -360,6 +366,33 @@ public class MessagingService {
 	 * conversation (the new push replaces the previous one on the device). Nobody is notified about
 	 * the conversation they have open on screen: they are reading the message as it arrives.
 	 */
+	/**
+	 * Anexo de conversa e conteudo PRIVADO: marca o asset para que a barreira do fallback publico
+	 * (MediaFallbackPolicy / MediaWriteWithFallback) o recuse tecnicamente. Se o objeto ja tiver
+	 * sido gravado no fallback publico (fluxo antigo: upload antes do envio, durante uma queda da
+	 * B7), o asset e mantido como esta mas fica marcado — a limpeza do objeto publico e feita fora
+	 * do caminho de envio (ver docs/MIDIA-FALLBACK-GITHUB.md, limitacoes conhecidas).
+	 */
+	private void marcarMidiasPrivadas(String senderId, java.util.List<String> midias) {
+		if (midias == null || midias.isEmpty()) {
+			return;
+		}
+		com.socialcoisa.rede.media.application.port.out.MediaAssetRepository repository = mediaAssets.getIfAvailable();
+		if (repository == null) {
+			return;
+		}
+		for (String mediaId : midias) {
+			repository.findById(mediaId).ifPresent(asset -> {
+				// So marca o que e do remetente; id desconhecido ou de outro nao e tocado (e o
+				// contrato antigo de mensagem segue aceitando o id como veio).
+				if (asset.belongsTo(new com.socialcoisa.rede.feed.domain.UserId(senderId)) && !asset.privateContent()) {
+					asset.markPrivateContent();
+					repository.save(asset);
+				}
+			});
+		}
+	}
+
 	private void notifyRecipients(Conversation conversation, List<ConversationParticipant> participants,
 			String senderId, String preview) {
 		String conversationId = conversation.id();
