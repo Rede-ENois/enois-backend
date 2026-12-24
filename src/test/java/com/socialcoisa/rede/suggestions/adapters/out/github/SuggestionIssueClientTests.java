@@ -67,40 +67,72 @@ class SuggestionIssueClientTests {
 	}
 
 	private SuggestionIssueClient client(String token, String backend, String frontend, String designSystem) {
+		return client(token, backend, frontend, designSystem, "");
+	}
+
+	private SuggestionIssueClient client(String token, String backend, String frontend, String designSystem,
+			String support) {
 		return new SuggestionIssueClient(JsonMapper.builder().build(),
 			"http://127.0.0.1:" + server.getAddress().getPort(), "https://github.com", token, backend, frontend,
-			designSystem);
+			designSystem, support);
 	}
 
 	@Test
-	void prefilledFormPageOnlyExistsForPublicTargetsWithARepository() {
-		var client = client("suggestions-token", "org/backend", "org/frontend", "org/design-system");
+	void prefilledFormPageOpensTheTargetFormWithTheTextInDetalhe() {
+		var client = client("suggestions-token", "org/backend", "org/frontend", "org/design-system", "org/private");
 
-		assertEquals("https://github.com/org/frontend/issues/new?title=Modo+escuro&body=Texto%0A*+detalhe",
+		assertEquals(
+			"https://github.com/org/frontend/issues/new?template=sugestao.yml&title=Modo+escuro&detalhe=Texto%0A*+detalhe",
 			client.prefilledIssueUrl(SuggestionTarget.FRONTEND, "Modo escuro", "Texto\n* detalhe").orElseThrow());
-		assertTrue(client.prefilledIssueUrl(SuggestionTarget.SUPPORT, "Título", "Texto").isEmpty(),
-			"o suporte é privado: o texto não vai para repositório público pela API");
-		assertTrue(client.prefilledIssueUrl(SuggestionTarget.SUPPORT, "", "").isEmpty());
+		assertEquals(
+			"https://github.com/org/backend/issues/new?template=bug.yml&title=Bug&detalhe=Quebrou",
+			client.prefilledIssueUrl(SuggestionTarget.BACKEND, "Bug", "Quebrou").orElseThrow());
+		assertEquals(
+			"https://github.com/org/private/issues/new?template=sugestao.yml&title=T%C3%ADtulo&detalhe=Texto",
+			client.prefilledIssueUrl(SuggestionTarget.SUPPORT, "Título", "Texto").orElseThrow(),
+			"o suporte abre no repositório privado do time, pelo login do moderador");
 		assertTrue(requests.isEmpty(), "montar o link não fala com o GitHub");
+		assertTrue(client.prefilledIssueUrl(SuggestionTarget.FRONTEND, "Sem repo", "Texto").isPresent());
+		assertTrue(client("suggestions-token", "org/backend", "org/frontend", "org/design-system")
+			.prefilledIssueUrl(SuggestionTarget.SUPPORT, "Título", "Texto").isEmpty(),
+			"sem o repositório privado configurado o link do suporte não existe");
+	}
+
+	@Test
+	void prefilledFormPageExistsOnlyForTargetsWithARepositoryAndAWebBase() {
+		var client = client("suggestions-token", "org/backend", "org/frontend", "org/design-system", "org/private");
 
 		// A sonda que a aprovação pela tela usa: mesmo critério do link, sem montar nada.
 		assertTrue(client.hasRepository(SuggestionTarget.FRONTEND));
-		assertFalse(client.hasRepository(SuggestionTarget.SUPPORT), "o suporte nunca tem repositório público");
+		assertTrue(client.hasRepository(SuggestionTarget.SUPPORT));
 		assertFalse(client("suggestions-token", "org/backend", "", "").hasRepository(SuggestionTarget.FRONTEND));
-		assertFalse(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "org/frontend", "", "", "")
+		assertFalse(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "org/frontend", "", "", "", "")
 			.hasRepository(SuggestionTarget.FRONTEND), "sem base web não há tela");
+		assertFalse(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "org/frontend", "", "", "", "")
+			.hasRepository(SuggestionTarget.SUPPORT), "sem base web o suporte também não abre");
 	}
 
 	@Test
 	void prefilledFormPageFollowsTheRepositoryNotTheToken() {
-		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds")
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds", "")
 			.prefilledIssueUrl(SuggestionTarget.BACKEND, "Título", "Texto").isEmpty());
-		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds")
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds", "")
 			.prefilledIssueUrl(SuggestionTarget.FRONTEND, "", "").isEmpty());
-		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds")
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "https://github.com", "", "", "", "org/ds", "")
 			.prefilledIssueUrl(SuggestionTarget.DESIGN_SYSTEM, "", "").isPresent());
-		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "", "org/backend", "", "")
+		assertTrue(new SuggestionIssueClient(JsonMapper.builder().build(), "", "", "", "org/backend", "", "", "")
 			.prefilledIssueUrl(SuggestionTarget.BACKEND, "", "").isEmpty(), "sem base web não há link");
+	}
+
+	@Test
+	void supportRepositoryNeverReceivesTheServiceToken() {
+		var client = client("suggestions-token", "org/backend", "", "", "org/private");
+
+		assertEquals(Availability.READY, client.availability(SuggestionTarget.SUPPORT),
+			"a sonda de aprovação pela tela vê o repositório privado");
+		assertTrue(client.publish(SuggestionTarget.SUPPORT, "sugg_s", "Título", "Texto", null).isEmpty(),
+			"SUPPORT não publica pela API mesmo com o repositório configurado");
+		assertTrue(requests.isEmpty(), "o token de serviço nunca fala com o repositório privado");
 	}
 
 	@Test

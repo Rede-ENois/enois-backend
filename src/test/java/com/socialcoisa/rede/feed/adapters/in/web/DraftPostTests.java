@@ -201,6 +201,50 @@ class DraftPostTests {
 			.andExpect(jsonPath("$.drafts.length()").value(1));
 	}
 
+	/**
+	 * #1393: com dois rascunhos (a lista de #1392 tirou a unicidade por user_id) o rascunho
+	 * "sem id" (GET/PUT/DELETE /feed/draft) tem que operar no mais recente, não estourar
+	 * IncorrectResultSizeDataAccessException — era o 500 de GET/PUT /feed/draft em produção.
+	 */
+	@Test
+	void doisRascunhosNaoQuebramORascunhoSemId() throws Exception {
+		var autora = auth.authenticate("rascunho_dois_sem_id");
+
+		mockMvc.perform(put("/feed/drafts").header("X-Session-Token", autora.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"type\":\"INSIGHT\",\"content\":\"primeiro\"}"))
+			.andExpect(status().isOk());
+		mockMvc.perform(put("/feed/drafts").header("X-Session-Token", autora.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"type\":\"INSIGHT\",\"content\":\"segundo, mais recente\"}"))
+			.andExpect(status().isOk());
+
+		mockMvc.perform(get("/feed/draft").header("X-Session-Token", autora.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.draft.content").value("segundo, mais recente"));
+
+		// Salvar sem id substitui o mais recente, sem criar um terceiro.
+		mockMvc.perform(put("/feed/draft").header("X-Session-Token", autora.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"type\":\"INSIGHT\",\"content\":\"segundo v2\"}"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.draft.content").value("segundo v2"));
+		mockMvc.perform(get("/feed/drafts").header("X-Session-Token", autora.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.drafts.length()").value(2))
+			.andExpect(jsonPath("$.drafts[0].content").value("segundo v2"));
+
+		// Descartar sem id apaga os dois, sem estourar.
+		mockMvc.perform(delete("/feed/draft").header("X-Session-Token", autora.token()))
+			.andExpect(status().isOk());
+		mockMvc.perform(get("/feed/drafts").header("X-Session-Token", autora.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.drafts.length()").value(0));
+		mockMvc.perform(get("/feed/draft").header("X-Session-Token", autora.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.draft").value(nullValue()));
+	}
+
 	@Test
 	void rascunhoEPrivadoEDescarteIdempotente() throws Exception {
 		var autora = auth.authenticate("rascunho_privado_dona");

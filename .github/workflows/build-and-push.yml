@@ -467,14 +467,16 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.QA_SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.QA_SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.QA_SUGGESTIONS_REPO_DESIGN_SYSTEM }}
-          # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
-          # Sem token/repo o espelho fica desligado (o painel continua funcionando so com e-mail);
-          # sem o segredo do webhook a rota /webhooks/github recusa tudo (fail-closed). Reusa o
-          # PAT existente da QA (mesmo token do sync de contribuicoes); o repositorio da QA e
-          # sandbox (variavel QA_GITHUB_ISSUES_REPO), sem ela o espelho fica desligado.
+          # Destino SUPPORT (sugestao de acesso) e espelho dos chamados (issue #1324): o MESMO
+          # repositorio PRIVADO do time, o unico criado na org para isso (Rede-ENois/enois-suporte).
+          # Nao precisa de variavel nova: reusa a que ja existe, como production faz desde o #1389.
+          # O link pre-preenchido e aberto pelo moderador e nunca recebe o token de servico; sem o
+          # segredo do webhook a rota /webhooks/github recusa tudo (fail-closed). Reusa o PAT
+          # existente da QA (mesmo token do sync de contribuicoes).
           GITHUB_ISSUES_TOKEN: ${{ secrets.QA_GITHUB_CONTRIBUTIONS_TOKEN }}
-          GITHUB_ISSUES_REPO: ${{ vars.QA_GITHUB_ISSUES_REPO }}
+          GITHUB_ISSUES_REPO: Rede-ENois/enois-suporte
           GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.QA_GITHUB_ISSUES_WEBHOOK_SECRET }}
+          GITHUB_SUGGESTIONS_REPO_SUPPORT: Rede-ENois/enois-suporte
           # Issue so conta para o selo com a label de triagem `seal:qualified`, que nenhum template
           # de issue aplica (o template de bug aplica `bug` sozinho, entao `bug` nao serve). Sem a
           # label, a issue espera revisao no painel. O worker roda a cada 10 minutos para os selos
@@ -736,80 +738,86 @@ jobs:
           # O corpo do POST é montado pelo python e validado por json.tool antes de sair: um token com
           # aspa dupla ou barra invertida vira JSON escapado em vez de derrubar o create
           # (issue #1381; antes um # cru no array "Env" quebrou com run 49743556460).
+          # Heredoc COM aspas: os valores vêm de `os.environ` (as variáveis do passo env: já estão
+          # no ambiente do processo), não de expansão do shell. Com `<<EOF` sem aspas o `${IMAGE_REF}`
+          # era expandido, mas um segredo com aspa/barra quebrava o create (#1381); com o heredoc
+          # aspeado sem trocar os `${...}` por `os.environ`, o `${IMAGE_REF}` ficava literal e o
+          # Docker recusava ("repository name (library/${IMAGE_REF})", run 51247819478).
           python3 - "$DEPLOY_JSON" <<'PYJSON'
-          import json, sys
+          import json, os, sys
 
           payload = {
-            "Image": "${IMAGE_REF}",
+            "Image": os.environ.get("IMAGE_REF", ""),
             "Env": [
               "SPRING_PROFILES_ACTIVE=qa",
               "DB_HOST=mariadb",
               "DB_PORT=3306",
               "DB_NAME=enois_qa",
               "DB_USER=enois_qa",
-              "DB_PASSWORD=${DB_PASSWORD}",
+              "DB_PASSWORD=" + os.environ.get("DB_PASSWORD", ""),
               "REDE_FRONTEND_URL=https://enois-qa.b7cloud.tech",
               "REDE_BACKEND_URL=https://enois-api-qa.b7cloud.tech",
               "FRONTEND_URL=https://enois-qa.b7cloud.tech",
               "CORS_ALLOWED_ORIGINS=https://enois-qa.b7cloud.tech",
               "REDE_ORIGINS_ENFORCE=true",
               "REDE_DECEPTION_ENABLED=true",
-              "PANIC_MODE=${PANIC_MODE}",
-              "REDE_SECURITY_ENCRYPTION_KEY=${REDE_SECURITY_ENCRYPTION_KEY}",
-              "REDE_MEDIA_ATTACHMENTS_SECRET=${REDE_MEDIA_ATTACHMENTS_SECRET}",
-              "TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY}",
-              "TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY}",
-              "LINKEDIN_CLIENT_ID=${LINKEDIN_CLIENT_ID}",
-              "LINKEDIN_CLIENT_SECRET=${LINKEDIN_CLIENT_SECRET}",
-              "LINKEDIN_REDIRECT_URI=${LINKEDIN_REDIRECT_URI}",
-              "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}",
-              "GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}",
-              "GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}",
-              "GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}",
+              "PANIC_MODE=" + os.environ.get("PANIC_MODE", ""),
+              "REDE_SECURITY_ENCRYPTION_KEY=" + os.environ.get("REDE_SECURITY_ENCRYPTION_KEY", ""),
+              "REDE_MEDIA_ATTACHMENTS_SECRET=" + os.environ.get("REDE_MEDIA_ATTACHMENTS_SECRET", ""),
+              "TURNSTILE_SITE_KEY=" + os.environ.get("TURNSTILE_SITE_KEY", ""),
+              "TURNSTILE_SECRET_KEY=" + os.environ.get("TURNSTILE_SECRET_KEY", ""),
+              "LINKEDIN_CLIENT_ID=" + os.environ.get("LINKEDIN_CLIENT_ID", ""),
+              "LINKEDIN_CLIENT_SECRET=" + os.environ.get("LINKEDIN_CLIENT_SECRET", ""),
+              "LINKEDIN_REDIRECT_URI=" + os.environ.get("LINKEDIN_REDIRECT_URI", ""),
+              "GOOGLE_CLIENT_ID=" + os.environ.get("GOOGLE_CLIENT_ID", ""),
+              "GOOGLE_CLIENT_SECRET=" + os.environ.get("GOOGLE_CLIENT_SECRET", ""),
+              "GITHUB_CLIENT_ID=" + os.environ.get("GITHUB_CLIENT_ID", ""),
+              "GITHUB_CLIENT_SECRET=" + os.environ.get("GITHUB_CLIENT_SECRET", ""),
               "GITHUB_REDIRECT_URI=https://enois-api-qa.b7cloud.tech/api/auth/oauth/github/callback",
-              "GITHUB_CONTRIBUTIONS_TOKEN=${GITHUB_CONTRIBUTIONS_TOKEN}",
-              "SUGGESTIONS_GITHUB_TOKEN=${SUGGESTIONS_GITHUB_TOKEN}",
-              "GITHUB_SUGGESTIONS_REPO_BACKEND=${GITHUB_SUGGESTIONS_REPO_BACKEND}",
-              "GITHUB_SUGGESTIONS_REPO_FRONTEND=${GITHUB_SUGGESTIONS_REPO_FRONTEND}",
-              "GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM=${GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM}",
-              "GITHUB_ISSUES_TOKEN=${GITHUB_ISSUES_TOKEN}",
-              "GITHUB_ISSUES_REPO=${GITHUB_ISSUES_REPO}",
-              "GITHUB_ISSUES_WEBHOOK_SECRET=${GITHUB_ISSUES_WEBHOOK_SECRET}",
-              "GITHUB_QUALIFIED_ISSUE_LABELS=${GITHUB_QUALIFIED_ISSUE_LABELS}",
+              "GITHUB_CONTRIBUTIONS_TOKEN=" + os.environ.get("GITHUB_CONTRIBUTIONS_TOKEN", ""),
+              "SUGGESTIONS_GITHUB_TOKEN=" + os.environ.get("SUGGESTIONS_GITHUB_TOKEN", ""),
+              "GITHUB_SUGGESTIONS_REPO_BACKEND=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_BACKEND", ""),
+              "GITHUB_SUGGESTIONS_REPO_FRONTEND=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_FRONTEND", ""),
+              "GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM", ""),
+              "GITHUB_SUGGESTIONS_REPO_SUPPORT=" + os.environ.get("GITHUB_SUGGESTIONS_REPO_SUPPORT", ""),
+              "GITHUB_ISSUES_TOKEN=" + os.environ.get("GITHUB_ISSUES_TOKEN", ""),
+              "GITHUB_ISSUES_REPO=" + os.environ.get("GITHUB_ISSUES_REPO", ""),
+              "GITHUB_ISSUES_WEBHOOK_SECRET=" + os.environ.get("GITHUB_ISSUES_WEBHOOK_SECRET", ""),
+              "GITHUB_QUALIFIED_ISSUE_LABELS=" + os.environ.get("GITHUB_QUALIFIED_ISSUE_LABELS", ""),
               "GITHUB_SYNC_ENABLED=true",
-              "GITHUB_SYNC_CRON=${GITHUB_SYNC_CRON}",
-              "IMAGEKIT_URL_ENDPOINT=${IMAGEKIT_URL_ENDPOINT}",
-              "IMAGEKIT_PUBLIC_KEY=${IMAGEKIT_PUBLIC_KEY}",
-              "IMAGEKIT_PRIVATE_KEY=${IMAGEKIT_PRIVATE_KEY}",
-              "REDE_GIFS_GIPHY_KEY=${REDE_GIFS_GIPHY_KEY}",
-              "MODERATION_LLM_API_KEY=${MODERATION_LLM_API_KEY}",
-              "NVIDIA_API_KEY=${MODERATION_LLM_API_KEY}",
+              "GITHUB_SYNC_CRON=" + os.environ.get("GITHUB_SYNC_CRON", ""),
+              "IMAGEKIT_URL_ENDPOINT=" + os.environ.get("IMAGEKIT_URL_ENDPOINT", ""),
+              "IMAGEKIT_PUBLIC_KEY=" + os.environ.get("IMAGEKIT_PUBLIC_KEY", ""),
+              "IMAGEKIT_PRIVATE_KEY=" + os.environ.get("IMAGEKIT_PRIVATE_KEY", ""),
+              "REDE_GIFS_GIPHY_KEY=" + os.environ.get("REDE_GIFS_GIPHY_KEY", ""),
+              "MODERATION_LLM_API_KEY=" + os.environ.get("MODERATION_LLM_API_KEY", ""),
+              "NVIDIA_API_KEY=" + os.environ.get("MODERATION_LLM_API_KEY", ""),
               "REDE_AUTH_SIGNUP_ENABLED=true",
               "SIGNUP_CAPTCHA_ENABLED=true",
-              "REDE_MEDIA_STORAGE=${REDE_MEDIA_STORAGE}",
-              "REDE_MEDIA_S3_BUCKET=${REDE_MEDIA_S3_BUCKET}",
-              "REDE_MEDIA_S3_REGION=${REDE_MEDIA_S3_REGION}",
-              "REDE_MEDIA_S3_ENDPOINT=${REDE_MEDIA_S3_ENDPOINT}",
-              "REDE_MEDIA_S3_FORCE_PATH_STYLE=${REDE_MEDIA_S3_FORCE_PATH_STYLE}",
-              "REDE_MEDIA_S3_PUBLIC_BASE_URL=${REDE_MEDIA_S3_PUBLIC_BASE_URL}",
-              "REDE_MEDIA_S3_PREFIX=${REDE_MEDIA_S3_PREFIX}",
-              "AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}",
-              "AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}",
-              "VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY}",
-              "VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY}",
-              "VAPID_SUBJECT=${VAPID_SUBJECT}",
-              "DIDIT_API_KEY=${DIDIT_API_KEY}",
-              "DIDIT_WORKFLOW_ID=${DIDIT_WORKFLOW_ID}",
-              "DIDIT_WEBHOOK_SECRET=${DIDIT_WEBHOOK_SECRET}",
-              "DIDIT_MONTHLY_VERIFICATION_LIMIT=${DIDIT_MONTHLY_VERIFICATION_LIMIT}",
-              "DIDIT_MONTHLY_BUDGET_USD=${DIDIT_MONTHLY_BUDGET_USD}",
-              "DIDIT_AUTO_TOPUP=${DIDIT_AUTO_TOPUP}",
-              "REDE_CALLS_EPAPO_URL=${REDE_CALLS_EPAPO_URL}",
-              "REDE_CALLS_EPAPO_GATEWAY_URL=${REDE_CALLS_EPAPO_GATEWAY_URL}",
-              "REDE_CALLS_EPAPO_INTERNAL_TOKEN=${REDE_CALLS_EPAPO_INTERNAL_TOKEN}",
-              "REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN=${REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN}",
-              "REDE_NETWORK_CONFIG_SIGNING_KEY=${QA_REDE_NETWORK_CONFIG_SIGNING_KEY}",
-              "REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY=${QA_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY}",
+              "REDE_MEDIA_STORAGE=" + os.environ.get("REDE_MEDIA_STORAGE", ""),
+              "REDE_MEDIA_S3_BUCKET=" + os.environ.get("REDE_MEDIA_S3_BUCKET", ""),
+              "REDE_MEDIA_S3_REGION=" + os.environ.get("REDE_MEDIA_S3_REGION", ""),
+              "REDE_MEDIA_S3_ENDPOINT=" + os.environ.get("REDE_MEDIA_S3_ENDPOINT", ""),
+              "REDE_MEDIA_S3_FORCE_PATH_STYLE=" + os.environ.get("REDE_MEDIA_S3_FORCE_PATH_STYLE", ""),
+              "REDE_MEDIA_S3_PUBLIC_BASE_URL=" + os.environ.get("REDE_MEDIA_S3_PUBLIC_BASE_URL", ""),
+              "REDE_MEDIA_S3_PREFIX=" + os.environ.get("REDE_MEDIA_S3_PREFIX", ""),
+              "AWS_ACCESS_KEY_ID=" + os.environ.get("AWS_ACCESS_KEY_ID", ""),
+              "AWS_SECRET_ACCESS_KEY=" + os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
+              "VAPID_PUBLIC_KEY=" + os.environ.get("VAPID_PUBLIC_KEY", ""),
+              "VAPID_PRIVATE_KEY=" + os.environ.get("VAPID_PRIVATE_KEY", ""),
+              "VAPID_SUBJECT=" + os.environ.get("VAPID_SUBJECT", ""),
+              "DIDIT_API_KEY=" + os.environ.get("DIDIT_API_KEY", ""),
+              "DIDIT_WORKFLOW_ID=" + os.environ.get("DIDIT_WORKFLOW_ID", ""),
+              "DIDIT_WEBHOOK_SECRET=" + os.environ.get("DIDIT_WEBHOOK_SECRET", ""),
+              "DIDIT_MONTHLY_VERIFICATION_LIMIT=" + os.environ.get("DIDIT_MONTHLY_VERIFICATION_LIMIT", ""),
+              "DIDIT_MONTHLY_BUDGET_USD=" + os.environ.get("DIDIT_MONTHLY_BUDGET_USD", ""),
+              "DIDIT_AUTO_TOPUP=" + os.environ.get("DIDIT_AUTO_TOPUP", ""),
+              "REDE_CALLS_EPAPO_URL=" + os.environ.get("REDE_CALLS_EPAPO_URL", ""),
+              "REDE_CALLS_EPAPO_GATEWAY_URL=" + os.environ.get("REDE_CALLS_EPAPO_GATEWAY_URL", ""),
+              "REDE_CALLS_EPAPO_INTERNAL_TOKEN=" + os.environ.get("REDE_CALLS_EPAPO_INTERNAL_TOKEN", ""),
+              "REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN=" + os.environ.get("REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN", ""),
+              "REDE_NETWORK_CONFIG_SIGNING_KEY=" + os.environ.get("QA_REDE_NETWORK_CONFIG_SIGNING_KEY", ""),
+              "REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY=" + os.environ.get("QA_REDE_NETWORK_CONFIG_SIGNING_PUBLIC_KEY", ""),
               "TRUSTED_PROXY_IPS=154.12.230.97",
               "JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError -XX:-UseBASE64Intrinsics"
             ],
@@ -1118,6 +1126,9 @@ jobs:
           GITHUB_SUGGESTIONS_REPO_BACKEND: ${{ vars.SUGGESTIONS_REPO_BACKEND }}
           GITHUB_SUGGESTIONS_REPO_FRONTEND: ${{ vars.SUGGESTIONS_REPO_FRONTEND }}
           GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: ${{ vars.SUGGESTIONS_REPO_DESIGN_SYSTEM }}
+          # Destino SUPPORT (link pre-preenchido, sem token de servico) e espelho dos chamados
+          # (issue #1324): o MESMO repositorio PRIVADO do time, sem variavel nova (o compose
+          # usa o marcador do GITHUB_ISSUES_REPO).
           # Espelho dos chamados de suporte em issues (issue #1324). PRIVADO: o chamado tem PII.
           # Sem token/repo o espelho fica desligado (o painel critico segue com e-mail); sem o
           # segredo do webhook a rota /webhooks/github recusa tudo. Reusa o PAT existente de
@@ -1125,6 +1136,7 @@ jobs:
           GITHUB_ISSUES_TOKEN: ${{ secrets.OAUTH_GITHUB_CONTRIBUTIONS_TOKEN }}
           GITHUB_ISSUES_REPO: Rede-ENois/enois-suporte
           GITHUB_ISSUES_WEBHOOK_SECRET: ${{ secrets.GITHUB_ISSUES_WEBHOOK_SECRET }}
+          GITHUB_SUGGESTIONS_REPO_SUPPORT: Rede-ENois/enois-suporte
           # Issue so conta para o selo com a label de triagem `seal:qualified` (nenhum template de
           # issue a aplica), como na QA.
           GITHUB_QUALIFIED_ISSUE_LABELS: "seal:qualified"
@@ -1348,6 +1360,9 @@ jobs:
                 GITHUB_SUGGESTIONS_REPO_BACKEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_BACKEND__
                 GITHUB_SUGGESTIONS_REPO_FRONTEND: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_FRONTEND__
                 GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM: __VARIAVEL:GITHUB_SUGGESTIONS_REPO_DESIGN_SYSTEM__
+                # Destino SUPPORT e espelho dos chamados (#1324): o MESMO repositorio privado do
+                # time, fixo como o GITHUB_ISSUES_REPO; nenhuma variavel nova para cadastrar.
+                GITHUB_SUGGESTIONS_REPO_SUPPORT: __VARIAVEL:GITHUB_ISSUES_REPO:-=__
                 # O espelho do suporte e opcional: sem os segredos cadastrados o container sobe
                 # desligado, em vez de o marcador sem valor derrubar o deploy (fail-off).
                 GITHUB_ISSUES_TOKEN: __VARIAVEL:GITHUB_ISSUES_TOKEN:-=__

@@ -7,6 +7,7 @@ import java.util.Optional;
 import com.socialcoisa.rede.mentoring.domain.Mentor;
 import com.socialcoisa.rede.mentoring.domain.MentorAvailability;
 import com.socialcoisa.rede.mentoring.domain.MentorSession;
+import com.socialcoisa.rede.mentoring.domain.MentorSessionRating;
 import com.socialcoisa.rede.mentoring.domain.MentorSlot;
 
 public interface MentorRepository {
@@ -47,6 +48,19 @@ public interface MentorRepository {
 	List<MentorSession> findSessionsByMentee(String menteeId);
 
 	Optional<MentorSession> findSessionById(String sessionId);
+
+	/** Avaliação da sessão, quando já existe (uma por sessão). */
+	Optional<MentorSessionRating> findRatingBySessionId(String sessionId);
+
+	/** Avaliações de várias sessões numa consulta só (a lista de sessões do mentorado). */
+	List<MentorSessionRating> findRatingsBySessionIds(Collection<String> sessionIds);
+
+	void saveRating(MentorSessionRating rating);
+
+	/** Nota média do mentor (soma das notas / quantas avaliações); null quando ninguém avaliou. */
+	Double averageRatingOf(String mentorId);
+
+	long ratingCountOf(String mentorId);
 
 	/** Sessões ainda agendadas (qualquer preço) — o relógio conclui as que já terminaram. */
 	List<MentorSession> findScheduledSessions();

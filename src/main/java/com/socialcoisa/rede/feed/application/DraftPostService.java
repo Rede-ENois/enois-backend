@@ -93,7 +93,7 @@ public class DraftPostService {
 
 	@Transactional
 	public void delete(String userId) {
-		repository.findByUser(userId).ifPresent(rascunho -> repository.delete(rascunho.id()));
+		repository.deleteAllByUser(userId);
 	}
 
 	/** Descarta um rascunho da lista. Posse confere igual ao saveAs: 404 quando não é dele. */

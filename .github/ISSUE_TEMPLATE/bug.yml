@@ -1,0 +1,20 @@
+name: "Bug"
+description: Um problema que apareceu para quem usa o Énóis (aberto pelo painel de moderação)
+title: "[Bug] Enois: "
+labels: ["bug"]
+body:
+  - type: input
+    id: onde
+    attributes:
+      label: Onde
+      description: Onde o problema aparece (fique com "Enois" no app; a tela/página no começo do texto).
+      placeholder: Enois
+    validations:
+      required: true
+  - type: textarea
+    id: detalhe
+    attributes:
+      label: Detalhe
+      description: O que a pessoa relatou, com o contexto que ela deu. Sem e-mail, senha ou dado pessoal.
+    validations:
+      required: true

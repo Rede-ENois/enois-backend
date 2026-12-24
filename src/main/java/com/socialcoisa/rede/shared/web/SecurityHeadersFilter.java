@@ -42,8 +42,10 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
 			try {
 				java.net.URI uri = java.net.URI.create(callUrl.trim());
 				if (uri.getScheme() != null && uri.getHost() != null) {
-					hosts = " " + uri.getScheme() + "://" + uri.getHost()
-						+ (uri.getPort() > 0 ? ":" + uri.getPort() : "");
+					// A spec do Permissions-Policy exige a origem entre aspas; sem elas o navegador
+					// ignora o item e reclama no console, e a chamada perde câmera/microfone.
+					hosts = " \"" + uri.getScheme() + "://" + uri.getHost()
+						+ (uri.getPort() > 0 ? ":" + uri.getPort() : "") + "\"";
 				}
 			}
 			catch (IllegalArgumentException malformed) {

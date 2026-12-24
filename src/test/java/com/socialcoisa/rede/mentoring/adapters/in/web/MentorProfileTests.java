@@ -102,6 +102,28 @@ class MentorProfileTests {
 			.andExpect(jsonPath("$.code").value("SLOT_NOT_FOUND"));
 	}
 
+	/**
+	 * A vitrine publica de mentores ja traz nome e @username de quem atende: o card nao precisa
+	 * bater em {@code /users/by-id}, que e privado e devolvia 401 para visitante.
+	 */
+	@Test
+	void visitanteVeNomeEUsernameNaListaSemSessao() throws Exception {
+		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_vitrine_visit");
+		createMentor(owner);
+
+		MvcResult page = mockMvc.perform(get("/mentors")).andExpect(status().isOk()).andReturn();
+		var items = objectMapper.readTree(page.getResponse().getContentAsString()).path("items");
+		var mine = java.util.stream.StreamSupport.stream(items.spliterator(), false)
+			.filter(node -> owner.userId().equals(node.path("userId").asText()))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("mentor ausente da lista publica"));
+		org.assertj.core.api.Assertions.assertThat(mine.path("name").asText()).isEqualTo("mentor_vitrine_visit");
+		org.assertj.core.api.Assertions.assertThat(mine.path("username").asText()).isNotBlank();
+		// Avatar e headline podem ser null (perfil sem foto/frase), mas a chave tem que sair: o
+		// front diferencia "sem avatar" de "o servidor nao mandou o campo".
+		org.assertj.core.api.Assertions.assertThat(mine.has("avatar") && mine.has("headline")).isTrue();
+	}
+
 	private String createMentor(TestAuthHelper.AuthSession owner) throws Exception {
 		MvcResult created = mockMvc.perform(post("/mentors")
 				.header("X-Session-Token", owner.token())

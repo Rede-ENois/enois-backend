@@ -13,6 +13,7 @@ import com.socialcoisa.rede.mentoring.application.port.out.MentorRepository;
 import com.socialcoisa.rede.mentoring.domain.Mentor;
 import com.socialcoisa.rede.mentoring.domain.MentorAvailability;
 import com.socialcoisa.rede.mentoring.domain.MentorSession;
+import com.socialcoisa.rede.mentoring.domain.MentorSessionRating;
 import com.socialcoisa.rede.mentoring.domain.MentorSlot;
 import com.socialcoisa.rede.mentoring.domain.SessionStatus;
 
@@ -23,15 +24,18 @@ class MentorPersistenceAdapter implements MentorRepository {
 	private final SpringDataMentorSlotJpaRepository slotRepo;
 	private final SpringDataMentorSessionJpaRepository sessionRepo;
 	private final SpringDataMentorAvailabilityJpaRepository availabilityRepo;
+	private final SpringDataMentorSessionRatingJpaRepository ratingRepo;
 
 	MentorPersistenceAdapter(SpringDataMentorJpaRepository springData,
 			SpringDataMentorSlotJpaRepository slotRepo,
 			SpringDataMentorSessionJpaRepository sessionRepo,
-			SpringDataMentorAvailabilityJpaRepository availabilityRepo) {
+			SpringDataMentorAvailabilityJpaRepository availabilityRepo,
+			SpringDataMentorSessionRatingJpaRepository ratingRepo) {
 		this.springData = springData;
 		this.slotRepo = slotRepo;
 		this.sessionRepo = sessionRepo;
 		this.availabilityRepo = availabilityRepo;
+		this.ratingRepo = ratingRepo;
 	}
 
 	@Override
@@ -129,6 +133,36 @@ class MentorPersistenceAdapter implements MentorRepository {
 	@Override
 	public Optional<MentorSession> findSessionById(String sessionId) {
 		return sessionRepo.findById(sessionId).map(MentorSessionJpaEntity::toDomain);
+	}
+
+	@Override
+	public Optional<MentorSessionRating> findRatingBySessionId(String sessionId) {
+		return ratingRepo.findById(sessionId).map(MentorSessionRatingJpaEntity::toDomain);
+	}
+
+	@Override
+	public List<MentorSessionRating> findRatingsBySessionIds(Collection<String> sessionIds) {
+		if (sessionIds.isEmpty()) {
+			return List.of();
+		}
+		return ratingRepo.findBySessionIdIn(sessionIds).stream()
+			.map(MentorSessionRatingJpaEntity::toDomain)
+			.toList();
+	}
+
+	@Override
+	public void saveRating(MentorSessionRating rating) {
+		ratingRepo.save(MentorSessionRatingJpaEntity.fromDomain(rating));
+	}
+
+	@Override
+	public Double averageRatingOf(String mentorId) {
+		return ratingRepo.averageScore(mentorId);
+	}
+
+	@Override
+	public long ratingCountOf(String mentorId) {
+		return ratingRepo.scoreCount(mentorId);
 	}
 
 	@Override

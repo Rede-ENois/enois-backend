@@ -244,13 +244,19 @@ class FeedController {
 			viewerIdOrNull(sessionToken), username, cursorCodec.decode(cursor), limit, tab, cursor == null || cursor.isBlank()));
 	}
 
-	/** O post fixado no topo do perfil (um so, da propria pessoa). Visitante pode ler. */
+	/**
+	 * O post fixado no topo do perfil (um so, da propria pessoa). Visitante pode ler. Perfil sem
+	 * fixado e o estado normal, nao uma falha: responde 204. Como 404 o navegador marcava a leitura
+	 * boa como erro no console de todo perfil sem pin.
+	 */
 	@GetMapping("/users/{username}/pin")
 	Object profilePin(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String username) {
 		UserId authorId = resolveProfileAuthor(username);
-		String postId = profilePins.findPostId(authorId)
-			.orElseThrow(() -> new ApiException(404, "NO_PINNED_POST", "Nao ha publicacao fixada neste perfil."));
+		String postId = profilePins.findPostId(authorId).orElse(null);
+		if (postId == null) {
+			return ResponseEntity.noContent().build();
+		}
 		return getPostUseCase.getPost(postId, viewerIdOrNull(sessionToken));
 	}
 
