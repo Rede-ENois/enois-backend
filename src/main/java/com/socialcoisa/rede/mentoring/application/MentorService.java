@@ -34,6 +34,7 @@ import com.socialcoisa.rede.mentoring.application.port.out.MentorRepository;
 import com.socialcoisa.rede.mentoring.domain.Mentor;
 import com.socialcoisa.rede.mentoring.domain.MentorAvailability;
 import com.socialcoisa.rede.mentoring.domain.MentorSession;
+import com.socialcoisa.rede.mentoring.domain.MentorSessionRating;
 import com.socialcoisa.rede.mentoring.domain.MentorSlot;
 import com.socialcoisa.rede.mentoring.domain.RoomMode;
 import com.socialcoisa.rede.mentoring.domain.SessionStatus;
@@ -487,6 +488,59 @@ public class MentorService {
 	/** Sessões que EU marquei como mentorado (a pessoa também acompanha o que agendou). */
 	public List<MentorSession> sessionsByMentee(String menteeId) {
 		return withTheClock(repository.findSessionsByMentee(menteeId));
+	}
+
+	/**
+	 * O mentorado avalia uma sessão concluída. Quem avalia é sempre quem contratou (o mentor não
+	 * avalia nem enxerga a avaliação): outra conta recebe 403, sessão não concluída 409, segunda
+	 * avaliação 409 — a primeira é a que vale.
+	 */
+	@Transactional
+	public MentorSessionRating rateSession(String sessionId, String userId, int score, String comment) {
+		MentorSession session = repository.findSessionById(sessionId)
+			.orElseThrow(() -> new ApiException(404, "SESSION_NOT_FOUND", "Sessao nao encontrada."));
+		if (!session.menteeId().equals(userId)) {
+			throw new ApiException(403, "FORBIDDEN", "Só quem agendou a sessao pode avalia-la.");
+		}
+		if (session.status() != SessionStatus.COMPLETED) {
+			throw new ApiException(409, "SESSION_NOT_COMPLETED",
+				"Só é possivel avaliar uma sessao concluida.");
+		}
+		if (repository.findRatingBySessionId(sessionId).isPresent()) {
+			throw new ApiException(409, "SESSION_ALREADY_RATED", "Esta sessao ja foi avaliada.");
+		}
+		MentorSessionRating rating = MentorSessionRating.create(sessionId, session.mentorId(), userId, score,
+			comment, clock.instant());
+		repository.saveRating(rating);
+		return rating;
+	}
+
+	/** Avaliação de uma sessão, quando existe; null quando ninguém avaliou. */
+	public MentorSessionRating ratingOf(String sessionId) {
+		return sessionId == null ? null : repository.findRatingBySessionId(sessionId).orElse(null);
+	}
+
+	/** Avaliações de várias sessões numa consulta só (o mapa linha da lista -> avaliação). */
+	public Map<String, MentorSessionRating> ratingsBySessionIds(Collection<String> sessionIds) {
+		Map<String, MentorSessionRating> bySession = new HashMap<>();
+		for (MentorSessionRating rating : repository.findRatingsBySessionIds(sessionIds)) {
+			bySession.put(rating.sessionId(), rating);
+		}
+		return bySession;
+	}
+
+	/**
+	 * Média pública do perfil de mentor: a nota das sessões avaliadas, quando houver alguma.
+	 * Sem avaliações fica a nota que o perfil já tinha gravada (0.0 em perfil novo).
+	 */
+	public double publicRatingOf(Mentor mentor) {
+		Double average = repository.averageRatingOf(mentor.id());
+		return average == null ? mentor.rating() : Math.round(average * 100.0) / 100.0;
+	}
+
+	/** Quantas avaliações a média acima tem (para a tela não mostrar "0 avaliações" como se fosse nota). */
+	public long ratingCountOf(Mentor mentor) {
+		return repository.ratingCountOf(mentor.id());
 	}
 
 	/**
