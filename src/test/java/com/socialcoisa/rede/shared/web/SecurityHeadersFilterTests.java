@@ -84,4 +84,28 @@ class SecurityHeadersFilterTests {
 		assertThat(response.getHeader("Permissions-Policy")).contains("microphone=(self)")
 			.contains("camera=(self)");
 	}
+
+	@Test
+	void paginaDeDocumentacaoFicaForaDaCspRestritiva() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/swagger-ui/index.html");
+		request.setRequestURI("/swagger-ui/index.html");
+		assertThat(run(request).getHeader("Content-Security-Policy")).isEqualTo("frame-ancestors 'none'");
+	}
+
+	@Test
+	void paginaDeDocumentacaoComContextoDaAplicacaoTambemFicaFora() throws Exception {
+		// Em producao a aplicacao roda sob `/api`: o URI cru comeca com o contexto.
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/swagger-ui/index.html");
+		request.setContextPath("/api");
+		request.setRequestURI("/api/swagger-ui/index.html");
+		assertThat(run(request).getHeader("Content-Security-Policy")).isEqualTo("frame-ancestors 'none'");
+	}
+
+	@Test
+	void caminhoParecidoComDocumentacaoNaoGanhaACspAberta() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/swagger-ui-evil/index.html");
+		request.setRequestURI("/swagger-ui-evil/index.html");
+		assertThat(run(request).getHeader("Content-Security-Policy")).isEqualTo(
+			"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+	}
 }
