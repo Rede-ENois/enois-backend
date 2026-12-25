@@ -55,6 +55,9 @@ Copyright (C) 2026 Énóis (Rede-ENois). Este programa é software livre: você 
 modificá-lo sob os termos da GPL-3.0, **sem nenhuma garantia**. O frontend segue a mesma licença, para
 os dois repositórios ficarem sob o mesmo regime.
 
+O software é entregue **"como está"**, sem garantia e sem responsabilidade dos mantenedores pelo uso
+que terceiros fazem dele — ver [`DISCLAIMER.md`](DISCLAIMER.md).
+
 ---
 
 
