@@ -59,6 +59,8 @@ class MediaStorageProxyController {
 	private final com.socialcoisa.rede.media.application.port.out.MediaPageSets pages;
 	/** Gravacao com fallback publico (B7 primario -> GitHub so para imagem publica elegivel). */
 	private final com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas;
+	/** Checagens tecnicas (assinatura, cabecalho, dimensoes) antes da moderacao e da gravacao. */
+	private final com.socialcoisa.rede.media.application.MediaContentValidator contentValidator;
 
 	MediaStorageProxyController(ObjectProvider<MediaObjectStore> storeProvider,
 			com.socialcoisa.rede.media.application.MediaLeituraEmCache leituras, MediaAssetRepository assets,
@@ -70,7 +72,8 @@ class MediaStorageProxyController {
 			com.socialcoisa.rede.media.application.MediaUploadStageMetrics stageMetrics,
 			com.socialcoisa.rede.media.application.MediaPageRenderService pageRender,
 			com.socialcoisa.rede.media.application.port.out.MediaPageSets pages,
-			com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas) {
+			com.socialcoisa.rede.media.application.MediaWriteWithFallback escritas,
+			com.socialcoisa.rede.media.application.MediaContentValidator contentValidator) {
 		this.storeProvider = storeProvider;
 		this.leituras = leituras;
 		this.assets = assets;
@@ -83,6 +86,7 @@ class MediaStorageProxyController {
 		this.pageRender = pageRender;
 		this.pages = pages;
 		this.escritas = escritas;
+		this.contentValidator = contentValidator;
 	}
 
 	private MediaObjectStore store() {
@@ -271,6 +275,8 @@ class MediaStorageProxyController {
 					throw failure;
 				}
 				stageMetrics.record("sanitize", com.socialcoisa.rede.media.application.MediaUploadStageMetrics.Outcome.OK, sanitizeStartedAt);
+				// Integridade tecnica (assinatura/cabecalho/dimensoes) antes de qualquer classificacao.
+				contentValidator.validate(clean, mime);
 				// A captura de denúncia mostra a própria violação (é a prova): a checagem de imagem
 				// pública recusaria o arquivo. Ela não é publicada — mora em chave privada e sai só
 				// pelo endereço assinado do envio (ReportAttachmentController).

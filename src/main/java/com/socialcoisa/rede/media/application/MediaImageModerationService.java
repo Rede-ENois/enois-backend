@@ -11,7 +11,14 @@ import com.socialcoisa.rede.media.application.port.out.ImageContentReviewer;
 import com.socialcoisa.rede.media.application.port.out.ImageContentReviewer.Result;
 import com.socialcoisa.rede.shared.web.ApiException;
 
-/** Enforces the image-content policy before the upload reaches public storage. */
+/**
+ * Enforces the image-content policy before the upload reaches public storage.
+ *
+ * <p>The backend is the only authority for the decision: the browser never sends an approval,
+ * and the bytes classified here are the exact bytes written to storage afterwards. Technical
+ * failures (missing classifier, inference error, reviewer timeout or inconclusive answer) fail
+ * closed and never approve an image.</p>
+ */
 @Service
 public class MediaImageModerationService {
 	private static final org.slf4j.Logger log =
@@ -21,15 +28,6 @@ public class MediaImageModerationService {
 	private final ImageContentReviewer reviewer;
 	private final boolean enabled;
 	private final double threshold;
-	/**
-	 * Falha técnica não bloqueia o upload (#486).
-	 *
-	 * <p>O uso pretendido é deixar a imagem passar para as demais camadas quando o próprio mecanismo
-	 * falha (classificador ausente, erro de inferência, revisor sem resposta). Isso NÃO vale para
-	 * conteúdo que o sistema reconhece como proibido — esse continua barrado. Ligado por padrão
-	 * porque só a análise NSFW tem continuidade em caso de falha; as outras validações seguem iguais.</p>
-	 */
-	private final boolean failOpen;
 	/** Observação pura do custo da etapa (#710); sem registry, nada é registrado. */
 	private final MediaUploadStageMetrics stageMetrics;
 
@@ -37,7 +35,6 @@ public class MediaImageModerationService {
 			ImageContentReviewer reviewer,
 			@Value("${rede.media.nsfw.enabled:true}") boolean enabled,
 			@Value("${rede.media.nsfw.threshold:0.70}") double threshold,
-			@Value("${rede.media.nsfw.fail-open:true}") boolean failOpen,
 			MediaUploadStageMetrics stageMetrics) {
 		if (!Double.isFinite(threshold) || threshold < 0.0 || threshold > 1.0) {
 			throw new IllegalArgumentException("rede.media.nsfw.threshold precisa estar entre 0 e 1.");
@@ -46,7 +43,6 @@ public class MediaImageModerationService {
 		this.reviewer = reviewer;
 		this.enabled = enabled;
 		this.threshold = threshold;
-		this.failOpen = failOpen;
 		this.stageMetrics = stageMetrics;
 	}
 
@@ -58,12 +54,9 @@ public class MediaImageModerationService {
 
 		ImageContentClassifier classifier = classifierProvider.getIfAvailable();
 		if (classifier == null) {
-			// Sem classificador instalado não há análise a fazer: a falha técnica segue para as
-			// demais camadas em vez de barrar uma publicação legítima (#486).
-			if (failOpen) {
-				recordInconclusive();
-				return;
-			}
+			// Sem classificador instalado não há análise a fazer: a imagem é recusada em vez de
+			// seguir para armazenamento público sem verificação.
+			stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.ERROR, System.nanoTime());
 			throw new ApiException(503, "IMAGE_MODERATION_UNAVAILABLE",
 				"A verificação de imagens está indisponível. Tente novamente mais tarde.");
 		}
@@ -78,8 +71,7 @@ public class MediaImageModerationService {
 				// An animation is reviewed on the frame that was flagged, not on its first frame.
 				byte[] reviewed = assessment.reviewFrame() != null ? assessment.reviewFrame() : imageBytes;
 				// Sem resposta do revisor é INCERTEZA, não aprovação: o classificador já apontou o
-				// risco, e mandar a imagem para o storage público porque o revisor não respondeu
-				// seria a única barreira existente falhando aberta.
+				// risco e o upload não pode seguir sem a confirmação semântica.
 				Result result = reviewer.review(reviewed).orElse(Result.UNSURE);
 				if (result == Result.PROHIBITED) {
 					stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.BLOCKED, startedAt);
@@ -87,14 +79,7 @@ public class MediaImageModerationService {
 						"Esta imagem parece conter conteúdo pornográfico e não pode ser enviada.");
 				}
 				if (result == Result.UNSURE) {
-					// Classificador apontou risco, mas o revisor não conseguiu decidir. Com a
-					// continuidade por falha técnica, a imagem não é aprovada nem confirmada aqui:
-					// segue para as demais camadas, com o caso registrado como inconclusivo (#486).
-					if (failOpen) {
-						recordInconclusive();
-						return;
-					}
-					stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.BLOCKED, startedAt);
+					stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.ERROR, startedAt);
 					throw new ApiException(503, "IMAGE_MODERATION_UNAVAILABLE",
 						"Não foi possível confirmar a verificação desta imagem.");
 				}
@@ -110,8 +95,8 @@ public class MediaImageModerationService {
 			// Não decodificou ≠ imagem limpa. Antes de barrar o upload, há uma segunda chance: os
 			// formatos que o classificador não lê (AVIF/HEIF, sequência de quadros) costumam ser
 			// imagem parada para o revisor semântico, que decide sobre o sentido da imagem, não sobre
-			// o formato. Só passa quando ele diz LIMPO; PROHIBITED barra e UNSURE — ou revisor sem
-			// resposta — segue para as demais camadas com a continuidade por falha técnica (#486).
+			// o formato. Só passa quando ele diz SAFE; PROHIBITED barra e UNSURE/ausência de
+			// resposta recusa o upload (falha fechada).
 			Result result = reviewer.review(imageBytes).orElse(Result.UNSURE);
 			if (result == Result.PROHIBITED) {
 				stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.BLOCKED, startedAt);
@@ -119,11 +104,7 @@ public class MediaImageModerationService {
 					"Esta imagem parece conter conteúdo pornográfico e não pode ser enviada.");
 			}
 			if (result == Result.UNSURE) {
-				if (failOpen) {
-					recordInconclusive();
-					return;
-				}
-				stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.BLOCKED, startedAt);
+				stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.ERROR, startedAt);
 				throw new ApiException(422, "IMAGE_CANNOT_BE_VERIFIED",
 					"Não foi possível verificar esta imagem. Tente outro arquivo.");
 			}
@@ -133,22 +114,10 @@ public class MediaImageModerationService {
 			throw failure;
 		}
 		catch (RuntimeException failure) {
-			if (!failOpen) {
-				stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.ERROR, startedAt);
-				throw new ApiException(503, "IMAGE_MODERATION_UNAVAILABLE",
-					"A verificação de imagens está indisponível. Tente novamente mais tarde.");
-			}
-			log.warn("nsfw_moderation_inconclusive cause={}", failure.getClass().getName());
-			recordInconclusive();
+			stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.ERROR, startedAt);
+			log.warn("nsfw_moderation_unavailable cause={}", failure.getClass().getName());
+			throw new ApiException(503, "IMAGE_MODERATION_UNAVAILABLE",
+				"A verificação de imagens está indisponível. Tente novamente mais tarde.");
 		}
-	}
-
-	/**
-	 * Registra a análise que não conseguiu decidir por falha técnica e libera a imagem para as
-	 * demais camadas (#486). Entra na série `nsfw` como `error`, o resultado técnico de sempre —
-	 * nada é gravado como bloqueio, porque não houve reconhecimento de conteúdo proibido.
-	 */
-	private void recordInconclusive() {
-		stageMetrics.record("nsfw", MediaUploadStageMetrics.Outcome.ERROR, System.nanoTime());
 	}
 }
