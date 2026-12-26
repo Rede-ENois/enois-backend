@@ -93,7 +93,7 @@ class MediaUploadStageMetricsIntegrationTests {
 
 	@Test
 	void uploadQuePassaRegistraAsTresEtapasComoOk() throws Exception {
-		byte[] imagem = "imagem-legitima-de-teste".getBytes(StandardCharsets.UTF_8);
+		byte[] imagem = com.socialcoisa.rede.media.adapters.in.web.MediaStorageProxyTests.imagemJpeg();
 		String objectKey = assetDeImagem("media_stage_ok", "media-stage-ok-1", imagem.length);
 
 		mockMvc.perform(put("/storage/" + objectKey)
