@@ -106,11 +106,14 @@ services:
       # O default do application.properties só vale quando a variável NÃO existe. Uma
       # variável presente e vazia chega como "" e o `int` do DiditConfig estoura
       # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
-      # Por isso o limite só entra quando tiver valor; vazio cai no padrão (25).
-      DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-2500}"
+      # Por isso o limite só entra quando tiver valor; vazio cai no padrão do step (250.000).
+      DIDIT_MONTHLY_VERIFICATION_LIMIT: "${PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-250000}"
       # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
-      # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
-      DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD:-850.00}"
+      # é a contagem × preço, e sem orçamento junto o teto de 250.000 não teria efeito.
+      DIDIT_MONTHLY_BUDGET_USD: "${PROD_DIDIT_MONTHLY_BUDGET_USD:-85000.00}"
+      # Teto diário (1.000/dia) e rodada automática ligada em produção.
+      DIDIT_DAILY_LIMIT: "${PROD_DIDIT_DAILY_LIMIT:-1000}"
+      DIDIT_RELEASE_WORKER_ENABLED: "${PROD_DIDIT_RELEASE_WORKER_ENABLED:-true}"
       # Recarga automática continua proibida em produção: cobrança inesperada trava a
       # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
       DIDIT_AUTO_TOPUP: "false"
