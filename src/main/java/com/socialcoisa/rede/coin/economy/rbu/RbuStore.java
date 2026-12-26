@@ -14,6 +14,9 @@ import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.socialcoisa.rede.coin.economy.PlatformClock;
 
@@ -29,17 +32,46 @@ public class RbuStore {
 	private final long initialMonthlyBudgetMf;
 	private final Clock clock;
 	private final int maxAutoPerDay;
+	private final TransactionTemplate writeAuto;
 
 	/** O default do TETO mensal da revisão inicial vem da configuração (o valor diário, não). */
+	@org.springframework.beans.factory.annotation.Autowired
 	public RbuStore(JdbcTemplate jdbc, Clock clock,
 			@org.springframework.beans.factory.annotation.Value("${rede.coin.rbu.monthly-budget-mf:"
 				+ RbuPolicy.DEFAULT_MONTHLY_BUDGET_MF + "}") long initialMonthlyBudgetMf,
 			@org.springframework.beans.factory.annotation.Value("${rede.coin.rbu.dynamic.max-inserts-per-day:2}")
-			int maxAutoPerDay) {
+			int maxAutoPerDay, PlatformTransactionManager transactionManager) {
+		this(jdbc, clock, initialMonthlyBudgetMf, maxAutoPerDay, writeTemplate(transactionManager));
+	}
+
+	/** Sem gerenciador de transação (testes que só leem): a escrita roda na transação do chamador. */
+	public RbuStore(JdbcTemplate jdbc, Clock clock, long initialMonthlyBudgetMf, int maxAutoPerDay) {
+		this(jdbc, clock, initialMonthlyBudgetMf, maxAutoPerDay, (TransactionTemplate) null);
+	}
+
+	/**
+	 * O painel e o recibo leem em {@code @Transactional(readOnly = true)} e ainda assim a revisão
+	 * automática é publicada ali (o "auto" que o painel mostra). No MariaDB a escrita nessa
+	 * transação é recusada ("Cannot execute statement in a READ ONLY transaction"); a transação
+	 * própria de escrita (REQUIRES_NEW) tira a gravação da leitura do chamador. Sem gerenciador
+	 * (null), a escrita roda na transação do chamador.
+	 */
+	private static TransactionTemplate writeTemplate(PlatformTransactionManager manager) {
+		if (manager == null) {
+			return null;
+		}
+		TransactionTemplate template = new TransactionTemplate(manager);
+		template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+		return template;
+	}
+
+	private RbuStore(JdbcTemplate jdbc, Clock clock, long initialMonthlyBudgetMf, int maxAutoPerDay,
+			TransactionTemplate writeAuto) {
 		this.jdbc = jdbc;
 		this.clock = clock;
 		this.initialMonthlyBudgetMf = initialMonthlyBudgetMf;
 		this.maxAutoPerDay = Math.max(1, maxAutoPerDay);
+		this.writeAuto = writeAuto;
 	}
 
 	// ------------------------------------------------------------------ política
@@ -78,10 +110,16 @@ public class RbuStore {
 	 * visível e referenciada pelos créditos/ciclos que a usaram, e a vigente é sempre a {@code auto}.
 	 */
 	private RbuPolicy publishAuto(RbuPolicy next) {
-		ensureInitial(next.createdAt());
-		jdbc.update("update coin_rbu_policy set id = concat(id, '@', revision) where id = ?", RbuPolicy.AUTO_ID);
-		// Gravada: é a revisão `auto` que a próxima publicação aposenta.
-		return insertNew(next, auto -> auto);
+		return inWriteTransaction(() -> {
+			ensureInitial(next.createdAt());
+			jdbc.update("update coin_rbu_policy set id = concat(id, '@', revision) where id = ?", RbuPolicy.AUTO_ID);
+			// Gravada: é a revisão `auto` que a próxima publicação aposenta.
+			return insertNew(next, auto -> auto);
+		});
+	}
+
+	private RbuPolicy inWriteTransaction(java.util.function.Supplier<RbuPolicy> work) {
+		return writeAuto == null ? work.get() : writeAuto.execute(status -> work.get());
 	}
 
 	/**
@@ -161,18 +199,38 @@ public class RbuStore {
 	 * revisões que o próprio teste gravou, e a inicial não pode "rejuvenescer" o histórico.
 	 */
 	public void ensureInitial(Instant now) {
-		if (jdbc.queryForObject("select count(*) from coin_rbu_policy", Integer.class) == 0) {
-			Instant when = now.isAfter(clock.instant()) ? now : clock.instant();
-			RbuPolicy initial = RbuPolicy.initial(when, initialMonthlyBudgetMf);
-			try {
-				jdbc.update("insert into coin_rbu_policy (id, daily_mf, monthly_budget_mf, revision, note, "
-					+ "changed_by, effective_at, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)", initial.id(),
-					initial.dailyMf(), initial.monthlyBudgetMf(), initial.revision(), initial.note(), null,
-					java.sql.Timestamp.from(when), java.sql.Timestamp.from(when));
+		if (hasInitialPolicy()) {
+			return;
+		}
+		if (writeAuto == null) {
+			insertInitial(now);
+			return;
+		}
+		// Quem chama pode estar lendo de `@Transactional(readOnly = true)` (o histórico do RBU): a
+		// semeadura precisa de transação de escrita própria, como no RpaStore.
+		writeAuto.executeWithoutResult(status -> {
+			if (!hasInitialPolicy()) {
+				insertInitial(now);
 			}
-			catch (DataIntegrityViolationException raced) {
-				// outra execução gravou primeiro: a revisão inicial é a mesma.
-			}
+		});
+	}
+
+	private boolean hasInitialPolicy() {
+		Integer count = jdbc.queryForObject("select count(*) from coin_rbu_policy", Integer.class);
+		return count != null && count > 0;
+	}
+
+	private void insertInitial(Instant now) {
+		Instant when = now.isAfter(clock.instant()) ? now : clock.instant();
+		RbuPolicy initial = RbuPolicy.initial(when, initialMonthlyBudgetMf);
+		try {
+			jdbc.update("insert into coin_rbu_policy (id, daily_mf, monthly_budget_mf, revision, note, "
+				+ "changed_by, effective_at, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)", initial.id(),
+				initial.dailyMf(), initial.monthlyBudgetMf(), initial.revision(), initial.note(), null,
+				java.sql.Timestamp.from(when), java.sql.Timestamp.from(when));
+		}
+		catch (DataIntegrityViolationException raced) {
+			// outra execução gravou primeiro: a revisão inicial é a mesma.
 		}
 	}
 
