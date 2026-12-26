@@ -2,7 +2,10 @@ package com.socialcoisa.rede.support.application;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -13,6 +16,9 @@ import org.springframework.util.StringUtils;
 
 import com.socialcoisa.rede.identity.application.EmailService;
 import com.socialcoisa.rede.notifications.application.NotificationService;
+import com.socialcoisa.rede.profile.application.port.out.AccountIdentity;
+import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
+import com.socialcoisa.rede.profile.domain.UserProfile;
 import com.socialcoisa.rede.support.application.port.out.SupportRequestRepository;
 import com.socialcoisa.rede.support.domain.SupportCategory;
 import com.socialcoisa.rede.support.domain.SupportRequest;
@@ -37,21 +43,22 @@ public class SupportService {
 	private final com.socialcoisa.rede.shared.security.OutboundUrlGuard outboundUrlGuard;
 	private final SupportStatusNotifier statusNotifier;
 	private final SupportThreadService thread;
+	private final UserProfileRepository profiles;
 	private final ApplicationEventPublisher events;
 	private final Clock clock;
 	private final String supportEmail;
 
 	public SupportService(SupportRequestRepository repository, EmailService emailService,
 			NotificationService notifications, com.socialcoisa.rede.shared.security.OutboundUrlGuard outboundUrlGuard,
-			SupportStatusNotifier statusNotifier, SupportThreadService thread, ApplicationEventPublisher events,
-			Clock clock,
-			@Value("${rede.support.email:}") String supportEmail) {
+			SupportStatusNotifier statusNotifier, SupportThreadService thread, UserProfileRepository profiles,
+			ApplicationEventPublisher events, Clock clock, @Value("${rede.support.email:}") String supportEmail) {
 		this.repository = repository;
 		this.emailService = emailService;
 		this.notifications = notifications;
 		this.outboundUrlGuard = outboundUrlGuard;
 		this.statusNotifier = statusNotifier;
 		this.thread = thread;
+		this.profiles = profiles;
 		this.events = events;
 		this.clock = clock;
 		this.supportEmail = supportEmail;
@@ -107,6 +114,31 @@ public class SupportService {
 	@Transactional(readOnly = true)
 	public List<SupportRequest> list(SupportCategory category, SupportStatus status, int limit) {
 		return repository.findFiltered(category, status, limit < 1 ? 30 : Math.min(limit, 100));
+	}
+
+	/**
+	 * O @ e o nome de quem abriu cada pedido, para a fila do painel mostrar a conta (o e-mail já
+	 * sai mascarado; a conta é o que a triagem precisa para abrir o perfil e o histórico). Conta
+	 * removida (username {@code removed-*}) não vira link: fica fora do mapa.
+	 */
+	public Map<String, AccountIdentity> accountsOf(Collection<SupportRequest> requests) {
+		List<String> ids = requests.stream().map(SupportRequest::userId).filter(StringUtils::hasText).distinct()
+			.toList();
+		if (ids.isEmpty()) {
+			return Map.of();
+		}
+		Map<String, AccountIdentity> accounts = new LinkedHashMap<>();
+		for (AccountIdentity account : profiles.identitiesOf(ids)) {
+			if (!account.username().startsWith(UserProfile.REMOVED_USERNAME_PREFIX)) {
+				accounts.put(account.id(), account);
+			}
+		}
+		return accounts;
+	}
+
+	/** A conta de um pedido já lido (para as respostas de triagem que devolvem o ticket). */
+	public Map<String, AccountIdentity> accountOf(SupportRequest request) {
+		return accountsOf(List.of(request));
 	}
 
 	/** Histórico do próprio solicitante: é onde o fechamento (painel ou GitHub) fica visível. */

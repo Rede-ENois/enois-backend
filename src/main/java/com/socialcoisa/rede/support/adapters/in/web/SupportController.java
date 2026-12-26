@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.support.adapters.in.web;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.socialcoisa.rede.profile.application.port.out.AccountIdentity;
 import com.socialcoisa.rede.shared.web.AdminGuard;
 import com.socialcoisa.rede.shared.web.CurrentUser;
 import com.socialcoisa.rede.shared.web.CurrentUserResolver;
@@ -88,9 +90,9 @@ class SupportController {
 			@RequestParam(required = false) SupportStatus status,
 			@RequestParam(defaultValue = "50") int limit) {
 		moderatorGuard.requireModerator(currentUserResolver.resolve(sessionToken));
-		return supportService.list(category, status, limit).stream()
-			.map(SupportAdminView::from)
-			.toList();
+		List<SupportRequest> tickets = supportService.list(category, status, limit);
+		Map<String, AccountIdentity> accounts = supportService.accountsOf(tickets);
+		return tickets.stream().map(ticket -> SupportAdminView.from(ticket, accounts)).toList();
 	}
 
 	/** Triagem: muda status e/ou categoria de um ticket (apenas administradores). */
@@ -98,7 +100,8 @@ class SupportController {
 	SupportAdminView update(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String id, @RequestBody UpdateSupportRequest request) {
 		moderatorGuard.requireModerator(currentUserResolver.resolve(sessionToken));
-		return SupportAdminView.from(supportService.update(id, request.status(), request.category()));
+		SupportRequest updated = supportService.update(id, request.status(), request.category());
+		return SupportAdminView.from(updated, supportService.accountOf(updated));
 	}
 
 	/** Resposta oficial ao solicitante: grava, envia por e-mail e notifica no app. */
@@ -107,7 +110,8 @@ class SupportController {
 			@PathVariable String id, @RequestBody ReplySupportRequest request) {
 		CurrentUser admin = currentUserResolver.resolve(sessionToken);
 		moderatorGuard.requireModerator(admin);
-		return SupportAdminView.from(supportService.reply(id, admin.id().value(), request.message()));
+		SupportRequest replied = supportService.reply(id, admin.id().value(), request.message());
+		return SupportAdminView.from(replied, supportService.accountOf(replied));
 	}
 
 	/** Conversa do ticket: respostas do painel e comentários trazidos da issue do GitHub. */
@@ -189,15 +193,23 @@ class SupportController {
 		}
 	}
 
+	/**
+	 * Visão do painel: inclui a issue espelhada para o time abrir o item no GitHub e a conta de
+	 * quem abriu ({@code accountUsername}/{@code accountName}) — o e-mail continua mascarado, mas
+	 * a triagem precisa saber qual conta abriu o ticket. Conta removida não tem @.
+	 */
 	record SupportAdminView(String id, String userId, String subject, String message, String contactEmail,
 			String imageUrl, String category, String status, String adminReply, String repliedBy,
-			String repliedAt, String createdAt, Integer githubIssueNumber, String githubIssueUrl) {
-		static SupportAdminView from(SupportRequest request) {
+			String repliedAt, String createdAt, Integer githubIssueNumber, String githubIssueUrl,
+			String accountUsername, String accountName) {
+		static SupportAdminView from(SupportRequest request, Map<String, AccountIdentity> accounts) {
+			AccountIdentity account = accounts.get(request.userId());
 			return new SupportAdminView(request.id(), request.userId(), request.subject(), request.message(),
 				PiiMask.email(request.contactEmail()), request.imageUrl(), request.category().name(),
 				request.status().name(), request.adminReply(), request.repliedBy(),
 				request.repliedAt() == null ? null : request.repliedAt().toString(),
-				request.createdAt().toString(), request.githubIssueNumber(), request.githubIssueUrl());
+				request.createdAt().toString(), request.githubIssueNumber(), request.githubIssueUrl(),
+				account == null ? null : account.username(), account == null ? null : account.name());
 		}
 	}
 }
