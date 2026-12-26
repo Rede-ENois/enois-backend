@@ -112,9 +112,12 @@ class ExternalJobPersistenceAdapter implements ExternalJobRepository {
 	@Override
 	public List<ExternalJob> search(com.socialcoisa.rede.jobs.application.port.out.ExternalJobSearch search) {
 		jakarta.persistence.criteria.CriteriaBuilder cb = entityManager.getCriteriaBuilder();
-		jakarta.persistence.criteria.CriteriaQuery<ExternalJobJpaEntity> criteria =
-			cb.createQuery(ExternalJobJpaEntity.class);
+		// Primeiro o id: a tabela guarda ate 5000 caracteres de descricao por linha, e ordernar por
+		// data sobre a entidade inteira le esse texto de todo candidato antes do LIMIT. Com o id
+		// so, o banco escolhe a pagina; a descricao vem depois, para as linhas que entraram.
+		jakarta.persistence.criteria.CriteriaQuery<String> criteria = cb.createQuery(String.class);
 		jakarta.persistence.criteria.Root<ExternalJobJpaEntity> root = criteria.from(ExternalJobJpaEntity.class);
+		criteria.select(root.get("id"));
 
 		java.util.List<jakarta.persistence.criteria.Predicate> where = new java.util.ArrayList<>();
 		java.time.Instant now = java.time.Instant.now();
@@ -191,8 +194,31 @@ class ExternalJobPersistenceAdapter implements ExternalJobRepository {
 		}
 
 		// getResultList (e não stream): sem transação ativa o stream fecha o ResultSet antes da hora.
-		return entityManager.createQuery(criteria).setMaxResults(Math.max(1, search.limit())).getResultList()
-			.stream().map(ExternalJobJpaEntity::toDomain).toList();
+		List<String> ids = entityManager.createQuery(criteria).setMaxResults(Math.max(1, search.limit()))
+			.getResultList();
+		if (ids.isEmpty()) {
+			return List.of();
+		}
+		// Uma segunda consulta com as linhas da pagina (nao findById id a id: isso dispararia o batch
+		// fetch do Hibernate e abriria o texto de mais linhas do que a pagina). O `IN` nao garante
+		// ordem, entao a ordem e a da primeira consulta.
+		jakarta.persistence.criteria.CriteriaQuery<ExternalJobJpaEntity> rowsCriteria =
+			cb.createQuery(ExternalJobJpaEntity.class);
+		jakarta.persistence.criteria.Root<ExternalJobJpaEntity> rowsRoot =
+			rowsCriteria.from(ExternalJobJpaEntity.class);
+		rowsCriteria.select(rowsRoot).where(rowsRoot.get("id").in(ids));
+		java.util.Map<String, ExternalJobJpaEntity> byId = new java.util.HashMap<>();
+		for (ExternalJobJpaEntity entity : entityManager.createQuery(rowsCriteria).getResultList()) {
+			byId.put(entity.id(), entity);
+		}
+		List<ExternalJob> ordered = new java.util.ArrayList<>(ids.size());
+		for (String id : ids) {
+			ExternalJobJpaEntity entity = byId.get(id);
+			if (entity != null) {
+				ordered.add(entity.toDomain());
+			}
+		}
+		return ordered;
 	}
 
 	private static jakarta.persistence.criteria.Predicate like(jakarta.persistence.criteria.CriteriaBuilder cb,

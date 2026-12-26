@@ -544,8 +544,16 @@ jobs:
           DIDIT_API_KEY: ${{ secrets.QA_DIDIT_SANDBOX_API_KEY }}
           DIDIT_WORKFLOW_ID: ${{ secrets.QA_DIDIT_WORKFLOW_ID }}
           DIDIT_WEBHOOK_SECRET: ${{ secrets.QA_DIDIT_WEBHOOK_SECRET }}
-          DIDIT_MONTHLY_VERIFICATION_LIMIT: "25"
-          DIDIT_MONTHLY_BUDGET_USD: "10.00"
+          # Limites da QA ×100 (2026-12-25): 2.500 verificações no ciclo e US$ 1.000,00 de teto
+          # de gasto (2.500 × US$ 0,33 = US$ 825 + folga). A QA usa a chave de SANDBOX, então na
+          # prática é homologação — a conta DIDIT é a mesma de produção.
+          DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
+          DIDIT_MONTHLY_BUDGET_USD: "1000.00"
+          # Teto diário de convites: 100 por dia na QA.
+          DIDIT_DAILY_LIMIT: "100"
+          # Rodada automática ligada na QA: o worker varre a cada 15min e roda quando o intervalo
+          # configurado no painel venceu (a rodada manual continua disponível no painel).
+          DIDIT_RELEASE_WORKER_ENABLED: "true"
           DIDIT_AUTO_TOPUP: "false"
           # Assinatura da config do nó da rede distribuída (doc 06, ADR de config assinada).
           # Sem o PAR (privada PKCS#8/DER + pública X.509/DER, ambas base64), o backend sobe
@@ -828,6 +836,8 @@ jobs:
               "DIDIT_WEBHOOK_SECRET=" + os.environ.get("DIDIT_WEBHOOK_SECRET", ""),
               "DIDIT_MONTHLY_VERIFICATION_LIMIT=" + os.environ.get("DIDIT_MONTHLY_VERIFICATION_LIMIT", ""),
               "DIDIT_MONTHLY_BUDGET_USD=" + os.environ.get("DIDIT_MONTHLY_BUDGET_USD", ""),
+              "DIDIT_DAILY_LIMIT=" + os.environ.get("DIDIT_DAILY_LIMIT", ""),
+              "DIDIT_RELEASE_WORKER_ENABLED=" + os.environ.get("DIDIT_RELEASE_WORKER_ENABLED", ""),
               "DIDIT_AUTO_TOPUP=" + os.environ.get("DIDIT_AUTO_TOPUP", ""),
               "REDE_CALLS_EPAPO_URL=" + os.environ.get("REDE_CALLS_EPAPO_URL", ""),
               "REDE_CALLS_EPAPO_GATEWAY_URL=" + os.environ.get("REDE_CALLS_EPAPO_GATEWAY_URL", ""),
@@ -1212,20 +1222,21 @@ jobs:
           PROD_DIDIT_WORKFLOW_ID: ${{ secrets.QA_DIDIT_WORKFLOW_ID }}
           PROD_DIDIT_WEBHOOK_SECRET: ${{ secrets.QA_DIDIT_WEBHOOK_SECRET }}
           # Limites e orçamento NÃO são apelidos dos da QA: somam com a QA na mesma conta.
-          # Teto mensal de produção fixado em 2.500 verificações (decisão da dona do projeto,
-          # 2026-12-02). Antes vinha de `vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT`, que nunca foi
-          # criada — o deploy caía no padrão de 25. Fixo aqui de propósito: um valor que não aparece
-          # em lugar nenhum do repositório foi justamente o que deixou o teto baixo sem ninguém ver.
-          # O teto DIÁRIO (30) mora na coluna `daily_limit` de `didit_release_settings`: é estável
-          # e coluna de tabela, não existe campo no painel para mudá-lo.
+          # Teto mensal de produção ×100 em 2026-12-25: 250.000 verificações (era 2.500, decisão
+          # de 2026-12-02). Fixo aqui de propósito: um valor que não aparece em lugar nenhum do
+          # repositório foi justamente o que deixou o teto baixo sem ninguém ver. Antes vinha de
+          # `vars.PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT`, que nunca foi criada.
+          # Teto DIÁRIO de produção: 1.000 convites por dia (`DIDIT_DAILY_LIMIT`, usado quando a
+          # linha `default` de `didit_release_settings` ainda não existe — a linha do banco, editada
+          # pelo painel, é que vale depois). A QA fica em 100/dia.
           #
           # O teto EFETIVO é o menor entre a contagem e o orçamento (DiditCapacityService.remaining):
-          # com o orçamento no padrão (US$ 10) o teto de 2.500 pararia em ~30, sem efeito nenhum. O
-          # orçamento sobe junto, com a mesma conta do teto: 2.500 × US$ 0,33 = US$ 825, e US$ 850
-          # deixa folga para um reajuste de preço sem apagar a liberação. Preço acima de US$ 0,34
-          # vira o teto: 2.500 verificações custariam mais que o orçamento.
-          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "2500"
-          PROD_DIDIT_MONTHLY_BUDGET_USD: "850.00"
+          # 250.000 × US$ 0,33 = US$ 82.500, e US$ 85.000 de orçamento deixa folga para um reajuste
+          # de preço sem apagar a liberação. Preço acima de US$ 0,34 vira o teto.
+          PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT: "250000"
+          PROD_DIDIT_MONTHLY_BUDGET_USD: "85000.00"
+          PROD_DIDIT_DAILY_LIMIT: "1000"
+          PROD_DIDIT_RELEASE_WORKER_ENABLED: "true"
           # Deception em producao: liga so com a variavel de repositorio em "true"; sem ela o
           # compose leva "false" (padrao da imagem). Quem decide e o resolver, abaixo.
           PROD_REDE_DECEPTION_ENABLED: ${{ vars.PROD_REDE_DECEPTION_ENABLED || 'false' }}
@@ -1417,20 +1428,24 @@ jobs:
                 VAPID_PRIVATE_KEY: __VARIAVEL:VAPID_PRIVATE_KEY__
                 # Verificação de identidade (Didit). A chave existe; um dia sem ela o deploy para
                 # aqui com o nome do marcador, em vez de subir um container com segredo vazio.
-                # Limites e orçamento entram sempre: vazio aqui vira o padrao abaixo (25 /
-                # US$ 10,00), e nao o do application.properties.
+                # Limites e orçamento entram sempre: vazio aqui vira o padrao abaixo (250.000 /
+                # US$ 85.000,00 / 1.000 por dia), e nao o do application.properties.
                 DIDIT_API_KEY: __VARIAVEL:PROD_DIDIT_API_KEY__
                 DIDIT_WORKFLOW_ID: __VARIAVEL:PROD_DIDIT_WORKFLOW_ID__
                 DIDIT_WEBHOOK_SECRET: __VARIAVEL:PROD_DIDIT_WEBHOOK_SECRET__
                 # O default do application.properties só vale quando a variável NÃO existe. Uma
                 # variável presente e vazia chega como vazio e o int do DiditConfig estoura
                 # (NumberFormatException no boot) — foi o que derrubou a produção em 2026-12-01.
-                # Por isso o limite vem do step ja com valor (2.500; o python fallback usa 25 se
-                # algum dia vier vazio): dentro do container uma referência não vale para nada.
-                DIDIT_MONTHLY_VERIFICATION_LIMIT: __VARIAVEL:PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-=25__
+                # Por isso o limite vem do step ja com valor (250.000; o fallback abaixo repete o
+                # mesmo valor se algum dia vier vazio): dentro do container uma referência não
+                # vale para nada.
+                DIDIT_MONTHLY_VERIFICATION_LIMIT: __VARIAVEL:PROD_DIDIT_MONTHLY_VERIFICATION_LIMIT:-=250000__
                 # Mesma regra para o orçamento (vazio estoura o BigDecimal no boot): a conta do teto
-                # é a contagem × preço, e sem orçamento junto o teto de 2.500 não teria efeito.
-                DIDIT_MONTHLY_BUDGET_USD: __VARIAVEL:PROD_DIDIT_MONTHLY_BUDGET_USD:-=10.00__
+                # é a contagem × preço, e sem orçamento junto o teto de 250.000 não teria efeito.
+                DIDIT_MONTHLY_BUDGET_USD: __VARIAVEL:PROD_DIDIT_MONTHLY_BUDGET_USD:-=85000.00__
+                # Teto diário de convites (1.000/dia em produção) e rodada automática ligada.
+                DIDIT_DAILY_LIMIT: __VARIAVEL:PROD_DIDIT_DAILY_LIMIT:-=1000__
+                DIDIT_RELEASE_WORKER_ENABLED: __VARIAVEL:PROD_DIDIT_RELEASE_WORKER_ENABLED:-=true__
                 # Recarga automática continua proibida em produção: cobrança inesperada trava a
                 # integração (IDENTITY_BILLING_LOCKED). Não expor variável para ligar por engano.
                 DIDIT_AUTO_TOPUP: "false"

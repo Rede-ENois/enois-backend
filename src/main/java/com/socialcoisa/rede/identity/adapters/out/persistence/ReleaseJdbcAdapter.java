@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,14 +49,37 @@ class ReleaseJdbcAdapter implements ReleaseRepository {
 		limit ?
 		""";
 
-	private final JdbcTemplate jdbc;
+	/**
+	 * Teto diario que a linha ja gravada tinha por padrao antes de o teto virar configuravel pelo
+	 * ambiente (V393). Quando a linha ainda esta nesse valor, ela nunca foi editada no painel e
+	 * pode subir para o teto do ambiente; qualquer outro valor e uma escolha da administracao e
+	 * fica como esta. A troca e um UPDATE condicional: so a primeira leitura muda a linha.
+	 */
+	private static final int LEGACY_DEFAULT_DAILY_LIMIT = 30;
+	private static final String UPGRADE_LEGACY_DAILY_LIMIT = """
+		update didit_release_settings
+		set daily_limit = ?, updated_at = ?
+		where id = ? and daily_limit = ?
+		""";
 
-	ReleaseJdbcAdapter(JdbcTemplate jdbc) {
+	private final JdbcTemplate jdbc;
+	private final int defaultDailyLimit;
+	/** A troca do 30 legado e uma vez por boot: depois disso a linha ja nao tem mais o 30. */
+	private volatile boolean legacyLimitSettled;
+
+	ReleaseJdbcAdapter(JdbcTemplate jdbc,
+			@Value("${rede.identity.didit.daily-limit:100}") int defaultDailyLimit) {
 		this.jdbc = jdbc;
+		this.defaultDailyLimit = defaultDailyLimit;
 	}
 
 	@Override
 	public ReleasePolicy policy(Instant now) {
+		if (!legacyLimitSettled && defaultDailyLimit != LEGACY_DEFAULT_DAILY_LIMIT) {
+			jdbc.update(UPGRADE_LEGACY_DAILY_LIMIT, defaultDailyLimit, Timestamp.from(Instant.now()),
+				SETTINGS_ID, LEGACY_DEFAULT_DAILY_LIMIT);
+			legacyLimitSettled = true;
+		}
 		List<ReleasePolicy> found = jdbc.query("""
 			select users_per_round, interval_minutes, min_reputation, reserved_quota_percent,
 			       max_simultaneous, paused, next_round_at, daily_limit
@@ -65,7 +89,7 @@ class ReleaseJdbcAdapter implements ReleaseRepository {
 				rs.getInt("max_simultaneous"), rs.getBoolean("paused"), instant(rs, "next_round_at"),
 				rs.getInt("daily_limit")),
 			SETTINGS_ID);
-		return found.isEmpty() ? ReleasePolicy.defaults(now) : found.getFirst();
+		return found.isEmpty() ? ReleasePolicy.defaults(now, defaultDailyLimit).sanitized() : found.getFirst();
 	}
 
 	@Override

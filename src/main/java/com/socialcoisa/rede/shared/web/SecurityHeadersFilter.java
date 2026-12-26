@@ -3,6 +3,8 @@ package com.socialcoisa.rede.shared.web;
 import java.io.IOException;
 import java.util.Arrays;
 
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -17,8 +19,13 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * A API so devolve JSON, entao uma CSP restritiva e segura — exceto nas paginas de documentacao
  * (Swagger UI), que ficam fora das diretivas quando habilitadas para uso interno.
+ *
+ * <p>Ordem: primeiro da cadeia, antes de tudo que pode responder e sair sem chamar o resto —
+ * portão de origem (403 e preflight 204), superfície fora da rota (200 em branco) e panic mode.
+ * Sem isso os headers só iam para quem chegava ao controller e as recusas saíam sem eles.
  */
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE)
 class SecurityHeadersFilter extends OncePerRequestFilter {
 
 	private static final String SESSION_COOKIE = "enois_session";
@@ -59,7 +66,7 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
 			throws ServletException, IOException {
-		if (isDocumentationPath(request.getRequestURI())) {
+		if (isDocumentationPath(RequestPath.applicationPath(request))) {
 			response.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
 		}
 		else {
@@ -88,9 +95,13 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
 		return cookies != null && Arrays.stream(cookies).anyMatch(c -> SESSION_COOKIE.equals(c.getName()));
 	}
 
+	/**
+	 * Recebe o caminho ja sem o contexto da aplicacao ({@link RequestPath#applicationPath}): em
+	 * producao o contexto e {@code /api}, e o URI cru comeca com ele.
+	 */
 	private boolean isDocumentationPath(String path) {
-		return path.startsWith("/swagger-ui")
-			|| path.startsWith("/v3/api-docs")
+		return path.equals("/swagger-ui") || path.startsWith("/swagger-ui/")
+			|| path.equals("/v3/api-docs") || path.startsWith("/v3/api-docs/")
 			|| path.endsWith("/openapi.json");
 	}
 }

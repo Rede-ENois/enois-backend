@@ -225,6 +225,11 @@ class LinkedInShareOutboxEventHandlerTests {
 		}
 
 		@Override
+		public List<Post> findPubliclyReadable(Instant before, String afterId, int limit) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
 		public List<Post> findActiveByType(PostType type, Instant before, int limit) {
 			throw new UnsupportedOperationException();
 		}
