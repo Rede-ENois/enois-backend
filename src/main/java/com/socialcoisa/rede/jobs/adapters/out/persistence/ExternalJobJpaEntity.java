@@ -171,6 +171,10 @@ class ExternalJobJpaEntity {
 		return e;
 	}
 
+	String id() {
+		return id;
+	}
+
 	ExternalJob toDomain() {
 		return new ExternalJob(id, platform, externalId, title, company, location, salary, currency, url,
 			importedAt, lastCheckedAt, externalStatus, canonicalUrl, applyEmail, submittedBy, description,

@@ -8,11 +8,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -307,12 +312,13 @@ class MediaStorageProxyTests {
 		var dono = auth.authenticate("media_proxy_dono");
 		var outro = auth.authenticate("media_proxy_outro");
 
+		byte[] foto = imagem("jpg");
 		var criado = mockMvc.perform(post("/media/uploads")
 				.header("X-Session-Token", dono.token())
 				.header("Idempotency-Key", "media-proxy-1")
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("fileName", "media/xyz/foto.jpg",
-					"mimeType", "image/jpeg", "size", 1024, "purpose", "POST_IMAGE"))))
+					"mimeType", "image/jpeg", "size", foto.length, "purpose", "POST_IMAGE"))))
 			.andExpect(status().isCreated())
 			.andReturn();
 
@@ -326,7 +332,6 @@ class MediaStorageProxyTests {
 				.content("intruso".getBytes(StandardCharsets.UTF_8)))
 			.andExpect(status().isForbidden());
 
-		byte[] foto = "foto".repeat(256).getBytes(StandardCharsets.UTF_8);
 		mockMvc.perform(put("/storage/" + objectKey)
 				.header("X-Session-Token", dono.token())
 				.contentType(MediaType.IMAGE_JPEG)
@@ -335,7 +340,7 @@ class MediaStorageProxyTests {
 			.andExpect(jsonPath("$.status").value("STORED"));
 
 		assertThat(store().chaveEscrita).isEqualTo(objectKey);
-		assertThat(store().escrito).isEqualTo(foto);
+		assertThat(store().escrito).isEqualTo(sanitizer.sanitize(foto, "image/jpeg", "foto.jpg"));
 	}
 
 	@Test
@@ -487,7 +492,7 @@ class MediaStorageProxyTests {
 	void aCapturaDeDenunciaVaiParaChavePrivadaENaoSaiPelaRotaPublica() throws Exception {
 		var dono = auth.authenticate("media_proxy_captura");
 		var admin = auth.authenticate("group-admin");
-		byte[] captura = "captura-da-tela-da-chamada".repeat(64).getBytes(StandardCharsets.UTF_8);
+		byte[] captura = imagem("jpg");
 
 		var criado = mockMvc.perform(post("/media/uploads")
 				.header("X-Session-Token", dono.token())
@@ -598,5 +603,17 @@ class MediaStorageProxyTests {
 					"mimeType", "video/mp4", "size", 1024, "purpose", "REPORT_CAPTURE"))))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("MEDIA_TYPE_NOT_ALLOWED"));
+	}
+
+	static byte[] imagemJpeg() throws IOException {
+		return imagem("jpg");
+	}
+
+	private static byte[] imagem(String formato) throws IOException {
+		BufferedImage image = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+		image.setRGB(2, 3, 0x336699);
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		ImageIO.write(image, formato, out);
+		return out.toByteArray();
 	}
 }

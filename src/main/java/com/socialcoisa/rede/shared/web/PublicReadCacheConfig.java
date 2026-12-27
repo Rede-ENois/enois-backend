@@ -35,7 +35,7 @@ class PublicReadCacheConfig implements WebMvcConfigurer {
 
 	/** Leituras cujo corpo e igual para todo mundo — e onde o 304 economiza trafego. */
 	private static final String[] PUBLIC_READ_PATHS = {
-		"/feed", "/feed/posts/*", "/users/*", "/users/by-id/*", "/ranking", "/profile/ranking",
+		"/feed", "/feed/public", "/feed/posts/*", "/users/*", "/users/by-id/*", "/ranking", "/profile/ranking",
 		"/communities", "/communities/*", "/events", "/events/*", "/jobs", "/jobs/*",
 		"/stats/community", "/documentos", "/documentos/*", "/documentos/*/historico"
 	};

@@ -191,6 +191,8 @@ Cidade e UF (`city`, `state`) são estruturadas e separadas do `location` livre,
 |---|---|---|---|
 | POST | `/api/feed/posts` | Publicar post | Sim |
 | GET | `/api/feed` | Feed principal | Sim |
+| GET | `/api/feed/public` | Índice de posts legíveis sem sessão (para sitemap) | Não |
+| GET | `/api/feed/posts/{postId}` | Ler um post (link compartilhado; sessão só acrescenta estado) | Não |
 | POST | `/api/feed/seen` | Avança o marcador "Você está em dia" | Sim |
 | GET | `/api/users/{username}/posts` | Posts do usuário | Sim |
 | GET | `/api/users/{username}/diario` | Diário de atividade do perfil (linha do tempo unificada) | Sim |
@@ -535,6 +537,26 @@ post, `SALUTE` respeito pelo gesto); depois vêm `COOL`, `SLEEP`, `THINK`, `NERD
 próprio (`ReactionIcons`, sem repetição). O tipo é gravado pelo nome, então acrescentar um tipo
 novo não mexe no que já foi gravado; tipo desconhecido continua recusado (400).
 Uma reação por pessoa — trocar o tipo substitui, sem somar no total.
+
+### GET /api/feed/public
+
+Sem sessão. Lista **só os posts que abrem sem login** — status `ACTIVE`, visibilidade `PUBLIC`, sem
+canal de comunidade, fora de efêmeros, `BLOG` e `BUSINESS` — e omite post de autor banido. Serve
+ao sitemap do site; não é uma tela nem um feed de leitura.
+
+Query params: `cursor=<base64>` (par `(createdAt, id)` da última linha entregue), `limit=<1-500>`
+(padrão `100`). Cursor inválido responde `400 INVALID_CURSOR` como os outros feeds.
+
+```json
+{
+  "items": [
+    { "id": "post_xxx", "createdAt": "2025-01-01T00:00:00Z", "updatedAt": "2025-01-02T10:00:00Z" }
+  ],
+  "nextCursor": "<base64 ou null>"
+}
+```
+
+`updatedAt` é o `editedAt` quando o post foi editado depois de publicado, senão o `createdAt`.
 
 ### POST /api/feed/posts/bulk-delete
 

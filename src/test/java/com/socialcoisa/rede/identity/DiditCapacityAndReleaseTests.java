@@ -143,6 +143,12 @@ class DiditCapacityAndReleaseTests {
 		assertThat(temConvite(maisCredivel)).as("o de 900 entrou; o de 700 nao").isTrue();
 		assertThat(temConvite(terceiro)).as("terceiro fica para amanhã").isFalse();
 
+		// As contas deste teste foram promovidas a credibilidade alta só para ele: devolve a nota
+		// para zero para não ocupar a fila de outro teste da mesma base.
+		credibilidade(maisCredivel, 0);
+		credibilidade(segundo, 0);
+		credibilidade(terceiro, 0);
+
 		// Segunda rodada no mesmo dia: o teto já foi consumido e a rodada para.
 		mockMvc.perform(post("/admin/identity/release/rounds").header("X-Session-Token", session(admin).token()))
 			.andExpect(status().isOk())
@@ -164,6 +170,7 @@ class DiditCapacityAndReleaseTests {
 			.andExpect(jsonPath("$.state").value("PAUSED"));
 
 		assertThat(temConvite(candidato)).isFalse();
+		credibilidade(candidato, 0);
 		updateSettings(admin, Map.of("paused", false));
 	}
 

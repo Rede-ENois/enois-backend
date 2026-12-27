@@ -93,6 +93,14 @@ public interface PostRepository {
 	/** Feed "Tudo": exclui BLOG (conteúdo no blog) e BUSINESS (assina o feed corporativo). */
 	List<Post> findActiveAll(Instant before, int limit);
 
+	/**
+	 * Posts que qualquer visitante, sem sessão, consegue abrir: ativos, PUBLIC, sem canal privado,
+	 * sem efêmeros, BLOG nem BUSINESS. Do mais novo para o mais antigo — a fonte da listagem
+	 * pública de posts (sitemap do site). Keyset: entram os estritamente anteriores a
+	 * (createdAt, id) — no empate do instante, os de id menor.
+	 */
+	List<Post> findPubliclyReadable(Instant before, String afterId, int limit);
+
 	List<Post> findActiveByType(PostType type, Instant before, int limit);
 
 	/** Feed "Tudo" respeitando os assuntos bloqueados do leitor (posts sem tópico passam). */

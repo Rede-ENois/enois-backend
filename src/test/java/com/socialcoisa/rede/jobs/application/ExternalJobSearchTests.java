@@ -226,4 +226,33 @@ class ExternalJobSearchTests {
 		assertThat(search(recent(20))).extracting(ExternalJob::externalId).contains("s-1");
 		assertThat(repository.findBySource(PLATFORM, "s-1").orElseThrow().details().removedAt()).isNull();
 	}
+
+	@Test
+	void pageOrderHoldsWhenOnlyThePageRowsCarryTheFullRecord() {
+		// A busca em duas etapas (ids pela ordenacao; linhas so da pagina) nao pode embaralhar a
+		// ordem nem perder linhas. O `IN` devolve em ordem arbitraria e a pagina sao as 3 vagas
+		// importadas; a ordem por data (s-3, s-2, s-1) e a mesma da primeira consulta.
+		importService.refresh();
+
+		var page = search(recent(20));
+		assertThat(page).extracting(ExternalJob::id).doesNotHaveDuplicates();
+		assertThat(page).extracting(ExternalJob::externalId).containsExactly("s-3", "s-2", "s-1");
+		// A linha da pagina traz o registro inteiro, nao so o id.
+		assertThat(page.getFirst().title()).isEqualTo("DevOps Remoto");
+		assertThat(page.getFirst().details().workModel()).isEqualTo("REMOTE");
+	}
+
+	@Test
+	void orderBySalaryHoldsAcrossTheTwoQueries() {
+		importService.refresh();
+
+		var porSalario = search(new ExternalJobSearch(null, PLATFORM, null, null, null, null, null,
+			null, null, null, null, null, ExternalJobSearch.SORT_SALARY, null, 2));
+		// Page completa de 2 sobre o universo de 3: a contagem corta pelo LIMIT na primeira consulta,
+		// e a segunda so busca as linhas dessa pagina (s-3 com faixa, s-1 com faixa menor).
+		assertThat(porSalario).extracting(ExternalJob::externalId).containsExactly("s-3", "s-1");
+		// BigDecimal: compara por valor (compareTo), nao por escala (o banco devolve 15000.00).
+		assertThat(porSalario).extracting(job -> job.details().salaryMaxAmount().intValueExact())
+			.containsExactly(15000, 12000);
+	}
 }

@@ -46,6 +46,27 @@ interface SpringDataPostJpaRepository extends JpaRepository<PostJpaEntity, Strin
 	List<PostJpaEntity> findByMediaId(@Param("mediaId") String mediaId);
 
 	/**
+	 * Posts que qualquer visitante, sem sessão, consegue abrir — a listagem pública que alimenta o
+	 * sitemap do site. Keyset em (createdAt, id): a linha exata do cursor fica de fora, e o que
+	 * empata no instante com ela segue por id (a coluna guarda microssegundos, mas o empate não
+	 * pode pular nem repetir link).
+	 *
+	 * <p>Mesmos critérios da leitura pública do post único ({@code GET /feed/posts/{id}}): ativo,
+	 * {@code PUBLIC} (CONNECTIONS nunca), fora de canal privado. Os efêmeros (MOMENT, INSTANTE),
+	 * BLOG (o conteúdo mora no blog) e BUSINESS (perfil profissional) ficam de fora pelo filtro de
+	 * tipos de {@link PostPersistenceAdapter#findPubliclyReadable}.</p>
+	 */
+	@Query("""
+			SELECT p FROM PostJpaEntity p
+			WHERE p.status = :status AND p.visibility = :visibility AND p.type IN :tipos
+			  AND p.channelId IS NULL
+			  AND (p.createdAt < :before OR (p.createdAt = :before AND p.id < :afterId))
+			ORDER BY p.createdAt DESC, p.id DESC""")
+	List<PostJpaEntity> findPubliclyReadable(@Param("status") PostStatus status,
+			@Param("visibility") Visibility visibility, @Param("tipos") Collection<PostType> tipos,
+			@Param("before") Instant before, @Param("afterId") String afterId, Pageable pageable);
+
+	/**
 	 * Posts de texto do feed social num intervalo de criação (a janela de leitura do Termômetro),
 	 * por chave: de `inicio` (inclusivo) em diante quando `depois` está vazio — o começo da janela
 	 * — e, no instante do cursor, só os ids a partir de `depois` (a página seguinte).

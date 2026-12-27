@@ -19,6 +19,7 @@ import com.socialcoisa.rede.feed.domain.PostId;
 import com.socialcoisa.rede.feed.domain.PostStatus;
 import com.socialcoisa.rede.feed.domain.PostType;
 import com.socialcoisa.rede.feed.domain.UserId;
+import com.socialcoisa.rede.feed.domain.Visibility;
 import com.socialcoisa.rede.profile.application.port.out.SocialPostCountReader;
 
 @Repository
@@ -226,6 +227,23 @@ class PostPersistenceAdapter implements PostRepository, SocialPostCountReader {
 		}
 		return repository.findByChannelIdAndStatusAndCreatedAtBeforeOrderByCreatedAtDesc(channelId.trim(),
 				PostStatus.ACTIVE, before, PageRequest.of(0, limit)).stream()
+			.map(PostJpaEntity::toDomain)
+			.toList();
+	}
+
+	/**
+	 * O recorte de tipos da leitura pública mora AQUI, num lugar só: o que qualquer visitante pode
+	 * abrir inclui os tipos de texto, PAGE e POLL, mas nunca efêmeros (MOMENT, INSTANTE — somem
+	 * sozinhos), BLOG (o conteúdo mora no blog) nem BUSINESS (perfil profissional).
+	 */
+	private static final List<PostType> PUBLIC_READABLE_TYPES = java.util.Arrays.stream(PostType.values())
+		.filter(tipo -> !tipo.isEphemeral() && tipo != PostType.BLOG && tipo != PostType.BUSINESS)
+		.toList();
+
+	@Override
+	public List<Post> findPubliclyReadable(Instant before, String afterId, int limit) {
+		return repository.findPubliclyReadable(PostStatus.ACTIVE, Visibility.PUBLIC, PUBLIC_READABLE_TYPES, before,
+			afterId == null ? "" : afterId, PageRequest.of(0, limit)).stream()
 			.map(PostJpaEntity::toDomain)
 			.toList();
 	}

@@ -229,9 +229,9 @@ public class ResumeImportService {
 	/** E-mail, telefone BR e primeiro link util (LinkedIn/GitHub/portfolio antes de rede social). */
 	Map<String, String> extractContact(String text) {
 		Map<String, String> found = new LinkedHashMap<>();
-		var email = java.util.regex.Pattern.compile("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+").matcher(text);
-		if (email.find()) {
-			found.put("email", email.group());
+		String email = findEmail(text);
+		if (email != null) {
+			found.put("email", email);
 		}
 		var phone = java.util.regex.Pattern
 			.compile("(\\+?55\\s?)?(\\(?\\d{2}\\)?\\s?)?\\d{4,5}[-.\\s]?\\d{4}")
@@ -246,7 +246,7 @@ public class ResumeImportService {
 		var link = LINK.matcher(text);
 		String fallback = null;
 		while (link.find()) {
-			String url = link.group().replaceAll("[.,;\\)]+$", "");
+			String url = stripTrailingPunctuation(link.group());
 			String lower = url.toLowerCase();
 			if (lower.contains("linkedin.com/in") || lower.contains("github.com") || lower.contains("portfolio")
 					|| lower.contains("behance") || lower.contains("medium.com")) {
@@ -265,12 +265,52 @@ public class ResumeImportService {
 	}
 
 	/**
+	 * Primeiro e-mail do texto, por varredura linear: encontra `@`, anda para tras no nome local e
+	 * para frente no dominio. Um regex com `[...]+@[...]+(\.[...]+)+` volta sobre a mesma sequencia
+	 * de `+` (ou de letras) sem `@` e o custo vira quadratico numa entrada hostil.
+	 */
+	private static String findEmail(String text) {
+		int at = text.indexOf('@');
+		while (at >= 0) {
+			int start = at;
+			while (start > 0 && isEmailLocal(text.charAt(start - 1))) {
+				start--;
+			}
+			int end = at + 1;
+			while (end < text.length() && isEmailDomain(text.charAt(end))) {
+				end++;
+			}
+			// O dominio termina em letra/digito (como no formato antigo): `.` ou `-` finais sao
+			// pontuacao da frase, nao do e-mail.
+			while (end > at + 1 && !Character.isLetterOrDigit(text.charAt(end - 1))) {
+				end--;
+			}
+			String domain = end > at + 1 ? text.substring(at + 1, end) : "";
+			if (start < at && domain.indexOf('.') > 0 && domain.lastIndexOf('.') < domain.length() - 1) {
+				return text.substring(start, end);
+			}
+			at = text.indexOf('@', at + 1);
+		}
+		return null;
+	}
+
+	private static boolean isEmailLocal(char c) {
+		return c == '.' || c == '+' || c == '-' || c == '_' || Character.isLetterOrDigit(c);
+	}
+
+	private static boolean isEmailDomain(char c) {
+		return c == '.' || c == '-' || c == '_' || Character.isLetterOrDigit(c);
+	}
+
+	/**
 	 * "X anos de experiencia" por extenso no texto ("5 anos de experiência", "3+ anos"). Heuristica
 	 * de teto 50: numero solto maior que isso e ano, nao experiencia.
 	 */
 	String yearsOfExperience(String text) {
+		// `[\\s+]+` em vez de `\\s*\\+?\\s*`: uma so repeticao, sem alternancia entre dois `\\s*`
+		// que voltavam sobre a mesma sequencia de espacos.
 		var matcher = java.util.regex.Pattern
-			.compile("(?i)(\\d{1,2})\\s*\\+?\\s*anos?(?:\\s+de)?\\s+experi[êe]ncia")
+			.compile("(?i)(\\d{1,2})[\\s+]+anos?(?:\\s+de)?\\s+experi[êe]ncia")
 			.matcher(text);
 		if (matcher.find()) {
 			try {
@@ -284,5 +324,23 @@ public class ResumeImportService {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Tira pontuacao de fim de frase/url sem regex: o `+$` sobre um grupo de classe voltava sobre
+	 * a mesma sequencia de caracteres a cada posicao do texto.
+	 */
+	private static String stripTrailingPunctuation(String url) {
+		int end = url.length();
+		while (end > 0) {
+			char last = url.charAt(end - 1);
+			if (last == '.' || last == ',' || last == ';' || last == ')') {
+				end--;
+			}
+			else {
+				break;
+			}
+		}
+		return url.substring(0, end);
 	}
 }

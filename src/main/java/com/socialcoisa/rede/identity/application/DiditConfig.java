@@ -37,8 +37,8 @@ public class DiditConfig {
 			@Value("${rede.identity.didit.workflow-id:}") String workflowId,
 			@Value("${rede.identity.didit.base-url:https://verification.didit.me}") String baseUrl,
 			@Value("${rede.identity.didit.webhook-secret:}") String webhookSecret,
-			@Value("${rede.identity.didit.monthly-verification-limit:25}") int monthlyVerificationLimit,
-			@Value("${rede.identity.didit.monthly-budget-usd:10.00}") BigDecimal monthlyBudgetUsd,
+			@Value("${rede.identity.didit.monthly-verification-limit:2500}") int monthlyVerificationLimit,
+			@Value("${rede.identity.didit.monthly-budget-usd:1000.00}") BigDecimal monthlyBudgetUsd,
 			@Value("${rede.identity.didit.auto-topup-enabled:false}") boolean autoTopupEnabled,
 			@Value("${rede.identity.didit.price-per-verification-usd:0.33}") BigDecimal pricePerVerificationUsd) {
 		this.apiKey = apiKey;
