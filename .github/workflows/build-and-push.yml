@@ -1759,6 +1759,14 @@ jobs:
       # recusa SHA repetido com 409 — reexecução do workflow não republica nem
       # reabre o popup.
       #
+      # A rota interna passa pelo portão de origem do backend: chamada de servidor
+      # manda X-Client-Origin com uma origem do app, além do X-Deploy-Token. Sem
+      # esse cabeçalho a resposta é 403 ORIGIN_REQUIRED antes de chegar ao
+      # controller — por isso as duas chamadas o enviam.
+      #
+      # No primeiro deploy sem SHA publicado, a base do changelog é o commit pai do
+      # SHA que subiu (só o que entrou neste deploy); sem pai, nada é publicado.
+      #
       # FALHA AQUI NÃO DERRUBA O DEPLOY: o build já está no ar e saudável. Qualquer
       # problema vira ::warning:: e o changelog continua publicável à mão no painel.
       # =======================================================================
@@ -1772,20 +1780,90 @@ jobs:
         run: |
           set -euo pipefail
 
+          ORIGIN="https://enois.ia.br"
+          GITHUB_API="${GITHUB_API_URL:-https://api.github.com}"
+
           if [ -z "${DEPLOY_TOKEN}" ]; then
             echo "::warning::REDE_RELEASE_NOTES_DEPLOY_TOKEN nao configurado: a rota no backend esta desligada (503) e as novidades deste deploy nao serao publicadas automaticamente."
             exit 0
           fi
 
-          # 1) Base do changelog: o SHA do ultimo deploy que publicou.
-          ULTIMO=$(curl -sf --max-time 15 -H "X-Deploy-Token: ${DEPLOY_TOKEN}" \
-            "${API_BASE}/internal/novidades-deploy/ultimo" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commitSha") or "")' || true)
+          WORK=$(mktemp -d)
+          trap 'rm -rf "${WORK}"' EXIT
 
-          if [ -z "${ULTIMO}" ]; then
-            echo "::warning::Estreia: nenhum deploy publicado antes, entao nao ha base para o changelog entre versoes. Nada e publicado (o painel segue manual)."
+          # 1) Base do changelog: o SHA do ultimo deploy que publicou.
+          HTTP=$(curl -sS -o "${WORK}/ultimo.json" -w '%{http_code}' --max-time 15 \
+            -H "X-Client-Origin: ${ORIGIN}" \
+            -H "X-Deploy-Token: ${DEPLOY_TOKEN}" \
+            "${API_BASE}/internal/novidades-deploy/ultimo" 2>/dev/null || true)
+          HTTP=${HTTP:-000}
+          case "${HTTP}" in
+            200) ;;
+            000) echo "::warning::Nao foi possivel falar com a API de producao para consultar o ultimo deploy (rede/timeout). Nada foi publicado automaticamente."; exit 0 ;;
+            401) echo "::warning::A API recusou o token de deploy (HTTP 401 INVALID_DEPLOY_TOKEN) ao consultar o ultimo deploy. Confira o secret REDE_RELEASE_NOTES_DEPLOY_TOKEN no container e no workflow; nada foi publicado."; exit 0 ;;
+            403) echo "::warning::A API recusou a origem da chamada (HTTP 403) ao consultar o ultimo deploy. Nada foi publicado automaticamente."; exit 0 ;;
+            503) echo "::warning::A rota interna de novidades esta desligada no backend (HTTP 503 DEPLOY_PUBLISH_NOT_CONFIGURED). Nada foi publicado."; exit 0 ;;
+            *) echo "::warning::Nao foi possivel consultar o ultimo deploy publicado (HTTP ${HTTP}). Nada foi publicado automaticamente."; exit 0 ;;
+          esac
+
+          if ! ULTIMO=$(python3 - "${WORK}/ultimo.json" <<'PYEOF'
+          import json, sys
+          try:
+              with open(sys.argv[1], encoding="utf-8") as f:
+                  data = json.load(f)
+          except (OSError, ValueError) as exc:
+              print(f"resposta nao e JSON valido: {exc}", file=sys.stderr)
+              sys.exit(2)
+          if not isinstance(data, dict) or "commitSha" not in data:
+              print("resposta sem o campo commitSha", file=sys.stderr)
+              sys.exit(2)
+          value = data.get("commitSha")
+          if value is not None and not isinstance(value, str):
+              print("commitSha com tipo invalido", file=sys.stderr)
+              sys.exit(2)
+          print((value or "").strip())
+          PYEOF
+          ); then
+            echo "::warning::A API respondeu HTTP 200 sem JSON valido para o ultimo deploy. Nada foi publicado automaticamente."
             exit 0
           fi
+
+          if [ -z "${ULTIMO}" ]; then
+            # Primeiro deploy depois de a automacao entrar no ar: o banco ainda nao tem
+            # publicacao anterior. O commit pai de HEAD e a base natural do primeiro
+            # changelog (recolhe os feat/fix que acabaram de entrar neste deploy).
+            if ! ULTIMO=$(python3 - "${GITHUB_API}" "${REPO}" "${HEAD_SHA}" "${GITHUB_TOKEN}" <<'PYEOF'
+          import json, sys, urllib.request
+          api, repo, head, token = sys.argv[1:5]
+          url = f"{api.rstrip('/')}/repos/{repo}/commits/{head}"
+          request = urllib.request.Request(url, headers={
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+              "User-Agent": "enois-deploy-notes",
+          })
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  data = json.load(response)
+          except (OSError, ValueError) as exc:
+              print(f"falha ao consultar o commit {head}: {exc}", file=sys.stderr)
+              sys.exit(2)
+          parents = data.get("parents") if isinstance(data, dict) else None
+          if not isinstance(parents, list) or not parents or not isinstance(parents[0], dict):
+              print("commit sem pai", file=sys.stderr)
+              sys.exit(3)
+          parent = parents[0].get("sha")
+          if not isinstance(parent, str) or not parent.strip():
+              print("commit sem pai", file=sys.stderr)
+              sys.exit(3)
+          print(parent.strip())
+          PYEOF
+            ); then
+              echo "::warning::Estreia: nenhum deploy publicado antes e nao foi possivel determinar o commit pai de ${HEAD_SHA:0:7}. Nada foi publicado (o painel segue manual)."
+              exit 0
+            fi
+            echo "==> Estreia: nenhum deploy publicado antes; base inicial = ${ULTIMO:0:7} (commit pai de ${HEAD_SHA:0:7})"
+          fi
+
           if [ "${ULTIMO}" = "${HEAD_SHA}" ]; then
             echo "==> Este SHA ja e a ultima versao publicada: nada a fazer."
             exit 0
@@ -1794,25 +1872,35 @@ jobs:
 
           # 2) Itens: um por commit feat/fix entre as duas versoes. A API de comparacao evita
           # clonar o repositorio no runner self-hosted (este job nao faz checkout).
-          python3 - "$ULTIMO" "$HEAD_SHA" <<'PYEOF' > /tmp/novidades-items.json
-          import json, os, sys, urllib.request
+          if ! python3 - "${GITHUB_API}" "${REPO}" "${ULTIMO}" "${HEAD_SHA}" "${GITHUB_TOKEN}" "${WORK}/items.json" <<'PYEOF'
+          import json, sys, urllib.request
 
-          base, head = sys.argv[1], sys.argv[2]
-          url = f"https://api.github.com/repos/{os.environ['REPO']}/compare/{base}...{head}"
+          api, repo, base, head, token, out_path = sys.argv[1:7]
+          url = f"{api.rstrip('/')}/repos/{repo}/compare/{base}...{head}"
           request = urllib.request.Request(url, headers={
               "Accept": "application/vnd.github+json",
-              "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              "Authorization": f"Bearer {token}",
               "User-Agent": "enois-deploy-notes",
           })
-          with urllib.request.urlopen(request, timeout=20) as response:
-              data = json.load(response)
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  data = json.load(response)
+          except (OSError, ValueError) as exc:
+              print(f"falha ao comparar {base}...{head}: {exc}", file=sys.stderr)
+              sys.exit(2)
+          if not isinstance(data, dict) or not isinstance(data.get("commits"), list):
+              print("resposta da comparacao sem lista de commits", file=sys.stderr)
+              sys.exit(2)
 
           items = []
           # O repo usa Conventional Commits com escopo opcional ("feat(calendar): ..."), entao o
           # tipo e lido ate o primeiro ":" e o escopo sai do titulo. Merge e commit de chore nao
           # viram novidade: o popup e para o que a pessoa percebe no app.
           for commit in data.get("commits", []):
-              subject = commit["commit"]["message"].splitlines()[0].strip()
+              message = commit.get("commit", {}).get("message") if isinstance(commit, dict) else None
+              if not isinstance(message, str) or not message.strip():
+                  continue
+              subject = message.splitlines()[0].strip()
               tipo, _, resto = subject.partition(":")
               tipo = tipo.strip().lower()
               label = resto.strip()
@@ -1836,10 +1924,15 @@ jobs:
               if len(items) == 8:
                   break
 
-          print(json.dumps({"commitSha": head, "items": items}))
+          with open(out_path, "w", encoding="utf-8") as out:
+              json.dump({"commitSha": head, "items": items}, out)
           PYEOF
+          then
+            echo "::warning::Nao foi possivel montar o changelog de ${ULTIMO:0:7}..${HEAD_SHA:0:7} pela API do GitHub. Nada foi publicado automaticamente."
+            exit 0
+          fi
 
-          N_ITENS=$(python3 -c 'import json; print(len(json.load(open("/tmp/novidades-items.json"))["items"]))')
+          N_ITENS=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["items"]))' "${WORK}/items.json")
           if [ "${N_ITENS}" -eq 0 ]; then
             echo "==> Nenhum commit feat/fix no intervalo: nada de novo para o popup (o que esta no ar permanece)."
             exit 0
@@ -1847,15 +1940,19 @@ jobs:
           echo "==> Publicando ${N_ITENS} novidade(s)"
 
           # 3) Publica. 409 = este deploy ja publicou (reexecucao): nao e erro.
-          HTTP=$(curl -sS -o /tmp/novidades-resp.json -w '%{http_code}' --max-time 15 \
+          HTTP=$(curl -sS -o "${WORK}/resp.json" -w '%{http_code}' --max-time 15 \
             -X POST "${API_BASE}/internal/novidades-deploy" \
+            -H "X-Client-Origin: ${ORIGIN}" \
             -H "X-Deploy-Token: ${DEPLOY_TOKEN}" \
             -H "Content-Type: application/json" \
-            --data @/tmp/novidades-items.json 2>/dev/null || echo 000)
+            --data @"${WORK}/items.json" 2>/dev/null || true)
+          HTTP=${HTTP:-000}
           case "${HTTP}" in
-            200) echo "==> Novidades publicadas: $(cat /tmp/novidades-resp.json)" ;;
+            200) echo "==> Novidades publicadas: $(cat "${WORK}/resp.json")" ;;
             409) echo "==> Este deploy ja havia publicado as novidades (409): nada reaberto." ;;
             000) echo "::warning::Nao foi possivel falar com a API de producao para publicar as novidades (rede/timeout). Publique a mao no painel se for preciso." ;;
+            401) echo "::warning::A API recusou o token de deploy ao publicar as novidades (HTTP 401). Publique a mao no painel se for preciso." ;;
+            403) echo "::warning::A API recusou a origem da chamada ao publicar as novidades (HTTP 403). Publique a mao no painel se for preciso." ;;
+            503) echo "::warning::A rota interna de novidades esta desligada no backend (HTTP 503). Publique a mao no painel se for preciso." ;;
             *) echo "::warning::Publicacao das novidades recusada (HTTP ${HTTP}). O deploy segue; publique a mao no painel se for preciso." ;;
           esac
-          rm -f /tmp/novidades-items.json /tmp/novidades-resp.json
