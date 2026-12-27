@@ -21,6 +21,20 @@ no `Env` do container; a produção só recebe a chave quando a variável de rep
 `{{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}`). Sem a variável, o container de produção
 sobe com o padrão da imagem (desligada).
 
+### "Novidades" automáticas no deploy de produção
+
+Depois do health check, o job `deploy-prod` de `build-and-push.yml` chama
+`GET /api/internal/novidades-deploy/ultimo` e `POST /api/internal/novidades-deploy` como chamada de
+servidor, com `X-Client-Origin: https://enois.ia.br` (origem do app aceita pelo portão de origem) e
+`X-Deploy-Token` igual ao secret `REDE_RELEASE_NOTES_DEPLOY_TOKEN`. O mesmo valor precisa chegar ao
+container; sem ele a rota responde `503 DEPLOY_PUBLISH_NOT_CONFIGURED` e nada é publicado.
+
+No primeiro deploy em que ainda não há SHA publicado, a base do changelog é o commit pai do SHA que
+subiu (só o que entrou naquele deploy); se o commit não tiver pai, nada é publicado. Commits
+`feat`/`fix` viram itens (até 8); sem nenhum, o popup anterior permanece. Qualquer falha ou recusa
+da API vira `::warning::` explicando o motivo e não derruba o deploy; a publicação manual pelo
+painel continua disponível.
+
 ### Memória do backend
 
 Medido no host em 2026-10-24 (API do Portainer, `/info` e `/stats`):
