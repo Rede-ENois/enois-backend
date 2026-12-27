@@ -249,12 +249,13 @@ public final class SafeHtml {
 	}
 
 	/**
-	 * HTML do blog: o tema do cantinho e o corpo de um post escrito em HTML. Mesma limpeza e mesmo
-	 * teto do resto (um limite so, para todo mundo) — o que muda e so a mensagem de erro, que fala
-	 * de blog em vez de pagina/perfil.
+	 * HTML do blog: o tema do cantinho e o corpo de um post escrito em HTML. Mesma limpeza, mesmo
+	 * teto e mesmos controles interativos da pagina do Kof (controles de formulario e `data-*` do
+	 * autor) — um post de blog e uma pagina inteira do autor, exibida no mesmo quadro isolado. O que
+	 * muda e so a mensagem de erro, que fala de blog em vez de pagina/perfil.
 	 */
 	public static String sanitizeBlogHtml(String raw) {
-		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", false);
+		return sanitize(raw, MAX_BLOG_HTML, "BLOG_HTML_TOO_LONG", "HTML do blog", true);
 	}
 
 	public static String requireBlogHtml(String raw) {
@@ -273,10 +274,11 @@ public final class SafeHtml {
 	 * Limpeza em si, compartilhada entre pagina e bio: allowlist de tags/atributos, protocolos
 	 * restritos, CSS sem import/expression/url remota, e teto aplicado sobre o RESULTADO (que e o
 	 * valor guardado e renderizado). O script Kof e mantido em toda superficie HTML; os controles de
-	 * formulario e os `data-*` do autor, so na pagina.
+	 * formulario e os `data-*` do autor, so na pagina e no post de blog.
 	 *
-	 * @param controlesInterativos quando true (a pagina do Kof interativo), os controles de
-	 *        formulario ficam, os `data-*` do autor voltam e o `type` dos controles e filtrado.
+	 * @param controlesInterativos quando true (a pagina e o post de blog do Kof interativo), os
+	 *        controles de formulario ficam, os `data-*` do autor voltam e o `type` dos controles e
+	 *        filtrado.
 	 */
 	private static String sanitize(String raw, int maxLength, String tooLongCode, String label,
 		boolean controlesInterativos) {
@@ -774,7 +776,7 @@ public final class SafeHtml {
 				"span", "strong", "sub", "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "time",
 				"tr", "track", "u", "ul", "video", "wbr");
 			// Os controles de formulario entram por causa do KofScript INTERATIVO: o `ui` liga ouvintes
-			// em elementos com `data-kof-id` (a pagina do autor), e sem `button`/`form`/`input`/
+			// em elementos com `data-kof-id` (a pagina e o post de blog do autor), e sem `button`/`form`/`input`/
 			// `select`/`textarea`/`label` o quadro nao tinha o que clicar nem o que digitar. Nada disso
 			// executa script; o envio do formulario navega, mas a CSP do quadro o barra (`form-action
 			// 'none'`), e o `action`/`method`/`enctype`/`target`/`formaction`/`form` NAO estao na
@@ -898,7 +900,7 @@ public final class SafeHtml {
 	}
 
 	/**
-	 * A limpeza da pagina do Kof. Depois do corte padrao, os `data-*` do autor voltam na mesma
+	 * A limpeza da pagina e do post de blog do Kof. Depois do corte padrao, os `data-*` do autor voltam na mesma
 	 * posicao: eles sao o canal do quadro interativo (`data-kof-id` no elemento que o script altera,
 	 * `data-kof-grupo` nos grupos de abas/acordeao), e o `Cleaner` do jsoup nao tem curinga para
 	 * atributo. O corte e o mesmo dele — o valor entra so como VALOR DE ATRIBUTO, a arvore nao e
