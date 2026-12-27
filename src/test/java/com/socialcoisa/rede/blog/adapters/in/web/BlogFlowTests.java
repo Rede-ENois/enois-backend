@@ -3,6 +3,7 @@ package com.socialcoisa.rede.blog.adapters.in.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -134,6 +135,45 @@ class BlogFlowTests {
 		mockMvc.perform(get("/blogs/" + slug))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.items").isEmpty());
+	}
+
+	@Test
+	void htmlPostKeepsKofControlsOnPublishAndEdit() throws Exception {
+		var author = auth.authenticate("blog_kof1");
+		saveBlog(author, "Cantinho interativo", null);
+
+		String first = """
+			<button type="button" data-kof-id="mais">+1</button>
+			<span data-kof-id="total">0</span>
+			<script type="text/kof">main() { ui.onClick("mais", () -> {}) }</script>
+			""";
+		MvcResult created = mockMvc.perform(post("/blogs/me/posts")
+				.header("X-Session-Token", author.token())
+				.header("Idempotency-Key", "blog-post-kof-" + author.userId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("title", "Interativo", "body", first,
+					"format", "HTML"))))
+			.andExpect(status().isCreated())
+			.andReturn();
+		JsonNode published = objectMapper.readTree(created.getResponse().getContentAsString());
+		String postId = published.get("id").asText();
+		assertThat(published.get("body").asText())
+			.contains("<button").contains("data-kof-id=\"mais\"").contains("type=\"button\"")
+			.contains("+1</button>").contains("data-kof-id=\"total\"").contains("<script type=\"text/kof\">");
+
+		String edited = first.replace("+1", "+2");
+		MvcResult updated = mockMvc.perform(patch("/blogs/me/posts/" + postId)
+				.header("X-Session-Token", author.token())
+				.header("Idempotency-Key", "blog-edit-kof-" + author.userId())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("title", "Interativo", "body", edited,
+					"format", "HTML"))))
+			.andExpect(status().isOk())
+			.andReturn();
+		JsonNode editedPost = objectMapper.readTree(updated.getResponse().getContentAsString());
+		assertThat(editedPost.get("body").asText())
+			.contains("<button").contains("data-kof-id=\"mais\"").contains("type=\"button\"")
+			.contains("+2</button>").contains("data-kof-id=\"total\"").contains("<script type=\"text/kof\">");
 	}
 
 	@Test
