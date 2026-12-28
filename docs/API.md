@@ -922,6 +922,37 @@ perfil (os dois ou nenhum, UF válida, `""` nos dois limpa no PATCH, ausentes ma
 
 ---
 
+## Projetos da comunidade
+
+| Método | Rota | Descrição | Autenticação |
+|---|---|---|---|
+| GET | `/api/community-projects` | Catálogo público (`query`, `order`, `limit`, `cursor`) | Não (sessão marca `owned`) |
+| GET | `/api/community-projects/featured` | Projeto `PUBLISHED` sorteado; `204` sem elegíveis | Não (sessão marca `owned`) |
+| GET | `/api/community-projects/{username}` | Projetos publicados do criador | Não (sessão marca `owned`) |
+| GET | `/api/community-projects/{username}/{projectSlug}` | Detalhe público (dono também vê o próprio não publicado) | Não (sessão marca `owned`) |
+| GET | `/api/me/community-projects` | Meus projetos em qualquer status | Sim |
+| POST | `/api/community-projects` | Enviar projeto para moderação | Sim |
+| PATCH | `/api/community-projects/{projectId}` | Editar projeto próprio | Sim (dono) |
+| DELETE | `/api/community-projects/{projectId}` | Excluir projeto próprio definitivamente | Sim (dono) |
+| POST | `/api/community-projects/{projectId}/resubmit` | Reenviar projeto recusado | Sim (dono) |
+
+- O catálogo mostra somente projetos `PUBLISHED`; o `CommunityProjectView` traz `id`, `username`,
+  `slug`, `title`, `description`, `shortDescription`, `cover`, `url`, `repoUrl`, `tags`, `category`,
+  `status`, `reviewNote`, `submittedAt`, `publishedAt` e `owned`.
+- `GET /api/community-projects/featured` sorteia a cada leitura entre os projetos `PUBLISHED` de
+  criadores existentes, com username público e sem banimento ativo. Sem projeto elegível responde
+  `204`. A rota é literal e não colide com `/community-projects/{username}`.
+- `cover` é opcional: quando preenchido precisa ser URL http(s) pública de até 500 caracteres, sem
+  credenciais embutidas nem caracteres de controle (`400 INVALID_URL`); vazio ou nulo limpa a capa.
+  A imagem pode vir do pipeline de mídia com propósito `COVER` (`/api/media/uploads`).
+- `PATCH` não altera o status: editar um projeto `PUBLISHED` mantém `PUBLISHED`, sem nova revisão.
+  `DELETE` apaga o registro (o projeto sai do catálogo, do destaque e responde `404`); terceiros
+  recebem `403 NOT_AUTHORIZED`.
+- Páginas públicas de criador banido ou removido respondem `404`; projeto não publicado responde
+  `404` para quem não é o dono.
+
+---
+
 ## Vagas
 
 | Método | Rota | Descrição | Autenticação |

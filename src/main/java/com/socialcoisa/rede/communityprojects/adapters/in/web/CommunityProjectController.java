@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -60,6 +61,16 @@ class CommunityProjectController {
 		List<CommunityProjectView> items = views(page.items(), viewerId);
 		String next = page.hasMore() ? Integer.toString(offset + size) : null;
 		return new CommunityProjectPageView(items, next);
+	}
+
+	@GetMapping("/community-projects/featured")
+	ResponseEntity<CommunityProjectView> featured(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		String viewerId = viewerIdOrNull(sessionToken);
+		return projects.featured()
+			.map(project -> ResponseEntity.ok(
+				CommunityProjectView.of(project, projects.usernameOf(project.userId()), viewerId)))
+			.orElseGet(() -> ResponseEntity.<CommunityProjectView>noContent().build());
 	}
 
 	@GetMapping("/community-projects/{username}")

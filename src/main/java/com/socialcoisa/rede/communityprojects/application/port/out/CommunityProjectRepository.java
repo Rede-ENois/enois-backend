@@ -23,6 +23,8 @@ public interface CommunityProjectRepository {
 
 	List<CommunityProject> findByStatus(CommunityProjectStatus status, int limit);
 
+	List<CommunityProject> findPublished();
+
 	boolean existsByUserAndSlug(String userId, String slug);
 
 	/** Catálogo publicado com busca e paginação por deslocamento. */
