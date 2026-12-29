@@ -25,4 +25,6 @@ public class DailyWordController {
     }
     @GetMapping("/leaderboard")
     public DailyWordService.Ranking leaderboard() { return games.leaderboard(); }
+    @GetMapping("/categories")
+    public DailyWordService.WordCatalog categories() { return games.catalog(); }
 }

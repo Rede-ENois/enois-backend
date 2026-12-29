@@ -54,6 +54,7 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/games/tokens/validate",
 		// GitHub não tem sessão no app: a autenticação é o HMAC X-Hub-Signature-256 do webhook.
 		"/webhooks/github",
+		"/webhooks/edraw/payments",
 		// Didit idem: sem sessão, autenticação por HMAC X-Signature sobre o corpo cru. O webhook
 		// não aprova ninguém — só sinaliza para o backend reler o desfecho no provedor.
 		"/webhooks/didit",
