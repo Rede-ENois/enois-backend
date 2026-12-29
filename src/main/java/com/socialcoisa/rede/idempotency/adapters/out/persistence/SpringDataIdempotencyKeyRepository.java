@@ -20,7 +20,8 @@ public interface SpringDataIdempotencyKeyRepository extends JpaRepository<Idempo
 	List<Long> findIdsByExpiresAtBefore(@Param("cutoff") Instant cutoff, Pageable pageable);
 
 	@Modifying
-	int deleteByIdIn(List<Long> ids);
+	@Query("delete from IdempotencyKeyEntity k where k.id in :ids")
+	int deleteByIdIn(@Param("ids") List<Long> ids);
 
 	/** Quantas chaves expiradas ainda estao na tabela (diagnostico e teste). */
 	long countByExpiresAtBefore(Instant cutoff);
