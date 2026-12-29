@@ -8,17 +8,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.TaskScheduler;
 
 /**
- * O executor do pool de manutenção, separado do agendador dos jobs.
+ * Os três agendadores por criticidade (entrega, moderação e manutenção).
  *
- * <p>Hoje todos os {@code @Scheduled} dividem um pool só ({@code spring.task.scheduling.pool.size}).
- * A divisão por criticidade é a etapa seguinte e está registrada em {@code docs/PERFORMANCE.md}: o
- * critério (entrega, moderação, manutenção) e a classificação da tarefa pronta já existem
- * ({@link PoolDeAgendamento}, {@link ClassificacaoDeAgendamento}); nenhum job muda de thread nesta
- * entrega.</p>
- *
- * <p>O bean existe desde já para a etapa seguinte ter onde receber os jobs de manutenção sem
- * inventar executor no meio dela. Ele nasce com o mesmo tamanho e o mesmo desligamento do
- * {@code taskScheduler} do Boot; o prefixo da thread diz que o job é de manutenção.</p>
+ * <p>Cada pool nasce com {@code spring.task.scheduling.pool.size} threads e prefixo próprio; os
+ * {@code @Scheduled} declaram o bean do seu pool pelo nome ({@link PoolDeAgendamento}). A
+ * classificação e o catálogo ficam em {@link ClassificacaoDeAgendamento} e
+ * {@link PoolDeAgendamento}.</p>
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "spring.task.scheduling.enabled", havingValue = "true", matchIfMissing = true)
