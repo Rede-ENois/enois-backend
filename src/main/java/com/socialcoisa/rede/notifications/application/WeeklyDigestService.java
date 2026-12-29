@@ -106,7 +106,7 @@ public class WeeklyDigestService {
 			: frontendUrl;
 	}
 
-	@Scheduled(cron = "${rede.digest.cron:0 0 9 * * MON}", zone = "${rede.digest.zone:America/Sao_Paulo}")
+	@Scheduled(cron = "${rede.digest.cron:0 0 9 * * MON}", zone = "${rede.digest.zone:America/Sao_Paulo}", scheduler = "agendadorManutencao")
 	void scheduledRun() {
 		if (!enabled) {
 			return;

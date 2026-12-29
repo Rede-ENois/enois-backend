@@ -33,7 +33,7 @@ class MediaDeletionWorker {
 		this.transaction = new TransactionTemplate(transactionManager);
 	}
 
-	@Scheduled(fixedDelayString = "${rede.media.deletion-worker-delay-ms:5000}")
+	@Scheduled(fixedDelayString = "${rede.media.deletion-worker-delay-ms:5000}", scheduler = "agendadorManutencao")
 	void processPendingJobs() {
 		List<MediaDeletionJob> jobs = jobRepository.findPending(clock.instant(), 50);
 		for (MediaDeletionJob job : jobs) {

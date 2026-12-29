@@ -72,7 +72,7 @@ public class TermometroWorker {
 		this.clock = clock;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.termometro.corte-delay-ms:300000}")
+	@Scheduled(fixedDelayString = "${rede.termometro.corte-delay-ms:300000}", scheduler = "agendadorManutencao")
 	public void cortar() {
 		try {
 			corte();

@@ -234,7 +234,7 @@ public class MarketplaceService {
 	 * Auto-liberação: compras HELD sem decisão passada a janela liberam para o vendedor
 	 * (o criador não fica esperando para sempre). Roda por hora.
 	 */
-	@Scheduled(fixedDelay = 3_600_000, initialDelay = 600_000)
+	@Scheduled(fixedDelay = 3_600_000, initialDelay = 600_000, scheduler = "agendadorManutencao")
 	public void releaseExpired() {
 		Instant now = clock.instant();
 		for (MarketplacePurchase purchase : listings.findHeldOlderThan(50)) {

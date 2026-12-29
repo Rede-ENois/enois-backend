@@ -46,7 +46,8 @@ public class LinkSafetySweepWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.links.initial-delay-ms:60000}",
-			fixedDelayString = "${rede.moderation.links.interval-ms:300000}")
+			fixedDelayString = "${rede.moderation.links.interval-ms:300000}",
+			scheduler = "agendadorModeracao")
 	public int sweep() {
 		if (!linkSafety.enabled()) {
 			return 0;

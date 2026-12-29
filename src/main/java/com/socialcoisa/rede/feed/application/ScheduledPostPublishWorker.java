@@ -17,7 +17,7 @@ class ScheduledPostPublishWorker {
 		this.service = service;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.feed.schedule-delay-ms:30000}")
+	@Scheduled(fixedDelayString = "${rede.feed.schedule-delay-ms:30000}", scheduler = "agendadorEntrega")
 	void publishDue() {
 		try {
 			int published = service.publishDue();

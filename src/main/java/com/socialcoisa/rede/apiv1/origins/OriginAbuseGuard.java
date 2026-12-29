@@ -81,7 +81,7 @@ class OriginAbuseGuard {
 	}
 
 	/** Devolve à allowlist as origens cujo bloqueio temporário venceu. */
-	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000, scheduler = "agendadorManutencao")
 	void releaseExpired() {
 		try {
 			origins.releaseExpired();
@@ -92,7 +92,7 @@ class OriginAbuseGuard {
 	}
 
 	/** Evita que origens com poucas falhas fiquem na memória para sempre. */
-	@Scheduled(fixedDelay = 600_000, initialDelay = 600_000)
+	@Scheduled(fixedDelay = 600_000, initialDelay = 600_000, scheduler = "agendadorManutencao")
 	void cleanup() {
 		long now = System.currentTimeMillis();
 		failures.entrySet().removeIf(entry -> {

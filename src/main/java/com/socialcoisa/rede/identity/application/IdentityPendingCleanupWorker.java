@@ -48,7 +48,8 @@ public class IdentityPendingCleanupWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.identity.pending-cleanup-initial-delay-ms:60000}",
-			fixedDelayString = "${rede.identity.pending-cleanup-interval-ms:3600000}")
+			fixedDelayString = "${rede.identity.pending-cleanup-interval-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

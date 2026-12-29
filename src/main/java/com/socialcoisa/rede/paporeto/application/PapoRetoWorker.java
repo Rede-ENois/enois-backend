@@ -103,7 +103,7 @@ public class PapoRetoWorker {
 		this.pesoCrescimento = pesoCrescimento;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.paporeto.corte-delay-ms:300000}")
+	@Scheduled(fixedDelayString = "${rede.paporeto.corte-delay-ms:300000}", scheduler = "agendadorManutencao")
 	public void cortar() {
 		try {
 			corte();

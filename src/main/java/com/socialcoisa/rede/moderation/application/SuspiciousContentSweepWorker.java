@@ -71,7 +71,8 @@ public class SuspiciousContentSweepWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.content-sweep.initial-delay-ms:20000}",
-			fixedDelayString = "${rede.moderation.content-sweep.interval-ms:120000}")
+			fixedDelayString = "${rede.moderation.content-sweep.interval-ms:120000}",
+			scheduler = "agendadorModeracao")
 	public void run() {
 		if (!config.enabled()) {
 			return;

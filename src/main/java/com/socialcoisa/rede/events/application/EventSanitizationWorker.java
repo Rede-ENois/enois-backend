@@ -23,7 +23,7 @@ class EventSanitizationWorker {
 		this.eventService = eventService;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.events.sanitize-delay-ms:3600000}")
+	@Scheduled(fixedDelayString = "${rede.events.sanitize-delay-ms:3600000}", scheduler = "agendadorModeracao")
 	void sanitize() {
 		try {
 			EventService.SanitizationResult result = eventService.sanitizeExpired();

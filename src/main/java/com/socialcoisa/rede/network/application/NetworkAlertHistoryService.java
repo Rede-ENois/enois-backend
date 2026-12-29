@@ -75,7 +75,8 @@ public class NetworkAlertHistoryService {
 
 	/** Desligável por propriedade para a suíte não depender de tempo. */
 	@Scheduled(initialDelayString = "${rede.network.alert-history.initial-delay-ms:90000}",
-			fixedDelayString = "${rede.network.alert-history.delay-ms:60000}")
+			fixedDelayString = "${rede.network.alert-history.delay-ms:60000}",
+			scheduler = "agendadorManutencao")
 	void sweep() {
 		if (!sweepEnabled) {
 			return;

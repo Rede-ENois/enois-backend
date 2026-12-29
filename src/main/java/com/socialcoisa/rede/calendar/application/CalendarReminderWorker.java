@@ -23,7 +23,7 @@ class CalendarReminderWorker {
 		this.service = service;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.calendar.reminder-delay-ms:30000}")
+	@Scheduled(fixedDelayString = "${rede.calendar.reminder-delay-ms:30000}", scheduler = "agendadorEntrega")
 	void deliverDue() {
 		try {
 			int sent = service.deliverDue();

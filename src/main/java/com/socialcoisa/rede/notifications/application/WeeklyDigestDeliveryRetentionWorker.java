@@ -63,7 +63,8 @@ public class WeeklyDigestDeliveryRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.digest.retention.initial-delay-ms:600000}",
-			fixedDelayString = "${rede.digest.retention.interval-ms:21600000}")
+			fixedDelayString = "${rede.digest.retention.interval-ms:21600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

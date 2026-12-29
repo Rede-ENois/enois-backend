@@ -4,13 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.config.FixedDelayTask;
 import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
  * O catálogo dos {@code @Scheduled} continua completo depois da configuração de pool.
@@ -33,11 +36,20 @@ class ScheduledPoolsTests {
 	@Autowired
 	private java.util.List<ScheduledTaskHolder> holders;
 
-	// Por nome: o executor de manutenção divide o tipo ThreadPoolTaskScheduler com o agendador do
-	// Boot, e é justamente a convivência dos dois que se prova aqui.
 	@Autowired
-	@Qualifier("agendadorManutencao")
-	private ThreadPoolTaskScheduler agendadorManutencao;
+	private LogDaClassificacao classificacao;
+
+	@Autowired
+	@Qualifier(PoolDeAgendamento.AGENDADOR_ENTREGA)
+	private TaskScheduler agendadorEntrega;
+
+	@Autowired
+	@Qualifier(PoolDeAgendamento.AGENDADOR_MODERACAO)
+	private TaskScheduler agendadorModeracao;
+
+	@Autowired
+	@Qualifier(PoolDeAgendamento.AGENDADOR_MANUTENCAO)
+	private TaskScheduler agendadorManutencao;
 
 	@Test
 	void as_72_tarefas_do_contexto_continuam_registradas() {
@@ -78,13 +90,31 @@ class ScheduledPoolsTests {
 	}
 
 	@Test
-	void o_executor_de_manutencao_sobe_separado_com_a_thread_do_pool() {
-		// O prefixo vem de spring.task.scheduling.thread-name-prefix (pode ser trocado por ambiente);
-		// o que não muda é a thread terminar dizendo o pool.
-		assertThat(agendadorManutencao.getThreadNamePrefix()).endsWith("manutencao-");
-		String thread = agendadorManutencao.getScheduledThreadPoolExecutor().getThreadFactory().newThread(() -> {
-		}).getName();
-		assertThat(thread).contains("manutencao-");
+	void cada_tarefa_registrada_declara_o_pool_que_o_catalogo_espera() {
+		Map<String, Integer> porPool = new HashMap<>();
+		int total = 0;
+		for (ScheduledTaskHolder holder : holders) {
+			for (var tarefa : holder.getScheduledTasks()) {
+				String classe = ClassificacaoDeAgendamento.classeNoNome(String.valueOf(tarefa.getTask())).orElseThrow();
+				String esperado = PoolDeAgendamento.poolDaClasseDeJob(corte(classe));
+				assertThat(ClassificacaoDeAgendamento.poolDeclarado(tarefa))
+					.as("%s deveria declarar scheduler = %s", classe, PoolDeAgendamento.nomeDoAgendador(esperado))
+					.contains(esperado);
+				porPool.merge(esperado, 1, Integer::sum);
+				total++;
+			}
+		}
+		assertThat(total).isGreaterThanOrEqualTo(76 - LogDaClassificacao.CLASSE_DESLIGADA);
+		assertThat(porPool.getOrDefault(PoolDeAgendamento.ENTREGA, 0)).isGreaterThanOrEqualTo(5);
+		assertThat(porPool.getOrDefault(PoolDeAgendamento.MODERACAO, 0)).isGreaterThanOrEqualTo(5);
+		assertThat(porPool.getOrDefault(PoolDeAgendamento.MANUTENCAO, 0)).isGreaterThan(0);
+		assertThat(classificacao.contar()).as("log de boot bate com o contexto").isEqualTo(porPool);
+	}
+
+	@Test
+	void os_tres_agendadores_de_teste_sao_beans_distintos() {
+		assertThat(agendadorEntrega).isNotNull().isNotSameAs(agendadorModeracao).isNotSameAs(agendadorManutencao);
+		assertThat(agendadorModeracao).isNotSameAs(agendadorManutencao);
 	}
 
 	private static String corte(String classe) {

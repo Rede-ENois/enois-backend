@@ -49,7 +49,8 @@ public class NodeHealthWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.network.balancing.recovery.initial-delay-ms:60000}",
-			fixedDelayString = "${rede.network.balancing.recovery.delay-ms:60000}")
+			fixedDelayString = "${rede.network.balancing.recovery.delay-ms:60000}",
+			scheduler = "agendadorManutencao")
 	void sweep() {
 		if (!enabled) {
 			return;

@@ -42,7 +42,8 @@ public class ContentReconcileWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.network.content.reconcile.initial-delay-ms:120000}",
-			fixedDelayString = "${rede.network.content.reconcile.delay-ms:300000}")
+			fixedDelayString = "${rede.network.content.reconcile.delay-ms:300000}",
+			scheduler = "agendadorManutencao")
 	void sweep() {
 		if (!enabled) {
 			return;

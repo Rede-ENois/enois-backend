@@ -56,7 +56,7 @@ public class ModerationLearningService {
 			signals, report.preTriageScore(), clock.instant()));
 	}
 
-	@Scheduled(fixedDelay = 600_000, initialDelay = 60_000)
+	@Scheduled(fixedDelay = 600_000, initialDelay = 60_000, scheduler = "agendadorModeracao")
 	@Transactional
 	public void learnWeights() {
 		List<ModerationLearningRepository.Feedback> feedback = repository.recent(SAMPLE_WINDOW);

@@ -36,7 +36,7 @@ class SessionTokenHashMigration implements ApplicationRunner {
 	}
 
 	/** Cobre sessões cruas criadas por um pod antigo durante o rolling update. */
-	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000, scheduler = "agendadorManutencao")
 	@Transactional
 	public void rehashNewLegacyRows() {
 		rehashLegacyRows();

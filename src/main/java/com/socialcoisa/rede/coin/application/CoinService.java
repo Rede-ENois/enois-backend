@@ -887,7 +887,7 @@ public class CoinService {
 	 * somando os lançamentos e compara com o snapshot. Divergência LOGA ALERTA (nada de
 	 * auto-correção silenciosa: a investigação vem primeiro). Roda de madrugada.
 	 */
-	@Scheduled(cron = "0 17 4 * * *")
+	@Scheduled(cron = "0 17 4 * * *", scheduler = "agendadorManutencao")
 	@Transactional(readOnly = true)
 	public void reconcile() {
 		// Um SUM agrupado reconstrói o ledger INTEIRO em uma consulta; o laço antigo dava uma

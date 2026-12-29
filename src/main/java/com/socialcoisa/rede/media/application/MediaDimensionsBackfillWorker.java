@@ -30,7 +30,8 @@ class MediaDimensionsBackfillWorker {
 
 	// ponytail: the batch query scans media_assets for `width is null`; add an index if the table grows large.
 	@Scheduled(fixedDelayString = "${rede.media.dimensions.backfill.delay-ms:60000}",
-		initialDelayString = "${rede.media.dimensions.backfill.initial-delay-ms:90000}")
+		initialDelayString = "${rede.media.dimensions.backfill.initial-delay-ms:90000}",
+			scheduler = "agendadorManutencao")
 	void run() {
 		try {
 			int filled = service.backfill(batchSize);

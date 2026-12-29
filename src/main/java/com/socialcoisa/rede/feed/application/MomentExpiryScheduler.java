@@ -29,7 +29,7 @@ public class MomentExpiryScheduler {
 		this.clock = clock;
 	}
 
-	@Scheduled(fixedDelay = 300_000, initialDelay = 120_000)
+	@Scheduled(fixedDelay = 300_000, initialDelay = 120_000, scheduler = "agendadorEntrega")
 	public void expireDueMoments() {
 		Instant now = clock.instant();
 		for (var post : posts.findExpiredEphemeral(now, LOTE)) {

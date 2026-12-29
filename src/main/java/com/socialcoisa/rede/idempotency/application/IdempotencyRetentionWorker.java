@@ -56,7 +56,8 @@ public class IdempotencyRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.idempotency.retention.initial-delay-ms:300000}",
-			fixedDelayString = "${rede.idempotency.retention.interval-ms:1800000}")
+			fixedDelayString = "${rede.idempotency.retention.interval-ms:1800000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

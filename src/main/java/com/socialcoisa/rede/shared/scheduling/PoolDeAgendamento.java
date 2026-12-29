@@ -2,6 +2,7 @@ package com.socialcoisa.rede.shared.scheduling;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * O critério de divisão dos {@code @Scheduled} por pool, num lugar só.
@@ -34,6 +35,15 @@ public final class PoolDeAgendamento {
 
 	/** O que o usuário percebe em segundos (mensagem, push, chamada, agenda). */
 	public static final String ENTREGA = "entrega";
+
+	/** Nome do bean do pool de entrega, usado em {@code @Scheduled(scheduler = ...)}. */
+	public static final String AGENDADOR_ENTREGA = "agendadorEntrega";
+
+	/** Nome do bean do pool de moderação. */
+	public static final String AGENDADOR_MODERACAO = "agendadorModeracao";
+
+	/** Nome do bean do pool de manutenção. */
+	public static final String AGENDADOR_MANUTENCAO = "agendadorManutencao";
 
 	/** O que protege a comunidade (denúncia, conteúdo, sanção). */
 	public static final String MODERACAO = "moderacao";
@@ -123,5 +133,28 @@ public final class PoolDeAgendamento {
 	/** Os três pools, na ordem de leitura do documento. */
 	public static List<String> pools() {
 		return List.of(ENTREGA, MODERACAO, MANUTENCAO);
+	}
+
+	/** O nome do bean do agendador de um pool, como declarado em {@code @Scheduled}. */
+	public static String nomeDoAgendador(String pool) {
+		return switch (pool) {
+			case ENTREGA -> AGENDADOR_ENTREGA;
+			case MODERACAO -> AGENDADOR_MODERACAO;
+			case MANUTENCAO -> AGENDADOR_MANUTENCAO;
+			default -> throw new IllegalArgumentException("pool de agendamento desconhecido: " + pool);
+		};
+	}
+
+	/** O pool declarado por um nome de bean de agendador; vazio se não for um dos três. */
+	public static Optional<String> poolDoAgendador(String nomeDoBean) {
+		if (nomeDoBean == null) {
+			return Optional.empty();
+		}
+		for (String pool : pools()) {
+			if (nomeDoAgendador(pool).equals(nomeDoBean)) {
+				return Optional.of(pool);
+			}
+		}
+		return Optional.empty();
 	}
 }

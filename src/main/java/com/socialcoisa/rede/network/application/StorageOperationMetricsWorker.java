@@ -32,7 +32,7 @@ class StorageOperationMetricsWorker {
 		this.enabled = enabled;
 	}
 
-	@Scheduled(cron = "${rede.storage.metrics.retention.cron:0 40 4 * * *}")
+	@Scheduled(cron = "${rede.storage.metrics.retention.cron:0 40 4 * * *}", scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

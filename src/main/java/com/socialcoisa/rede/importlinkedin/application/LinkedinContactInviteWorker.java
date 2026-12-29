@@ -33,7 +33,8 @@ class LinkedinContactInviteWorker {
 	}
 
 	@Scheduled(fixedDelayString = "${rede.linkedin.contact-invites.worker-delay-ms:900000}",
-		initialDelayString = "${rede.linkedin.contact-invites.worker-initial-delay-ms:120000}")
+		initialDelayString = "${rede.linkedin.contact-invites.worker-initial-delay-ms:120000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;
