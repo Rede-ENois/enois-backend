@@ -71,6 +71,12 @@ class AutomatedWritePathsTests {
 		"/calls/*/gateway/entry/*",
 		"/mentoring/*/gateway/entry/*",
 		"/internal/novidades-deploy",
+		// Nó BROWSER (V409): desafio, renovação por prova de posse e heartbeat por credencial bearer
+		// curta são conferidos no BrowserNodeService; o runtime pode estar sem sessão restaurada.
+		// Registro, limites e revogação continuam exigindo sessão do dono (não entram aqui).
+		"/network/browser-nodes/challenge",
+		"/network/browser-nodes/me/credential",
+		"/network/browser-nodes/me/heartbeat",
 		// Nó da rede cooperativa não tem sessão: o enroll usa o token de provisionamento e o
 		// heartbeat a API key do nó, ambos conferidos no controller (fase 1 da rede distribuída).
 		"/network/nodes/enroll",

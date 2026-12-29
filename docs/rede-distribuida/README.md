@@ -10,6 +10,13 @@ arquitetura distribuída com Control Plane, Data Plane e Node Runtime.
 **Fase 0 — em andamento.** Nada vai para `qa` até o plano estar completo (fases 0–6 entregues e
 testadas). O trabalho vive na branch de longa duração `feat/rede-distribuida`, criada de `origin/qa`.
 
+**Rede cooperativa com navegadores — Etapa B entregue.** A auditoria e a primeira etapa funcional
+(contratos + identidade criptográfica Browser Node, backend e frontend) estão em
+[23 — Rede cooperativa híbrida com navegadores](23-rede-cooperativa-navegadores.md): `NodeKind`
+separado de `NodeProfile`, chave ECDSA P-256 não exportável, desafio de uso único, credencial curta
+rotativa, revogação e a seção **Rede cooperativa** nas configurações. Nada de P2P, execução ou
+storage cooperativo existe ainda; o plano A–I está no doc 23.
+
 ## Documentos
 
 | # | Documento | O que responde |
@@ -35,6 +42,7 @@ testadas). O trabalho vive na branch de longa duração `feat/rede-distribuida`,
 | 19 | [Segurança do Storage: mTLS e cifra em repouso](19-seguranca-storage-mtls-e-repouso.md) | Brief §10: teto de credencial errada por nó e por Access Key (§3.2); certificado X.509 Ed25519 individual por nó, emitido pelo Control Plane a partir de um CSR com autoassinatura conferida (prova de posse da chave), validade de 90 dias, renovação com a API key e revogação consultada no banco (V358); chave privada da CA fora do banco, por configuração; criptografia em repouso do corpo do nó (AES-256-GCM em fluxo, `EncryptedBodyFile`); envelope com chave de dados por objeto na raiz do Control Plane (`EnvelopeBodyCrypto`, DEK embrulhada pela mestra); e o que **não** existe (terminação TLS exigindo certificado de cliente, rota de painel de revogação, rotação automática, CRL/OCSP, mestra em KMS externa, envelope fim-a-fim até o storage node). |
 | 21 | [Nó de reserva: cópia do banco e promoção com backup](21-no-reserva-copia-do-banco.md) | Brief cooperativo §11/§12: cópia do banco do Control Plane nos nós de reserva (V364), iniciada por cópia sob demanda, refresh a cada 6 h e sincronização completa às 03:00 (desligados por padrão), com o nó baixando o dump pela própria API key, conferindo o digest do dump inteiro, retomando por `offset` e confirmando por `POST /network/standby/complete`; promoção `promote-standby` que recusa subir o termo sem cópia `READY` e audita o nó; a **atualização automática do runtime** do nó (`bootstrap.sh --auto-update on`, cron do host — doc 09 §6.1), e o que **não** existe (cópia + binlog, runtime que consome o contrato, validação do dump pelo nó, reserva declarada no painel, cifra da cópia em repouso no nó, retenção de cópias). |
 | 22 | [Escopo do Storage v1 congelado por decisão](22-escopo-s3-congelado.md) | Fecha o encerramento do Storage v1 (ciclos 153/154): os 12 itens do §25, o que a aceitação (`scripts/tests/storage-acceptance.sh`, 18 asserções) mede item a item, a lista FECHADA do que responde `501 NotImplemented` por decisão (tagging, ACL, retention/object-lock, torrent, partNumber avulso, políticas de bucket de provedor, SSE por cliente, condições por data, classes) e o teste que impede a lista de envelhecer (`S3GatewayTests.o_escopo_congelado_responde_501_nomeando_o_subrecurso_e_sem_efeito`). |
+| 23 | [Rede cooperativa híbrida com navegadores](23-rede-cooperativa-navegadores.md) | Auditoria (diagnóstico, inventário reutilizável, lacunas, arquitetura, modelo de ameaças, contratos, plano A–I) e registro da **Etapa B**: `NodeKind` SERVER/BROWSER (V409), identidade ECDSA P-256 não exportável, desafio de uso único, credencial bearer curta rotativa, revogação, limites/capabilities declaradas, runtime de lifecycle sem P2P e tela **Rede cooperativa**; limites e o que ainda não existe (workers, execução, storage, WebRTC, descoberta). |
 
 Decisões arquiteturais ficam em [`docs/adr/`](../adr/).
 
