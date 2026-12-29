@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,9 +25,14 @@ import com.socialcoisa.rede.shared.web.ApiException;
  * <p>O que está travado aqui: o diretório lista navegadores com disponibilidade classificada
  * (ativa/background/offline/revogada) separada da capacidade declarada; o admin pode suspender,
  * retomar e colocar em quarentena; e o endpoint de descoberta devolve só quem está ativo.</p>
+ *
+ * <p>Todos os IDs de teste usam um prefixo único ({@code PREFIX}) para não contaminar o banco H2
+ * compartilhado entre classes de teste (regra do AGENTS.md: nunca afirmar contagem global).</p>
  */
 @SpringBootTest
 class BrowserDirectoryServiceTests {
+
+	private static final String PREFIX = "dir_browser_" + UUID.randomUUID().toString().substring(0, 8) + "_";
 
 	@Autowired
 	private BrowserDirectoryService directory;
@@ -36,8 +42,6 @@ class BrowserDirectoryServiceTests {
 
 	@Autowired
 	private JdbcTemplate jdbc;
-
-	private static final String OWNER = "user_dir_e";
 
 	@BeforeEach
 	void setUp() {
@@ -50,27 +54,29 @@ class BrowserDirectoryServiceTests {
 	}
 
 	private void limpar() {
-		jdbc.update("delete from network_nodes where node_kind = 'BROWSER'");
+		jdbc.update("delete from network_nodes where id like ?", PREFIX + "%");
 	}
 
-	private String inserirBrowser(String id, NodeStatus status, Instant lastSeenAt, String ownerUserId) {
+	private String inserirBrowser(String sufixo, NodeStatus status, Instant lastSeenAt,
+			String ownerUserId) {
+		String id = PREFIX + sufixo;
 		jdbc.update(
 			"insert into network_nodes (id, display_name, owner_user_id, status, node_kind, "
 			+ "profiles, declared_cpu_cores, declared_memory_mb, declared_disk_mb, "
 			+ "declared_bandwidth_mbps, config_version, config_issued_at, created_at, last_seen_at) "
 			+ "values (?, ?, ?, ?, 'BROWSER', '', 0, 0, 0, 0, 1, ?, ?, ?)",
-			id, "Navegador " + id, ownerUserId, status.name(),
+			id, "Navegador " + sufixo, ownerUserId, status.name(),
 			Instant.now().toString(), Instant.now().toString(), lastSeenAt);
 		return id;
 	}
 
 	@Test
 	void listaNavegadoresComDisponibilidadeClassificada() {
-		var ativo = inserirBrowser("nb_ativo", NodeStatus.ACTIVE, Instant.now(), OWNER);
-		var background = inserirBrowser("nb_background", NodeStatus.ACTIVE,
-			Instant.now().minusSeconds(300), OWNER);
-		var suspenso = inserirBrowser("nb_suspenso", NodeStatus.SUSPENDED, Instant.now(), OWNER);
-		var revogado = inserirBrowser("nb_revogado", NodeStatus.REVOKED, Instant.now(), OWNER);
+		var ativo = inserirBrowser("ativo", NodeStatus.ACTIVE, Instant.now(), "dono_a");
+		var background = inserirBrowser("background", NodeStatus.ACTIVE,
+			Instant.now().minusSeconds(300), "dono_b");
+		var suspenso = inserirBrowser("suspenso", NodeStatus.SUSPENDED, Instant.now(), OWNER);
+		var revogado = inserirBrowser("revogado", NodeStatus.REVOKED, Instant.now(), OWNER);
 
 		var lista = directory.list(10);
 
@@ -89,11 +95,11 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void descricaoDevolveSomenteNavegadoresAtivos() {
-		var ativo = inserirBrowser("nb_ativo", NodeStatus.ACTIVE, Instant.now(), OWNER);
-		var background = inserirBrowser("nb_background", NodeStatus.ACTIVE,
-			Instant.now().minusSeconds(300), OWNER);
-		var suspenso = inserirBrowser("nb_suspenso", NodeStatus.SUSPENDED, Instant.now(), OWNER);
-		var outroDono = inserirBrowser("nb_outro", NodeStatus.ACTIVE, Instant.now(), "outro");
+		var ativo = inserirBrowser("ativo", NodeStatus.ACTIVE, Instant.now(), "dono_a");
+		var background = inserirBrowser("background", NodeStatus.ACTIVE,
+			Instant.now().minusSeconds(300), "dono_b");
+		var suspenso = inserirBrowser("suspenso", NodeStatus.SUSPENDED, Instant.now(), OWNER);
+		var outroDono = inserirBrowser("outro", NodeStatus.ACTIVE, Instant.now(), "outro");
 
 		var ativos = directory.discoverable();
 
@@ -105,7 +111,7 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void adminSuspendeERetornaNavegador() {
-		var id = inserirBrowser("nb_susp", NodeStatus.ACTIVE, Instant.now(), OWNER);
+		var id = inserirBrowser("susp", NodeStatus.ACTIVE, Instant.now(), OWNER);
 
 		var resultado = directory.suspend(id, OWNER);
 
@@ -119,7 +125,7 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void adminRetornaNavegadorSuspenso() {
-		var id = inserirBrowser("nb_ret", NodeStatus.SUSPENDED, Instant.now(), OWNER);
+		var id = inserirBrowser("ret", NodeStatus.SUSPENDED, Instant.now(), OWNER);
 
 		var resultado = directory.resume(id, OWNER);
 
@@ -129,7 +135,7 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void adminColocaNavegadorEmQuarentena() {
-		var id = inserirBrowser("nb_quar", NodeStatus.ACTIVE, Instant.now(), OWNER);
+		var id = inserirBrowser("quar", NodeStatus.ACTIVE, Instant.now(), OWNER);
 		var futuro = Instant.now().plusSeconds(3600);
 
 		var resultado = directory.quarantine(id, "anomalia detectada", futuro, OWNER);
@@ -141,7 +147,7 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void naoSuspendeNavegadorRevogado() {
-		var id = inserirBrowser("nb_rev", NodeStatus.REVOKED, Instant.now(), OWNER);
+		var id = inserirBrowser("rev", NodeStatus.REVOKED, Instant.now(), OWNER);
 
 		var ex = assertThrows(ApiException.class, () -> {
 			directory.suspend(id, OWNER);
@@ -152,7 +158,7 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void naoRetornaNavegadorQueNaoEstaSuspenso() {
-		var id = inserirBrowser("nb_ativo", NodeStatus.ACTIVE, Instant.now(), OWNER);
+		var id = inserirBrowser("ativo", NodeStatus.ACTIVE, Instant.now(), OWNER);
 
 		var ex = assertThrows(ApiException.class, () -> {
 			directory.resume(id, OWNER);
@@ -163,9 +169,9 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void paginaRespeitaTeto() {
-		inserirBrowser("nb_1", NodeStatus.ACTIVE, Instant.now(), OWNER);
-		inserirBrowser("nb_2", NodeStatus.ACTIVE, Instant.now(), OWNER);
-		inserirBrowser("nb_3", NodeStatus.ACTIVE, Instant.now(), OWNER);
+		inserirBrowser("1", NodeStatus.ACTIVE, Instant.now(), OWNER);
+		inserirBrowser("2", NodeStatus.ACTIVE, Instant.now(), OWNER);
+		inserirBrowser("3", NodeStatus.ACTIVE, Instant.now(), OWNER);
 
 		var lista = directory.list(2);
 
@@ -174,7 +180,7 @@ class BrowserDirectoryServiceTests {
 
 	@Test
 	void navegadorDeOutroDonoApareceNaListagemDoAdmin() {
-		var id = inserirBrowser("nb_outro", NodeStatus.ACTIVE, Instant.now(), "outro_dono");
+		var id = inserirBrowser("outro", NodeStatus.ACTIVE, Instant.now(), "outro_dono");
 
 		var lista = directory.list(10);
 
