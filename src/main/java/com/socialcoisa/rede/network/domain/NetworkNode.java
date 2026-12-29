@@ -58,7 +58,27 @@ public record NetworkNode(String id, String displayName, String ownerUserId, Nod
 		Integer observedRunningTasks, Integer observedLatencyMs, Long observedDiskFreeMb, Long observedDiskTotalMb,
 		Double observedDiskIops, Double observedDiskLatencyMs, Long observedContentUsedMb, Long observedBytesInMb,
 		Long observedBytesOutMb, int consecutiveFailures, Instant quarantinedUntil, String quarantineReason,
-		BigDecimal observedTemperatureC, java.util.List<String> executorTaskTypes) {
+		BigDecimal observedTemperatureC, java.util.List<String> executorTaskTypes, NodeKind nodeKind) {
+
+	/**
+	 * O mesmo nó como {@code SERVER} — a forma anterior à V409, preservada para que todo chamador
+	 * existente continue dizendo a verdade sem precisar conhecer o tipo novo.
+	 */
+	public NetworkNode(String id, String displayName, String ownerUserId, NodeStatus status,
+			Set<NodeProfile> profiles, String region, String country, String runtimeVersion, Instant lastSeenAt,
+			int declaredCpuCores, int declaredMemoryMb, int declaredDiskMb, int declaredBandwidthMbps,
+			Double observedCpuPercent, Integer observedMemoryMb, Integer observedMemoryAvailableMb,
+			Integer observedRunningTasks, Integer observedLatencyMs, Long observedDiskFreeMb, Long observedDiskTotalMb,
+			Double observedDiskIops, Double observedDiskLatencyMs, Long observedContentUsedMb, Long observedBytesInMb,
+			Long observedBytesOutMb, int consecutiveFailures, Instant quarantinedUntil, String quarantineReason,
+			BigDecimal observedTemperatureC, java.util.List<String> executorTaskTypes) {
+		this(id, displayName, ownerUserId, status, profiles, region, country, runtimeVersion, lastSeenAt,
+			declaredCpuCores, declaredMemoryMb, declaredDiskMb, declaredBandwidthMbps, observedCpuPercent,
+			observedMemoryMb, observedMemoryAvailableMb, observedRunningTasks, observedLatencyMs, observedDiskFreeMb,
+			observedDiskTotalMb, observedDiskIops, observedDiskLatencyMs, observedContentUsedMb, observedBytesInMb,
+			observedBytesOutMb, consecutiveFailures, quarantinedUntil, quarantineReason, observedTemperatureC,
+			executorTaskTypes, NodeKind.SERVER);
+	}
 
 	/**
 	 * O mesmo nó sem a declaração de capacidade do executor (runtime anterior à V390). Nulo é "não
@@ -231,10 +251,20 @@ public record NetworkNode(String id, String displayName, String ownerUserId, Nod
 			throw new IllegalArgumentException("Node status nulo.");
 		}
 		profiles = profiles == null ? Set.of() : Set.copyOf(profiles);
+		nodeKind = nodeKind == null ? NodeKind.SERVER : nodeKind;
 	}
 
+	/**
+	 * Só nó servidor opera tarefa de servidor. O navegador é oportunístico e tem política própria:
+	 * mesmo que um perfil fosse atribuído por engano, {@link NodeKind#BROWSER} não vira executor
+	 * de tarefa de servidor.
+	 */
 	public boolean canOperate() {
-		return status.canOperate() && !profiles.isEmpty();
+		return nodeKind == NodeKind.SERVER && status.canOperate() && !profiles.isEmpty();
+	}
+
+	public boolean isBrowser() {
+		return nodeKind == NodeKind.BROWSER;
 	}
 
 	/**
@@ -329,7 +359,7 @@ public record NetworkNode(String id, String displayName, String ownerUserId, Nod
 
 	/** Pode receber tarefa deste tipo e desta classe de dado? */
 	public boolean accepts(TaskType type, DataClass dataClass) {
-		if (!canOperate() || !type.allowedFor(profiles)) {
+		if (nodeKind != NodeKind.SERVER || !canOperate() || !type.allowedFor(profiles)) {
 			return false;
 		}
 		// Dado que não pode sair da infraestrutura autorizada só vai para nó próprio.

@@ -74,6 +74,13 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		// conferidos no controller — fail-closed como as rotas internas.
 		"/network/nodes/enroll",
 		"/network/nodes/heartbeat",
+		// Nó BROWSER (V409): o runtime pode estar sem sessão restaurada. Desafio é público e só
+		// prova posse (uso único, expira em minutos); a renovação de credencial exige assinatura da
+		// chave do dispositivo e o heartbeat exige a credencial bearer curta — os dois conferidos
+		// no BrowserNodeService, fail-closed. Registro, limites e revogação continuam com sessão.
+		"/network/browser-nodes/challenge",
+		"/network/browser-nodes/me/credential",
+		"/network/browser-nodes/me/heartbeat",
 		// Renovação do certificado mTLS do nó (brief §10): mesmo credencial de nó, e o nó não tem
 		// sessão de navegador. O controller confere X-Node-Id + X-Node-Key antes de assinar.
 		"/network/nodes/me/certificate",

@@ -107,7 +107,7 @@ class NetworkNodePersistenceAdapter implements NetworkNodeRepository {
 
 	@Override
 	public long countByStatus(NodeStatus status) {
-		return repository.countByStatus(status.name());
+		return repository.countServerByStatus(status.name());
 	}
 
 	@Override
