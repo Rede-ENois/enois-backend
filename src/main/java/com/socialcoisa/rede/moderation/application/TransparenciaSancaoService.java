@@ -42,7 +42,7 @@ public class TransparenciaSancaoService {
 
 	private Decisao decisao(UserSanction sancao, boolean pendente) {
 		Prazo prazo = sancao.type() == SanctionType.SUSPENDED
-			? new Prazo("APPEAL", sancao.createdAt().plus(graca).toString()) : new Prazo("NONE", null);
+			? new Prazo("APPEAL", sancao.suspensionDeadline(graca).toString()) : new Prazo("NONE", null);
 
 		return new Decisao(sancao.id(), sancao.userId(), sancao.reportId(), sancao.type().name(),
 			sancao.reason(), sancao.status().name(), sancao.createdAt().toString(),

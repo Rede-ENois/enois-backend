@@ -61,11 +61,13 @@ public class SuspensionExpiryWorker {
 		if (!enabled) {
 			return;
 		}
-		Instant cutoff = clock.instant().minus(grace);
+		Instant now = clock.instant();
 		int converted = 0;
-		List<com.socialcoisa.rede.moderation.domain.UserSanction> expired =
-			suspensions.expiredActive(cutoff, 200);
-		for (var sanction : expired) {
+		List<com.socialcoisa.rede.moderation.domain.UserSanction> candidates = suspensions.activeSuspensions(5000);
+		for (var sanction : candidates) {
+			if (!sanction.suspensionDeadline(grace).isBefore(now)) {
+				continue;
+			}
 			try {
 				if (appeals.existsPendingByUser(sanction.userId())) {
 					continue;
