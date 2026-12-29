@@ -46,6 +46,10 @@ interface SpringDataNetworkNodeJpaRepository extends JpaRepository<NetworkNodeJp
 	@Query("select count(n) from NetworkNodeJpaEntity n where n.status = :status and n.nodeKind = 'SERVER'")
 	long countServerByStatus(@Param("status") String status);
 
+	/** Nós {@code BROWSER} para o painel de moderação, mais novos primeiro. */
+	@Query("select n from NetworkNodeJpaEntity n where n.nodeKind = 'BROWSER' order by n.createdAt desc")
+	List<NetworkNodeJpaEntity> listBrowser(PageRequest page);
+
 	/*
 	 * Toda transição administrativa soma 1 em `configVersion` e carimba `configIssuedAt`. A versão é
 	 * derivada do ciclo de vida dentro do próprio UPDATE: um contador que o chamador incrementasse
