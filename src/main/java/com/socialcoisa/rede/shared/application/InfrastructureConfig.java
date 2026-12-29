@@ -1,7 +1,9 @@
 package com.socialcoisa.rede.shared.application;
 
 import java.time.Clock;
+import java.util.Random;
 import java.util.UUID;
+import java.util.random.RandomGenerator;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -22,6 +24,11 @@ public class InfrastructureConfig {
 	@Bean
 	com.socialcoisa.rede.coin.economy.PlatformClock platformClock(Clock clock) {
 		return new com.socialcoisa.rede.coin.economy.PlatformClock(clock);
+	}
+
+	@Bean
+	RandomGenerator randomGenerator() {
+		return new Random();
 	}
 
 	@Bean

@@ -3,13 +3,20 @@ package com.socialcoisa.rede.communityprojects.application;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import com.socialcoisa.rede.profile.application.port.out.AccountIdentity;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
+import com.socialcoisa.rede.profile.domain.UserProfile;
 import com.socialcoisa.rede.communityprojects.application.port.out.CommunityProjectRepository;
 import com.socialcoisa.rede.communityprojects.domain.CommunityProject;
 import com.socialcoisa.rede.communityprojects.domain.CommunityProjectStatus;
@@ -29,16 +36,19 @@ public class CommunityProjectService {
 	private final UserProfileRepository profiles;
 	private final Clock clock;
 	private final OutboxEventRepository outbox;
+	private final RandomGenerator random;
 
 	private final com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate;
 
 	public CommunityProjectService(CommunityProjectRepository projects, UserProfileRepository profiles,
-			com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate, Clock clock, OutboxEventRepository outbox) {
+			com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGate, Clock clock, OutboxEventRepository outbox,
+			RandomGenerator random) {
 		this.sanctionGate = sanctionGate;
 		this.projects = projects;
 		this.profiles = profiles;
 		this.clock = clock;
 		this.outbox = outbox;
+		this.random = random;
 	}
 
 	@Transactional
@@ -49,7 +59,7 @@ public class CommunityProjectService {
 		}
 		String slug = uniqueSlug(userId, StringUtils.hasText(slugBase) ? slugFrom(slugBase) : slugFrom(title));
 		CommunityProject project = CommunityProject.submit("proj_" + UUID.randomUUID().toString().replace("-", ""), userId, slug,
-			title.trim(), trim(description), trim(shortDescription), trim(cover), safeUrl(url), safeUrl(repoUrl),
+			title.trim(), trim(description), trim(shortDescription), safeCover(cover), safeUrl(url), safeUrl(repoUrl),
 			trim(tags), trim(category), clock.instant());
 		return projects.save(project);
 	}
@@ -75,7 +85,7 @@ public class CommunityProjectService {
 				slug = candidate;
 			}
 		}
-		return projects.save(project.edit(title.trim(), trim(description), trim(shortDescription), trim(cover),
+		return projects.save(project.edit(title.trim(), trim(description), trim(shortDescription), safeCover(cover),
 			safeUrl(url), safeUrl(repoUrl), trim(tags), trim(category), slug, clock.instant()));
 	}
 
@@ -154,6 +164,30 @@ public class CommunityProjectService {
 	}
 
 	@Transactional(readOnly = true)
+	public Optional<CommunityProject> featured() {
+		List<CommunityProject> published = projects.findPublished();
+		if (published.isEmpty()) {
+			return Optional.empty();
+		}
+		Set<String> userIds = published.stream().map(CommunityProject::userId).collect(Collectors.toSet());
+		Map<String, String> usernames = profiles.identitiesOf(userIds).stream()
+			.filter(identity -> StringUtils.hasText(identity.username())
+				&& !identity.username().startsWith(UserProfile.REMOVED_USERNAME_PREFIX))
+			.collect(Collectors.toMap(AccountIdentity::id, AccountIdentity::username));
+		if (usernames.isEmpty()) {
+			return Optional.empty();
+		}
+		Set<String> banned = sanctionGate.bannedAmong(usernames.keySet());
+		List<CommunityProject> eligible = published.stream()
+			.filter(project -> usernames.containsKey(project.userId()) && !banned.contains(project.userId()))
+			.toList();
+		if (eligible.isEmpty()) {
+			return Optional.empty();
+		}
+		return Optional.of(eligible.get(random.nextInt(eligible.size())));
+	}
+
+	@Transactional(readOnly = true)
 	public List<CommunityProject> ownedBy(String userId) {
 		return projects.findByUser(userId);
 	}
@@ -213,6 +247,11 @@ public class CommunityProjectService {
 	/** Link de projeto/repositório: só http(s) público, nunca javascript/data/file. */
 	private static String safeUrl(String value) {
 		return StringUtils.hasText(value) ? com.socialcoisa.rede.shared.web.SafeUrl.requireHttpUrl(value, "link") : null;
+	}
+
+	/** Capa: URL http(s) pública (mídia enviada ou link externo), vazia vira ausência. */
+	private static String safeCover(String value) {
+		return StringUtils.hasText(value) ? com.socialcoisa.rede.shared.web.SafeUrl.requireHttpUrl(value, "capa") : null;
 	}
 
 	private static String trim(String value) {
