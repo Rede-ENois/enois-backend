@@ -120,6 +120,7 @@ class MediaLeituraEmCacheTests {
 			java.time.Instant.now(), "sha");
 		org.mockito.Mockito.when(assets.findByObjectKey("uploads/media_fb/file.png"))
 			.thenReturn(java.util.Optional.of(asset));
+		var leiturasFallback = new AtomicInteger();
 		var fallback = new com.socialcoisa.rede.media.application.port.out.PublicImageFallback() {
 			@Override
 			public boolean available() {
@@ -134,6 +135,7 @@ class MediaLeituraEmCacheTests {
 			@Override
 			public StoredObject read(String cdnUrl) {
 				org.assertj.core.api.Assertions.assertThat(cdnUrl).contains("@abc/");
+				leiturasFallback.incrementAndGet();
 				return new StoredObject(PNG, "image/png");
 			}
 		};
@@ -153,6 +155,45 @@ class MediaLeituraEmCacheTests {
 			throw new IllegalStateException(failure);
 		}
 		org.assertj.core.api.Assertions.assertThat(store.leituras.get()).isZero();
+
+		// A segunda leitura sai da memória: não chama CDN nem consulta o banco de novo.
+		var segundo = cache.read("uploads/media_fb/file.png", null);
+		try (var corpo = segundo.body()) {
+			org.assertj.core.api.Assertions.assertThat(corpo.readAllBytes()).isEqualTo(PNG);
+		}
+		catch (java.io.IOException failure) {
+			throw new IllegalStateException(failure);
+		}
+		org.assertj.core.api.Assertions.assertThat(leiturasFallback.get()).isEqualTo(1);
+		org.mockito.Mockito.verify(assets, org.mockito.Mockito.times(1))
+			.findByObjectKey("uploads/media_fb/file.png");
+		org.assertj.core.api.Assertions.assertThat(cache.quantidade()).isEqualTo(1);
+	}
+
+	@Test
+	void falhaRecenteNaoRepeteEsperaNoStorage() {
+		var leituras = new AtomicInteger();
+		MediaObjectStore store = new MediaObjectStore() {
+			@Override
+			public StoredObject read(String key, String range) {
+				leituras.incrementAndGet();
+				throw new IllegalStateException("objeto ausente");
+			}
+
+			@Override
+			public void write(String key, String contentType, long length, java.io.InputStream body) {
+				throw new UnsupportedOperationException();
+			}
+		};
+		var cache = new MediaLeituraEmCache(provedor(store), null, provedorVazio(), "bucket-de-teste", "qa/");
+
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> cache.read("qa/media_x/file.png", null))
+			.isInstanceOf(IllegalStateException.class);
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> cache.read("qa/media_x/file.png", null))
+			.isInstanceOf(com.socialcoisa.rede.shared.web.ApiException.class)
+			.satisfies(error -> org.assertj.core.api.Assertions
+				.assertThat(((com.socialcoisa.rede.shared.web.ApiException) error).status()).isEqualTo(404));
+		org.assertj.core.api.Assertions.assertThat(leituras.get()).isEqualTo(1);
 	}
 
 	private static MediaLeituraEmCache cachePara(StoreDeMentira store) {
