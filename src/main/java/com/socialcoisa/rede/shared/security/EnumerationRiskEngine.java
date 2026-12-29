@@ -102,7 +102,10 @@ public class EnumerationRiskEngine {
 		}
 	}
 
+	private static final long LOG_THROTTLE_MS = 60_000;
+
 	private final Map<String, Window> windows = new ConcurrentHashMap<>();
+	private final Map<String, Long> ultimoLog = new ConcurrentHashMap<>();
 	private final Clock clock;
 
 	private final long windowMs;
@@ -321,10 +324,26 @@ public class EnumerationRiskEngine {
 		return found.size() > limit ? List.copyOf(found.subList(0, Math.max(0, limit))) : List.copyOf(found);
 	}
 
-	/** Loga o veredito no formato dos eventos de segurança. */
+	/** Loga o veredito no formato dos eventos de segurança, no máximo uma vez por minuto por chave/rota. */
 	public void log(String event, String key, String route, Assessment assessment) {
 		if (assessment.level() == Level.NONE) {
 			return;
+		}
+		long agora = clock.millis();
+		String chave = event + "|" + key + "|" + route + "|" + assessment.level();
+		boolean[] emitir = { false };
+		ultimoLog.compute(chave, (k, anterior) -> {
+			if (anterior != null && agora - anterior < LOG_THROTTLE_MS) {
+				return anterior;
+			}
+			emitir[0] = true;
+			return agora;
+		});
+		if (!emitir[0]) {
+			return;
+		}
+		if (ultimoLog.size() > 10_000) {
+			ultimoLog.entrySet().removeIf(entrada -> agora - entrada.getValue() > 2 * LOG_THROTTLE_MS);
 		}
 		LOG.warn("{} key={} route={} level={} score={} distinct={} missingRatio={} reasons={}", event, key, route,
 			assessment.level(), assessment.score(), assessment.distinctIdentifiers(),
