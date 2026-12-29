@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -66,11 +67,15 @@ public class SuspiciousUserService {
 
 		Map<String, Long> repeatedNames = candidates.stream()
 			.collect(Collectors.groupingBy(candidate -> normalize(candidate.name()), Collectors.counting()));
+		// Em lote: uma consulta de sanções para toda a fila, não uma por candidato.
+		Set<String> bannedCandidates = candidates.isEmpty() ? Set.of()
+			: sanctionGate.bannedAmong(candidates.stream().map(SuspiciousUserReader.Candidate::id)
+				.collect(Collectors.toSet()));
 
 		List<Scored> scored = new ArrayList<>();
 		for (var candidate : candidates) {
 			// Quem já foi banido não volta para a fila de triagem: a decisão já foi tomada.
-			if (sanctionGate.banned(candidate.id())) {
+			if (bannedCandidates.contains(candidate.id())) {
 				continue;
 			}
 			// Conta da EQUIPE entra na lista (marcada) em vez de desaparecer: no incidente de

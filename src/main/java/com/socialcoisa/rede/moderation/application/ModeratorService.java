@@ -233,24 +233,40 @@ public class ModeratorService {
 	/** Fila de denúncias para o painel: conteúdo, autor e a contagem de votos de cada uma. */
 	@Transactional(readOnly = true)
 	public List<PanelReportView> panelReports(String moderatorId, int limit) {
-		return reports.findByStatus(ReportStatus.PENDING, limit).stream().map(report -> {
+		List<Report> pendentes = reports.findByStatus(ReportStatus.PENDING, limit);
+		record Revisada(Report report, ModerationService.ReportReview review) {
+		}
+		java.util.List<Revisada> revisadas = new java.util.ArrayList<>();
+		java.util.Set<String> authorIds = new java.util.HashSet<>();
+		for (Report report : pendentes) {
 			ModerationService.ReportReview review = moderationService.review(report.id());
-			// Autor já banido: a denúncia não precisa de votação (o saneamento periódico a
-			// encerra). Some do painel para não poluir a fila.
-			if (review.authorId() != null && sanctionGate.banned(review.authorId())) {
-				return null;
+			revisadas.add(new Revisada(report, review));
+			if (review.authorId() != null) {
+				authorIds.add(review.authorId());
 			}
-			List<ModerationVote> all = votes.findByReport(report.id());
-			int punish = (int) all.stream().filter(v -> v.vote() == ModerationVoteType.PUNISH).count();
-			int dismiss = (int) all.stream().filter(v -> v.vote() == ModerationVoteType.DISMISS).count();
-			ModerationVote mine = all.stream()
-				.filter(v -> v.moderatorId().equals(moderatorId))
-				.findFirst().orElse(null);
-			return new PanelReportView(report.id(), report.targetType().name(), report.targetId(),
-				report.reason().name(), report.description(), report.createdAt().toString(),
-				review.reporter(), review.authorId(), review.author(), review.content(), punish, dismiss,
-				mine == null ? null : mine.vote().name(), voteQuorum, voteBlockedReason(moderatorId, report, review));
-		}).filter(java.util.Objects::nonNull).toList();
+		}
+		// Autor já banido: a denúncia não precisa de votação (o saneamento periódico a encerra).
+		// Em lote: uma consulta de sanções para a página, não uma por denúncia.
+		java.util.Set<String> bannedAuthors = authorIds.isEmpty() ? java.util.Set.of()
+			: sanctionGate.bannedAmong(authorIds);
+		return revisadas.stream()
+			.filter(item -> item.review().authorId() == null
+				|| !bannedAuthors.contains(item.review().authorId()))
+			.map(item -> {
+				Report report = item.report();
+				ModerationService.ReportReview review = item.review();
+				List<ModerationVote> all = votes.findByReport(report.id());
+				int punish = (int) all.stream().filter(v -> v.vote() == ModerationVoteType.PUNISH).count();
+				int dismiss = (int) all.stream().filter(v -> v.vote() == ModerationVoteType.DISMISS).count();
+				ModerationVote mine = all.stream()
+					.filter(v -> v.moderatorId().equals(moderatorId))
+					.findFirst().orElse(null);
+				return new PanelReportView(report.id(), report.targetType().name(), report.targetId(),
+					report.reason().name(), report.description(), report.createdAt().toString(),
+					review.reporter(), review.authorId(), review.author(), review.content(), punish, dismiss,
+					mine == null ? null : mine.vote().name(), voteQuorum,
+					voteBlockedReason(moderatorId, report, review));
+			}).toList();
 	}
 
 	@Transactional
