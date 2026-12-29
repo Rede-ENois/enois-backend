@@ -335,6 +335,13 @@ public class ModeratorService {
 	 */
 	@Transactional
 	public SanctionResult sanctionUser(String adminId, String username, SanctionType type, String reason) {
+		return sanctionUser(adminId, username, type, reason, null);
+	}
+
+	/** Mesma punição direta, aceitando duração explícita em dias para {@link SanctionType#SUSPENDED}. */
+	@Transactional
+	public SanctionResult sanctionUser(String adminId, String username, SanctionType type, String reason,
+			Integer durationDays) {
 		if (type == null) {
 			throw new ApiException(400, "INVALID_SANCTION_TYPE", "Escolha restrição, banimento ou banimento permanente.");
 		}
@@ -348,6 +355,7 @@ public class ModeratorService {
 			throw new ApiException(400, "CANNOT_SANCTION_SELF", "Você não pode punir a própria conta.");
 		}
 		String reference = "admin:" + adminId;
+		Integer suspensionDays = type == SanctionType.SUSPENDED ? durationDays : null;
 		Optional<UserSanction> active = sanctions.findActiveByUser(target.id());
 		if (type != SanctionType.RESTRICTION) {
 			if (active.isPresent() && active.get().isBlocked()) {
@@ -360,14 +368,14 @@ public class ModeratorService {
 			// prazo e volta sozinha. Pior: a suspensão não levava o conteúdo embora, então o post
 			// banido continuava no ar.
 			UserSanction sanction = active
-				.map(existing -> existing.escalateTo(type, cleanReason))
+				.map(existing -> existing.escalateTo(type, cleanReason, suspensionDays, Instant.now(clock)))
 				.orElseGet(() -> switch (type) {
 					case PERMABAN -> UserSanction.permaBan("sanc_" + randomId(), target.id(), reference,
 						cleanReason, Instant.now(clock));
 					case BAN -> UserSanction.ban("sanc_" + randomId(), target.id(), reference, cleanReason,
 						Instant.now(clock));
 					case SUSPENDED -> UserSanction.suspended("sanc_" + randomId(), target.id(), reference,
-						cleanReason, Instant.now(clock));
+						cleanReason, Instant.now(clock), suspensionDays);
 					case RESTRICTION -> UserSanction.create("sanc_" + randomId(), target.id(), reference,
 						cleanReason, Instant.now(clock));
 				});

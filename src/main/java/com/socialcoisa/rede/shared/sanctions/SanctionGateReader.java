@@ -32,12 +32,16 @@ public interface SanctionGateReader {
 	Optional<String> activeReason(String userId);
 
 	/**
-	 * A sancao ativa com o que a mensagem ao usuario precisa: tipo (texto do enum), motivo e
-	 * criacao (base do prazo de revisao da suspensao). Vazia quando livre.
+	 * A sancao ativa com o que a mensagem ao usuario precisa: tipo (texto do enum), motivo,
+	 * criacao e duracao explicita (quando escolhida no painel) para o prazo de revisao da
+	 * suspensao. Vazia quando livre.
 	 */
 	Optional<ActiveSanctionSummary> activeSanctionOf(String userId);
 
 	/** O que o enforcement precisa contar a quem é punido (tipo como texto do enum de dominio). */
-	record ActiveSanctionSummary(String type, String reason, Instant createdAt) {
+	record ActiveSanctionSummary(String type, String reason, Instant createdAt, Integer durationDays) {
+		public ActiveSanctionSummary(String type, String reason, Instant createdAt) {
+			this(type, reason, createdAt, null);
+		}
 	}
 }

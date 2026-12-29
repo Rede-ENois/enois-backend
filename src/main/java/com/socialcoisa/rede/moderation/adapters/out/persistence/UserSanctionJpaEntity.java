@@ -52,6 +52,10 @@ public class UserSanctionJpaEntity {
 	@Column(name = "removed_by")
 	private String removedBy;
 
+	/** Duração explícita da suspensão em dias; nulo usa a graça configurada. */
+	@Column(name = "duration_days")
+	private Integer durationDays;
+
 	protected UserSanctionJpaEntity() {
 	}
 
@@ -66,10 +70,12 @@ public class UserSanctionJpaEntity {
 		e.createdAt = sanction.createdAt();
 		e.removedAt = sanction.removedAt();
 		e.removedBy = sanction.removedBy();
+		e.durationDays = sanction.durationDays();
 		return e;
 	}
 
 	public UserSanction toDomain() {
-		return UserSanction.restore(id, userId, reportId, type, reason, status, createdAt, removedAt, removedBy);
+		return UserSanction.restore(id, userId, reportId, type, reason, status, createdAt, removedAt, removedBy,
+			durationDays);
 	}
 }

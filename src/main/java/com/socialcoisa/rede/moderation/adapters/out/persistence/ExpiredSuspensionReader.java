@@ -9,4 +9,9 @@ import com.socialcoisa.rede.moderation.domain.UserSanction;
 public interface ExpiredSuspensionReader {
 
 	List<UserSanction> expiredActive(Instant cutoff, int limit);
+
+	/** Suspensões ativas para o worker conferir o prazo efetivo de cada uma. */
+	default List<UserSanction> activeSuspensions(int limit) {
+		return expiredActive(Instant.now(), limit);
+	}
 }
