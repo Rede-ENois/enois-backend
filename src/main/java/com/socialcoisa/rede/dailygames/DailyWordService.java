@@ -3,15 +3,19 @@ package com.socialcoisa.rede.dailygames;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -33,14 +37,37 @@ public class DailyWordService {
 
 	private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 
-	// An intentionally small starter set; expand only from a reviewed, licensed source.
-	private static final List<String> ANSWERS = List.of("AMIGO", "AMORA", "AREIA", "BARCO", "BEIJO", "BICHO",
-		"BOLSA", "BRISA", "CAMPO", "CANTO", "CARRO", "CASAS", "CHUVA", "CINZA", "COBRA", "CORDA", "CORPO", "DANCA",
-		"DEDOS", "FESTA", "FRUTA", "GATOS", "GRAMA", "GRUPO", "LAGOA", "LIVRO", "LUZES", "MAGIA", "MUNDO", "NOITE",
-		"NUVEM", "OLHAR", "ONDAS", "OUVIR", "PEDRA", "PEIXE", "PLANO", "PONTE", "PORTA", "PRAIA", "QUERO", "RISCO",
-		"RITMO", "ROCHA", "SONHO", "TARDE", "TERRA", "TIGRE", "VENTO");
+	/** Banco curado de respostas (290 palavras, categorias e dificuldade) em pt-BR. */
+	public static final List<Answer> ANSWERS = loadAnswers();
+
+	public record Answer(String word, String category, String difficulty) {}
 
 	private static final Set<String> ALLOWED = loadAllowed();
+
+	private static List<Answer> loadAnswers() {
+		List<Answer> answers = new ArrayList<>();
+		try (var reader = new BufferedReader(new InputStreamReader(
+				new ClassPathResource("dailygames/respostas-pt-br.tsv").getInputStream(), StandardCharsets.UTF_8))) {
+			reader.lines().map(String::trim).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+				.forEach(line -> {
+					String[] parts = line.split("\t");
+					String word = parts.length > 0 ? WordRules.normalize(parts[0]) : "";
+					if (!word.matches("[A-Z]{5}")) {
+						return;
+					}
+					String category = parts.length > 1 && !parts[1].isBlank() ? parts[1].trim() : "Cotidiano";
+					String difficulty = parts.length > 2 && !parts[2].isBlank() ? parts[2].trim() : "MEDIO";
+					answers.add(new Answer(word, category, difficulty));
+				});
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("Banco de respostas do Palavra indisponivel", e);
+		}
+		if (answers.isEmpty()) {
+			throw new IllegalStateException("Banco de respostas do Palavra vazio");
+		}
+		return List.copyOf(answers);
+	}
 
 	private static final String RANKED_WINS = "from daily_word_sessions s join users u on u.id=s.user_id "
 		+ "join daily_word_guesses g on g.challenge_date=s.challenge_date and g.user_id=s.user_id "
@@ -49,8 +76,9 @@ public class DailyWordService {
 	private static Set<String> loadAllowed() {
 		try (var reader = new BufferedReader(new InputStreamReader(
 				new ClassPathResource("dailygames/palpites-pt-br.txt").getInputStream(), StandardCharsets.UTF_8))) {
-			var words = reader.lines().collect(Collectors.toSet());
-			words.addAll(ANSWERS);
+			var words = reader.lines().map(String::trim).filter(line -> !line.isEmpty())
+				.collect(Collectors.toSet());
+			ANSWERS.forEach(answer -> words.add(answer.word()));
 			return Set.copyOf(words);
 		}
 		catch (Exception e) {
@@ -61,7 +89,6 @@ public class DailyWordService {
 	private final JdbcTemplate jdbc;
 	private final Clock clock;
 	private final CoinService coins;
-	private final SecureRandom random = new SecureRandom();
 
 	public DailyWordService(JdbcTemplate jdbc, Clock clock, CoinService coins) {
 		this.jdbc = jdbc;
@@ -135,12 +162,55 @@ public class DailyWordService {
 	public State start(String user) {
 		LocalDate day = today();
 		Date date = Date.valueOf(day);
-		jdbc.update("insert into daily_word_challenges (challenge_date,answer) values (?,?) "
-			+ "on duplicate key update challenge_date=challenge_date", date, ANSWERS.get(random.nextInt(ANSWERS.size())));
+		Integer exists = jdbc.queryForObject("select count(*) from daily_word_challenges where challenge_date=?",
+			Integer.class, date);
+		if (exists == null || exists == 0) {
+			String answer = pickAnswer(day);
+			jdbc.update("insert into daily_word_challenges (challenge_date,answer) values (?,?) "
+				+ "on duplicate key update challenge_date=challenge_date", date, answer);
+		}
 		jdbc.update("insert into daily_word_sessions (challenge_date,user_id,status,started_at) "
 			+ "values (?,?,'IN_PROGRESS',?) on duplicate key update user_id=user_id", date, user,
 			Timestamp.from(clock.instant()));
 		return stateFor(day, user);
+	}
+
+	/** Escolha diária determinística: mistura por ciclo e evita repetir qualquer resposta recente. */
+	private String pickAnswer(LocalDate day) {
+		List<String> recent = jdbc.query("select answer from daily_word_challenges "
+			+ "where challenge_date<? order by challenge_date desc limit 120",
+			(r, n) -> r.getString(1), Date.valueOf(day));
+		Set<String> blocked = Set.copyOf(recent);
+		List<Answer> order = new ArrayList<>(ANSWERS);
+		int size = order.size();
+		long epoch = day.toEpochDay();
+		long cycle = Math.floorDiv(epoch, size);
+		long seed = cycle * 0x9E3779B97F4A7C15L + 0x5DEECE66DL;
+		Collections.shuffle(order, new Random(seed));
+		int start = (int) Math.floorMod(epoch, size);
+		for (int i = 0; i < size; i++) {
+			String candidate = order.get((start + i) % size).word();
+			if (!blocked.contains(candidate)) {
+				return candidate;
+			}
+		}
+		return order.get(start).word();
+	}
+
+	public record CatalogEntry(String label, int count) {}
+	public record WordCatalog(int total, List<CatalogEntry> categories, List<CatalogEntry> difficulties) {}
+
+	/** Catálogo estatístico para a tela, sem expor as respostas do banco. */
+	public WordCatalog catalog() {
+		Map<String, Integer> categories = new LinkedHashMap<>();
+		Map<String, Integer> difficulties = new LinkedHashMap<>();
+		for (Answer answer : ANSWERS) {
+			categories.merge(answer.category(), 1, Integer::sum);
+			difficulties.merge(answer.difficulty(), 1, Integer::sum);
+		}
+		return new WordCatalog(ANSWERS.size(),
+			categories.entrySet().stream().map(e -> new CatalogEntry(e.getKey(), e.getValue())).toList(),
+			difficulties.entrySet().stream().map(e -> new CatalogEntry(e.getKey(), e.getValue())).toList());
 	}
 
 	@Transactional

@@ -13,5 +13,6 @@ public enum SupportCategory {
 	CONTENT,
 	IDEA,
 	API_ACCESS,
+	BOOSTER,
 	OTHER
 }

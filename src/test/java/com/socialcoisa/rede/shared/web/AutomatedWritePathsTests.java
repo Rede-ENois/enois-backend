@@ -65,6 +65,7 @@ class AutomatedWritePathsTests {
 		"/auth/oauth/*/token",
 		"/games/tokens/validate",
 		"/webhooks/github",
+		"/webhooks/edraw/payments",
 		"/webhooks/didit",
 		"/blogs/descadastrar",
 		"/notifications/digest/unsubscribe",
