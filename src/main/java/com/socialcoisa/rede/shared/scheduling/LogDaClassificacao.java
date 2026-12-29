@@ -12,11 +12,9 @@ import org.springframework.stereotype.Component;
 /**
  * No boot, registra no log quantas tarefas agendadas caem em cada pool.
  *
- * <p>Não agenda nada: os jobs continuam nos beans deles, com a mesma programação, e o executor por
- * pool é a etapa seguinte (critério em {@link PoolDeAgendamento}, decisão em
- * {@code docs/PERFORMANCE.md}). O que este componente garante é que o critério aparece no comportamento
- * real do contexto — tarefa sem classe reconhecível cai em manutenção e isso fica visível no log, em
- * vez de ser descoberto quando o pool de entrega atrasar.</p>
+ * <p>Conta pelo scheduler declarado em {@code @Scheduled(scheduler = ...)} (com fallback para o
+ * catálogo de {@link PoolDeAgendamento}), então o log mostra o que o contexto realmente registrou —
+ * uma anotação que discorde do manifesto aparece na conta errada.</p>
  */
 @Component
 public class LogDaClassificacao {

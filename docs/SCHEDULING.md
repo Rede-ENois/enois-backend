@@ -1,9 +1,9 @@
 # Agendamento — os jobs e a divisão por criticidade
 
 Inventário dos `@Scheduled` do backend e o critério da divisão em pools de execução (entrega,
-moderação, manutenção). Hoje **todos** os jobs rodam no agendador do Boot, com
-`spring.task.scheduling.pool.size` threads compartilhadas; esta entrega fixa o critério e cria o
-executor de manutenção — ligar a divisão é a etapa seguinte (ver o fim do documento).
+moderação, manutenção). Os jobs já rodam em três agendadores próprios (`agendadorEntrega`,
+`agendadorModeracao`, `agendadorManutencao`), cada um com `spring.task.scheduling.pool.size` threads
+e prefixo de thread próprio; cada anotação declara o bean do seu pool.
 
 ## Por que dividir
 
@@ -104,37 +104,16 @@ que lê a fonte; a de contexto, por `ScheduledPoolsTests`.
 | TermometroWorker | cortar | manutenção |
 | WrappedWorker | passo | manutenção |
 
-## O que foi feito nesta entrega (e o que não foi)
-
-Feito:
+## O que está ligado
 
 - o critério e o catálogo, em código com docstring por pool;
-- a classificação de uma tarefa pronta a partir do método executado
-  (`classeNoNome`, `poolDe`, `porMetodo`) — o que o executor por pool vai consultar;
-- o executor de manutenção (`agendadorManutencao`), separado e com thread
-  `rede-sched-manutencao-*`;
-- o log de boot com as tarefas por pool (`LogDaClassificacao`), que falha em silêncio nenhum:
-  tarefa sem classe reconhecível aparece como manutenção;
-- o teste de arranque: as 75 tarefas continuam registradas e o executor de manutenção sobe com o
-  prefixo certo (`ScheduledPoolsTests`).
-
-Não feito (e por quê): a troca do agendamento para os pools exigiria pôr os `@Scheduled` de entrega
-e moderação em executores próprios. A rota limpa (um `@Scheduled` com identificador de scheduler por
-classe) mexe nas anotações de ~11 + 10 workers; a rota sem tocar em anotação depende de mapear o
-`Runnable` do agendador à classe dona, e a API de `ScheduledTask` não expõe isso de forma estável.
-Nenhuma das duas cabe numa entrega "só configuração, sem mudar lógica" com prova de que nenhum job
-deixou de rodar — por isso a divisão fica registrada aqui, com o critério, a classificação e o
-executor já prontos.
-
-## Próxima etapa (critério de aceite)
-
-1. `@Scheduled` de entrega e moderação passa a declarar o scheduler do pool (`scheduler = "..."`),
-   só as anotações dos workers listados acima — nenhuma lógica muda.
-2. Cada pool nasce com `SCHEDULING_POOL_SIZE` threads (nada perde thread; a soma cresce).
-3. O teste de arranque conta as tarefas por pool e exige a mesma soma de hoje (75 no contexto de
-   teste) e a presença de cada classe no pool declarado.
-4. O log de boot da `LogDaClassificacao` passa a bater com o que o contexto registrou — é a prova de
-   que a anotação e o manifesto concordam.
+- a classificação da tarefa pronta pelo `@Scheduled(scheduler = ...)` declarado na anotação, com
+  fallback para a classe (`ClassificacaoDeAgendamento`);
+- os três executores (`agendadorEntrega`, `agendadorModeracao`, `agendadorManutencao`), cada um com
+  `SCHEDULING_POOL_SIZE` threads e thread `rede-sched-<pool>-*`;
+- o log de boot com as tarefas por pool (`LogDaClassificacao`), contando pelo scheduler declarado;
+- o teste de arranque confere que toda tarefa registrada declara o scheduler do pool do catálogo e
+  que a soma continua a mesma (`ScheduledPoolsTests`). No contexto de teste os três pools são NoOp.
 
 ## Leitura em produção
 

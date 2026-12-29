@@ -25,11 +25,10 @@ import java.util.Optional;
  * usuário notar.</li>
  * </ul>
  *
- * <p>A tabela abaixo é o catálogo do que existe hoje: 81 anotações em 71 classes — 15 na entrega, 10
- * na moderação e 56 na manutenção (a conferência semanal do RBU é o job mais novo). O executor por pool é a etapa seguinte: o critério, a classificação
- * da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de manutenção já existem; a troca
- * dos {@code @Scheduled} de pool não está ligada nesta entrega e está registrada em
- * {@code docs/SCHEDULING.md}.</p>
+ * <p>As classes listadas abaixo são o catálogo do que existe hoje; cada {@code @Scheduled} declara
+ * o bean do seu pool ({@link #AGENDADOR_ENTREGA}, {@link #AGENDADOR_MODERACAO} ou
+ * {@link #AGENDADOR_MANUTENCAO}), e {@link ClassificacaoDeAgendamento} confere a anotação contra
+ * este manifesto. O critério e a divisão estão descritos em {@code docs/SCHEDULING.md}.</p>
  */
 public final class PoolDeAgendamento {
 
