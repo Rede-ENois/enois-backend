@@ -17,7 +17,7 @@ import jakarta.persistence.UniqueConstraint;
 
 @Entity
 @Table(name = "idempotency_keys",
-		uniqueConstraints = @UniqueConstraint(name = "uk_idempotency_key_scope",
+		uniqueConstraints = @UniqueConstraint(name = "uk_idempotency_key_scope_btree",
 				columnNames = { "user_id", "method", "route", "idempotency_key" }),
 		indexes = @Index(name = "idx_idempotency_expires_at", columnList = "expires_at"))
 public class IdempotencyKeyEntity {
@@ -26,10 +26,10 @@ public class IdempotencyKeyEntity {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	@Column(name = "user_id", nullable = false)
+	@Column(name = "user_id", nullable = false, length = 128)
 	private String userId;
 
-	@Column(nullable = false)
+	@Column(nullable = false, length = 64)
 	private String method;
 
 	@Column(nullable = false)
