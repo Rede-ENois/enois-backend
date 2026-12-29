@@ -23,7 +23,7 @@ class DailyWordExpansionTests {
 
 	@Test
 	void bancoDeRespostasTemDiversidadeCategoriasEDificuldades() {
-		assertTrue(DailyWordService.ANSWERS.size() >= 250);
+		assertEquals(500, DailyWordService.ANSWERS.size());
 		assertTrue(DailyWordService.ANSWERS.stream().map(DailyWordService.Answer::word).distinct().count()
 			== DailyWordService.ANSWERS.size());
 		assertTrue(DailyWordService.ANSWERS.stream().allMatch(a -> a.word().matches("[A-Z]{5}")));
@@ -39,7 +39,8 @@ class DailyWordExpansionTests {
 			"jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
 		new ResourceDatabasePopulator(new ClassPathResource("db/migration/V118__daily_word_games.sql"),
 			new ClassPathResource("db/migration/V119__daily_maze_games.sql"),
-			new ClassPathResource("db/migration/V247__daily_games_integrity_flag.sql")).execute(ds);
+			new ClassPathResource("db/migration/V247__daily_games_integrity_flag.sql"),
+			new ClassPathResource("db/migration/V412__daily_word_double_bet.sql")).execute(ds);
 		JdbcTemplate jdbc = new JdbcTemplate(ds);
 		MutableClock clock = new MutableClock(Instant.parse("2026-10-18T12:00:00Z"));
 		DailyWordService service = new DailyWordService(jdbc, clock, mock(CoinService.class));

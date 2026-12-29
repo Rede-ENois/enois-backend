@@ -157,4 +157,76 @@ class DailyWordDoubleBetTests {
 			() -> service.guessDouble("u4", answerA, "double_idem_02", null));
 		assertEquals("GUESS_ALREADY_USED", reused.code());
 	}
+
+	@Test
+	void desafioDuploUsaAsMesmasDuasPalavrasParaTodosNoMesmoDia() {
+		JdbcTemplate jdbc = database();
+		MutableClock clock = new MutableClock(Instant.parse("2026-10-18T12:00:00Z"));
+		DailyWordService service = new DailyWordService(jdbc, clock, mock(CoinService.class));
+		winMain(service, jdbc, clock, "u1", "request_main_1");
+		winMain(service, jdbc, clock, "u2", "request_main_2");
+		service.startDouble("u1", null);
+		service.startDouble("u2", null);
+		assertEquals(1, jdbc.queryForObject(
+			"select count(*) from daily_word_double_challenges where challenge_date=?", Integer.class, Date.valueOf(DAY)));
+		var answers = jdbc.queryForMap("select answer_a,answer_b from daily_word_double_challenges where challenge_date=?",
+			Date.valueOf(DAY));
+		String answerA = String.valueOf(answers.get("answer_a"));
+		String answerB = String.valueOf(answers.get("answer_b"));
+		String primary = jdbc.queryForObject("select answer from daily_word_challenges where challenge_date=?",
+			String.class, Date.valueOf(DAY));
+		assertFalse(answerA.equals(answerB));
+		assertFalse(answerA.equals(primary));
+		assertFalse(answerB.equals(primary));
+
+		clock.advance(Duration.ofSeconds(5));
+		var u1First = service.guessDouble("u1", answerA, "double_shared_u1_1", null);
+		assertTrue(u1First.guesses().get(0).marksA().stream().allMatch("CORRECT"::equals));
+		clock.advance(Duration.ofSeconds(5));
+		var u1Won = service.guessDouble("u1", answerB, "double_shared_u1_2", null);
+		assertEquals("WON", u1Won.status());
+		assertEquals(answerA, u1Won.answerA());
+		assertEquals(answerB, u1Won.answerB());
+
+		clock.advance(Duration.ofSeconds(5));
+		var u2First = service.guessDouble("u2", answerA, "double_shared_u2_1", null);
+		assertTrue(u2First.guesses().get(0).marksA().stream().allMatch("CORRECT"::equals));
+		clock.advance(Duration.ofSeconds(5));
+		var u2Won = service.guessDouble("u2", answerB, "double_shared_u2_2", null);
+		assertEquals("WON", u2Won.status());
+		assertEquals(answerA, u2Won.answerA());
+		assertEquals(answerB, u2Won.answerB());
+		assertTrue(service.doubleBonus(DAY, "u1"));
+		assertTrue(service.doubleBonus(DAY, "u2"));
+	}
+
+	@Test
+	void naoRepetePalavrasNaJanelaDe30DiasEntreNormalEDobrar() {
+		JdbcTemplate jdbc = database();
+		MutableClock clock = new MutableClock(Instant.parse("2026-10-18T12:00:00Z"));
+		DailyWordService service = new DailyWordService(jdbc, clock, mock(CoinService.class));
+		Set<String> seen = new HashSet<>();
+		for (int d = 0; d < 31; d++) {
+			LocalDate day = DAY.plusDays(d);
+			service.start("u1");
+			String primary = jdbc.queryForObject("select answer from daily_word_challenges where challenge_date=?",
+				String.class, Date.valueOf(day));
+			assertTrue(seen.add(primary), "normal repetiu em " + day + ": " + primary);
+			clock.advance(Duration.ofSeconds(10));
+			assertEquals("WON", service.guess("u1", primary, "main_window_" + d, null).status());
+			service.startDouble("u1", null);
+			var pair = jdbc.queryForMap(
+				"select answer_a,answer_b from daily_word_double_challenges where challenge_date=?",
+				Date.valueOf(day));
+			String a = String.valueOf(pair.get("answer_a"));
+			String b = String.valueOf(pair.get("answer_b"));
+			assertFalse(a.equals(b));
+			assertFalse(a.equals(primary));
+			assertFalse(b.equals(primary));
+			assertTrue(seen.add(a), "duplo repetiu em " + day + ": " + a);
+			assertTrue(seen.add(b), "duplo repetiu em " + day + ": " + b);
+			clock.advance(Duration.ofDays(1));
+		}
+		assertEquals(93, seen.size());
+	}
 }

@@ -91,19 +91,22 @@ conta da pessoa:
 
 ## Palavra
 
-- O banco curado `dailygames/respostas-pt-br.tsv` tem 290 respostas de 5 letras em pt-BR, com
-  categoria e dificuldade (`FACIL`, `MEDIO`, `DIFICIL`), além do vocabulário de 5.427 palpites
-  já existente.
-- A escolha diária é determinística por dia, embaralhada por ciclo, e evita repetir qualquer
-  resposta usada nos 120 dias anteriores.
+- O banco curado `dailygames/respostas-pt-br.tsv` tem 500 respostas de 5 letras em pt-BR, com
+  categoria e dificuldade (`FACIL`, `MEDIO`, `DIFICIL`), além do vocabulário de palpites já
+  existente.
+- A escolha diária é determinística por dia, embaralhada por ciclo, evita repetir qualquer
+  resposta usada nos 120 dias anteriores no desafio normal e não repete palavras usadas no
+  desafio normal ou no Dobrar aposta nos últimos 30 dias.
 - `GET /daily-games/words/categories` devolve apenas contagens por categoria/dificuldade, sem
   expor as respostas. A mecânica de 6 tentativas, marcas, streaks, ranking e prêmios permanece.
 - **Dobrar aposta (Duetto):** depois de vencer o desafio normal, a pessoa pode iniciar uma
   aposta dupla com duas respostas do dia e 6 tentativas compartilhadas; cada palpite é avaliado
-  nos dois quadros. Acertar as duas até a 6ª tentativa marca a sessão principal como
-  `double_bonus` e dobra o prêmio de faíscas do dia; falhar em uma delas muda a sessão principal
-  para `LOST`, tirando a pessoa do ranking e do prêmio. Endpoints:
-  `GET /daily-games/words/double/today`, `POST /daily-games/words/double/today/start` e
+  nos dois quadros. O par é global e determinístico pelo dia (as mesmas duas palavras para todo
+  mundo), distinto da palavra normal do dia e sem repetir palavras dos últimos 30 dias. Acertar
+  as duas até a 6ª tentativa marca a sessão principal como `double_bonus` e dobra o prêmio de
+  faíscas do dia; falhar em uma delas muda a sessão principal para `LOST`, tirando a pessoa do
+  ranking e do prêmio. Endpoints: `GET /daily-games/words/double/today`,
+  `POST /daily-games/words/double/today/start` e
   `POST /daily-games/words/double/today/guesses` (com `date` opcional para retomada do dia
   anterior). As respostas das duas palavras só são reveladas após o fim da aposta.
 

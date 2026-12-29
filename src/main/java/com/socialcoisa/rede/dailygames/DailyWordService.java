@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,8 +38,10 @@ public class DailyWordService {
 
 	private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 	public static final int DOUBLE_ATTEMPTS = 6;
+	private static final int MAIN_REPEAT_WINDOW_DAYS = 120;
+	private static final int SHARED_REPEAT_WINDOW_DAYS = 30;
 
-	/** Banco curado de respostas (290 palavras, categorias e dificuldade) em pt-BR. */
+	/** Banco curado de respostas (500 palavras, categorias e dificuldade) em pt-BR. */
 	public static final List<Answer> ANSWERS = loadAnswers();
 
 	public record Answer(String word, String category, String difficulty) {}
@@ -186,10 +189,8 @@ public class DailyWordService {
 
 	/** Escolha diária determinística: mistura por ciclo e evita repetir qualquer resposta recente. */
 	private String pickAnswer(LocalDate day) {
-		List<String> recent = jdbc.query("select answer from daily_word_challenges "
-			+ "where challenge_date<? order by challenge_date desc limit 120",
-			(r, n) -> r.getString(1), Date.valueOf(day));
-		Set<String> blocked = Set.copyOf(recent);
+		Set<String> blocked = recentMainAnswers(day, MAIN_REPEAT_WINDOW_DAYS);
+		blocked.addAll(recentDoubleWords(day, SHARED_REPEAT_WINDOW_DAYS));
 		List<Answer> order = new ArrayList<>(ANSWERS);
 		int size = order.size();
 		long epoch = day.toEpochDay();
@@ -204,6 +205,23 @@ public class DailyWordService {
 			}
 		}
 		return order.get(start).word();
+	}
+
+	private Set<String> recentMainAnswers(LocalDate day, int days) {
+		return new HashSet<>(jdbc.query("select answer from daily_word_challenges "
+			+ "where challenge_date between ? and ? order by challenge_date",
+			(r, n) -> r.getString(1), Date.valueOf(day.minusDays(days)), Date.valueOf(day.minusDays(1))));
+	}
+
+	private Set<String> recentDoubleWords(LocalDate day, int days) {
+		Set<String> words = new HashSet<>();
+		jdbc.query("select answer_a,answer_b from daily_word_double_challenges "
+			+ "where challenge_date between ? and ? order by challenge_date", (r, n) -> {
+				words.add(r.getString(1));
+				words.add(r.getString(2));
+				return null;
+			}, Date.valueOf(day.minusDays(days)), Date.valueOf(day.minusDays(1)));
+		return words;
 	}
 
 	public record CatalogEntry(String label, int count) {}
@@ -280,17 +298,26 @@ public class DailyWordService {
 		}
 		String primary = jdbc.queryForObject("select answer from daily_word_challenges where challenge_date=?",
 			String.class, date);
+		Set<String> blocked = new HashSet<>();
+		blocked.add(primary);
+		blocked.addAll(recentMainAnswers(day, SHARED_REPEAT_WINDOW_DAYS));
+		blocked.addAll(recentDoubleWords(day, SHARED_REPEAT_WINDOW_DAYS));
 		List<Answer> order = new ArrayList<>(ANSWERS);
+		// O par é global e determinístico pelo dia: qualquer pessoa que dobrar a aposta recebe as
+		// mesmas duas palavras, como no desafio normal, e sem repetir as usadas nos últimos 30 dias.
 		Collections.shuffle(order, new Random(day.toEpochDay() * 0x9E3779B97F4A7C15L + 0xD1B54A32D192ED03L));
 		List<String> chosen = new ArrayList<>();
 		for (Answer candidate : order) {
-			if (candidate.word().equals(primary) || chosen.contains(candidate.word())) {
+			if (blocked.contains(candidate.word())) {
 				continue;
 			}
 			chosen.add(candidate.word());
 			if (chosen.size() == 2) {
 				break;
 			}
+		}
+		if (chosen.size() < 2) {
+			throw new IllegalStateException("Vocabulario insuficiente para o Dobrar aposta");
 		}
 		jdbc.update("insert into daily_word_double_challenges (challenge_date,answer_a,answer_b) values (?,?,?) "
 			+ "on duplicate key update challenge_date=challenge_date", date, chosen.get(0), chosen.get(1));
