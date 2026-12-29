@@ -40,29 +40,42 @@ public class IdempotencyRetentionWorker {
 	private final boolean enabled;
 	private final Duration retention;
 	private final int batchSize;
+	private final int maxBatchesPerRun;
 	private final TransactionTemplate transaction;
 
 	public IdempotencyRetentionWorker(SpringDataIdempotencyKeyRepository repository, Clock clock,
 			PlatformTransactionManager transactionManager,
 			@Value("${rede.idempotency.retention.enabled:true}") boolean enabled,
 			@Value("${rede.idempotency.retention.hours:48}") long retentionHours,
-			@Value("${rede.idempotency.retention.batch-size:500}") int batchSize) {
+			@Value("${rede.idempotency.retention.batch-size:1000}") int batchSize,
+			@Value("${rede.idempotency.retention.max-batches-per-run:10}") int maxBatchesPerRun) {
 		this.repository = repository;
 		this.clock = clock;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.enabled = enabled;
 		this.retention = Duration.ofHours(retentionHours);
-		this.batchSize = batchSize;
+		this.batchSize = Math.max(1, batchSize);
+		this.maxBatchesPerRun = Math.max(1, maxBatchesPerRun);
 	}
 
 	@Scheduled(initialDelayString = "${rede.idempotency.retention.initial-delay-ms:300000}",
-			fixedDelayString = "${rede.idempotency.retention.interval-ms:1800000}")
+			fixedDelayString = "${rede.idempotency.retention.interval-ms:300000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;
 		}
 		try {
-			int deleted = purge();
+			int deleted = 0;
+			// A tabela pode ter passado muito tempo sem limpeza: cada lote tem sua transação
+			// curta e a rodada drena vários até esvaziar ou bater o teto.
+			for (int rodada = 0; rodada < maxBatchesPerRun; rodada++) {
+				int noLote = purge();
+				deleted += noLote;
+				if (noLote < batchSize) {
+					break;
+				}
+			}
 			if (deleted > 0) {
 				LOG.info("Chaves de idempotencia expiradas removidas: {}", deleted);
 			}

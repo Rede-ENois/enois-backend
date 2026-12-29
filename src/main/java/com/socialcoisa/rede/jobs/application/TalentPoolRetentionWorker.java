@@ -30,7 +30,8 @@ public class TalentPoolRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.jobs.talent-pool.retention-initial-delay-ms:900000}",
-			fixedDelayString = "${rede.jobs.talent-pool.retention-interval-ms:21600000}")
+			fixedDelayString = "${rede.jobs.talent-pool.retention-interval-ms:21600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

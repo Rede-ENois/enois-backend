@@ -38,7 +38,7 @@ public class ReportAiTriageScheduler {
 		this.autoPenaltyEnabled = autoPenaltyEnabled;
 	}
 
-	@Scheduled(fixedDelay = 60_000, initialDelay = 30_000)
+	@Scheduled(fixedDelay = 60_000, initialDelay = 30_000, scheduler = "agendadorModeracao")
 	public void triagePending() {
 		if (!enabled) {
 			return;

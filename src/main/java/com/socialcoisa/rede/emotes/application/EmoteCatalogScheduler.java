@@ -59,7 +59,7 @@ public class EmoteCatalogScheduler {
 	 * Padrao: de 3 em 3 horas. Cada rodada SOMA o que cada fonte trouxe (ver `EmoteCatalogService`);
 	 * fonte que falha mantem a copia anterior, entao uma rodada ruim nao tira figurinha de ninguem.
 	 */
-	@Scheduled(cron = "${rede.emotes.refresh-cron:0 0 */3 * * *}")
+	@Scheduled(cron = "${rede.emotes.refresh-cron:0 0 */3 * * *}", scheduler = "agendadorManutencao")
 	public void refreshDaily() {
 		if (!enabled) {
 			return;

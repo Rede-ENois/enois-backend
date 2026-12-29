@@ -24,7 +24,7 @@ public class DailyGameRewardsScheduler {
 		this.rewards = rewards;
 	}
 
-	@Scheduled(cron = "0 20 0 * * *", zone = "America/Sao_Paulo")
+	@Scheduled(cron = "0 20 0 * * *", zone = "America/Sao_Paulo", scheduler = "agendadorManutencao")
 	public void payClosedDays() {
 		int paid = rewards.settleClosedDays(LOOKBACK_DAYS);
 		if (paid > 0) {

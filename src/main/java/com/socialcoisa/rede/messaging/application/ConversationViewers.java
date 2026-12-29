@@ -48,7 +48,7 @@ public class ConversationViewers {
 		return until != null && until.isAfter(clock.instant());
 	}
 
-	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+	@Scheduled(fixedDelay = 60_000, initialDelay = 60_000, scheduler = "agendadorEntrega")
 	void dropExpired() {
 		Instant now = clock.instant();
 		viewing.forEach((userId, conversations) -> {

@@ -265,7 +265,7 @@ public class MonitoringService {
 		}
 	}
 
-	@Scheduled(fixedDelay = 500)
+	@Scheduled(fixedDelay = 500, scheduler = "agendadorEntrega")
 	void flush() {
 		List<EventRow> batch = new ArrayList<>(200);
 		queue.drainTo(batch, 200);
@@ -280,7 +280,7 @@ public class MonitoringService {
 	}
 
 	/** Amostra CPU/heap por minuto para o gráfico de recursos. */
-	@Scheduled(fixedDelay = 60_000, initialDelay = 5_000)
+	@Scheduled(fixedDelay = 60_000, initialDelay = 5_000, scheduler = "agendadorEntrega")
 	void sampleResources() {
 		long bucket = clock.millis() / MINUTE;
 		MinuteMetrics metrics = minutes.computeIfAbsent(bucket, key -> new MinuteMetrics());
@@ -288,7 +288,7 @@ public class MonitoringService {
 		metrics.heapUsed = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
 	}
 
-	@Scheduled(fixedDelay = 300_000, initialDelay = 300_000)
+	@Scheduled(fixedDelay = 300_000, initialDelay = 300_000, scheduler = "agendadorEntrega")
 	void pruneMinutes() {
 		long nowBucket = clock.millis() / MINUTE;
 		for (Long bucket : minutes.keySet()) {
@@ -304,7 +304,7 @@ public class MonitoringService {
 		}
 	}
 
-	@Scheduled(fixedDelay = 3_600_000, initialDelay = 60_000)
+	@Scheduled(fixedDelay = 3_600_000, initialDelay = 60_000, scheduler = "agendadorEntrega")
 	void purgeOld() {
 		// Rotação por dia no próprio sink: fecha o dia anterior e apaga além da retenção.
 		sink.rotate();

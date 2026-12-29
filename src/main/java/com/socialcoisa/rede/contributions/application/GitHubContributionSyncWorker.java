@@ -27,7 +27,7 @@ public class GitHubContributionSyncWorker {
 		this.enabled = enabled;
 	}
 
-	@Scheduled(cron = "${rede.github.sync-cron:0 0 */6 * * *}")
+	@Scheduled(cron = "${rede.github.sync-cron:0 0 */6 * * *}", scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

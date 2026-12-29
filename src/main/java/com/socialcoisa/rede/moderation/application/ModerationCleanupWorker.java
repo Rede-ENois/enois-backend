@@ -1,5 +1,7 @@
 package com.socialcoisa.rede.moderation.application;
 
+import java.util.List;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -38,14 +40,35 @@ public class ModerationCleanupWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.cleanup-initial-delay-ms:120000}",
-		fixedDelayString = "${rede.moderation.cleanup-delay-ms:1800000}")
+		fixedDelayString = "${rede.moderation.cleanup-delay-ms:1800000}",
+			scheduler = "agendadorModeracao")
 	@Transactional
 	public void closeReportsAgainstBannedOrRemovedUsers() {
-		int closed = 0;
-		for (Report report : reports.findByStatus(ReportStatus.PENDING, LIMIT)) {
+		List<Report> pendentes = reports.findByStatus(ReportStatus.PENDING, LIMIT);
+		java.util.Map<String, ModerationService.ReportReview> reviews = new java.util.LinkedHashMap<>();
+		java.util.Set<String> authorIds = new java.util.HashSet<>();
+		for (Report report : pendentes) {
 			try {
 				ModerationService.ReportReview review = moderation.review(report.id());
-				boolean banned = review.authorId() != null && sanctionGate.banned(review.authorId());
+				reviews.put(report.id(), review);
+				if (review.authorId() != null) {
+					authorIds.add(review.authorId());
+				}
+			}
+			catch (RuntimeException perReport) {
+				LOG.warn("Não foi possível saneiar a denúncia {}: {}", report.id(), perReport.getMessage());
+			}
+		}
+		java.util.Set<String> bannedAuthors = authorIds.isEmpty() ? java.util.Set.of()
+			: sanctionGate.bannedAmong(authorIds);
+		int closed = 0;
+		for (Report report : pendentes) {
+			ModerationService.ReportReview review = reviews.get(report.id());
+			if (review == null) {
+				continue;
+			}
+			try {
+				boolean banned = review.authorId() != null && bannedAuthors.contains(review.authorId());
 				boolean orphan = review.authorId() == null && review.content() == null;
 				if (!banned && !orphan) {
 					continue;

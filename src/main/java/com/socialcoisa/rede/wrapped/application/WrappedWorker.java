@@ -58,7 +58,7 @@ class WrappedWorker {
 		this.forcarJanela = forcarJanela;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.wrapped.delay-ms:60000}")
+	@Scheduled(fixedDelayString = "${rede.wrapped.delay-ms:60000}", scheduler = "agendadorManutencao")
 	void passo() {
 		try {
 			if (!habilitado) {

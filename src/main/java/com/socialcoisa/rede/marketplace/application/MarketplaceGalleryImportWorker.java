@@ -54,7 +54,8 @@ public class MarketplaceGalleryImportWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.marketplace.gallery-import-initial-delay-ms:90000}",
-		fixedDelayString = "${rede.marketplace.gallery-import-delay-ms:3600000}")
+		fixedDelayString = "${rede.marketplace.gallery-import-delay-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void importPublishedThemes() {
 		List<ThemePackage> published = themes.findPublished(MAX_THEMES);
 		if (published.isEmpty()) {

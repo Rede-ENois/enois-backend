@@ -61,6 +61,13 @@ class JobController {
 	private final com.socialcoisa.rede.companies.application.CompanyService companyService;
 	private final com.socialcoisa.rede.jobs.application.JobCompatibilityService compatibility;
 
+	/**
+	 * A listagem mostra no máximo duas linhas da descrição (o card do front usa line-clamp-2). O
+	 * corpo inteiro continua no detalhe {@code GET /jobs/{id}}; mandar 20 descrições completas na
+	 * lista fazia a resposta passar de meio megabyte.
+	 */
+	static final int LIMITE_DESCRICAO_LISTA = 280;
+
 	JobController(IdempotencyApplicationService idempotency, CurrentUserResolver currentUserResolver,
 			JobService jobService, CursorCodec cursorCodec,
 			com.socialcoisa.rede.profile.application.port.out.UserProfileRepository userProfileRepository,
@@ -462,7 +469,8 @@ class JobController {
 					owner ? counts.getOrDefault(job.id(), 0) : 0, authorOf(job), fieldViews(job),
 					job.status().name(), job.closedAt() != null ? job.closedAt().toString() : null,
 					"INTERNAL", null, null, null,
-					job.description(), formatAmount(job.salaryMin()), formatAmount(job.salaryMax()),
+					kind == PageKind.LIST ? resumoLista(job.description()) : job.description(),
+					formatAmount(job.salaryMin()), formatAmount(job.salaryMax()),
 					job.salaryPeriod(), salaryLabel(job), false, slugs.get(job.companyId()),
 					job.applicationDeadline() != null ? job.applicationDeadline().toString() : null, null);
 			})
@@ -515,7 +523,7 @@ class JobController {
 		boolean showApplyEmail = viewer != null;
 		var compat = compatibility.forViewer(viewer);
 		List<JobContractViews.JobView> items = found.stream()
-			.map(job -> toExternalView(job, false, showApplyEmail, compat)).toList();
+			.map(job -> toExternalView(job, false, showApplyEmail, compat, true)).toList();
 		// Cursor só na ordenação por data: nas outras, a posição não é estável entre páginas.
 		String nextCursor = null;
 		if (found.size() == limit
@@ -577,7 +585,7 @@ class JobController {
 		var compat = compatibility.forViewer(viewer);
 		boolean showApplyEmail = viewer != null;
 		return externalJobRepository.search(search).stream()
-			.map(job -> toExternalView(job, false, showApplyEmail, compat)).toList();
+			.map(job -> toExternalView(job, false, showApplyEmail, compat, true)).toList();
 	}
 
 	private JobContractViews.JobView toExternalView(ExternalJob job) {
@@ -603,18 +611,36 @@ class JobController {
 	 */
 	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail,
 			com.socialcoisa.rede.jobs.domain.JobCompatibility compat) {
+		return toExternalView(job, owner, showApplyEmail, compat, false);
+	}
+
+	private JobContractViews.JobView toExternalView(ExternalJob job, boolean owner, boolean showApplyEmail,
+			com.socialcoisa.rede.jobs.domain.JobCompatibility compat, boolean resumirDescricao) {
 		var details = job.details();
 		int matchScore = compat == null ? 0
 			: compat.scoreOf(List.of(), job.title() + " " + (job.description() == null ? "" : job.description()),
 				details == null ? null : details.city(), details == null ? null : details.state(),
 				details == null ? null : details.workModel());
+		String descricao = resumirDescricao ? resumoLista(job.description()) : job.description();
 		return new JobContractViews.JobView(job.id(), job.title(), job.company(), null, job.location(), null, null,
 			job.salary(), job.currency(), List.of(),
 			job.importedAt() != null ? job.importedAt().toString() : null, matchScore, false, false, owner, 0, null,
 			List.of(), "OPEN", null, "EXTERNAL", job.url(), job.platform(),
 			showApplyEmail ? job.applyEmail() : null,
-			job.description(), job.salaryMin(), job.salaryMax(), job.salaryPeriod(), externalSalaryLabel(job),
+			descricao, job.salaryMin(), job.salaryMax(), job.salaryPeriod(), externalSalaryLabel(job),
 			job.salaryNotInformed(), null, null, JobContractViews.ExternalDetailsView.of(job));
+	}
+
+	/** Resumo da descrição para o card da listagem: preserva o início até o limite, sem quebrar par. */
+	static String resumoLista(String descricao) {
+		if (descricao == null || descricao.isEmpty()) {
+			return descricao;
+		}
+		if (descricao.codePointCount(0, descricao.length()) <= LIMITE_DESCRICAO_LISTA) {
+			return descricao;
+		}
+		int fim = descricao.offsetByCodePoints(0, LIMITE_DESCRICAO_LISTA);
+		return descricao.substring(0, fim).stripTrailing() + "…";
 	}
 
 	private JobContractViews.JobView toView(Job job, String viewer, boolean applied, boolean saved, int applicationsCount) {

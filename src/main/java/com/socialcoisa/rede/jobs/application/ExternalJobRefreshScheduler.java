@@ -56,7 +56,7 @@ public class ExternalJobRefreshScheduler {
 	}
 
 	/** Cron padrao: 00:00 todos os dias (fuso do servidor). */
-	@Scheduled(cron = "${rede.jobs.import.external-refresh-cron:0 0 0 * * *}")
+	@Scheduled(cron = "${rede.jobs.import.external-refresh-cron:0 0 0 * * *}", scheduler = "agendadorManutencao")
 	public void refreshNightly() {
 		if (!enabled) {
 			return;

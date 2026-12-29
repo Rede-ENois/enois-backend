@@ -76,4 +76,24 @@ class RequestObservabilityFilterTests {
 
 		assertThat(audit.list).isEmpty();
 	}
+
+	@Test
+	void preflightEActuatorNaoEntramNoAccessLogEmInfo() throws Exception {
+		Logger logger = (Logger) LoggerFactory.getLogger(RequestObservabilityFilter.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			filter.doFilter(new MockHttpServletRequest("OPTIONS", "/feed/posts"), new MockHttpServletResponse(),
+				(req, res) -> {
+				});
+			filter.doFilter(new MockHttpServletRequest("GET", "/actuator/prometheus"),
+				new MockHttpServletResponse(), (req, res) -> {
+				});
+			assertThat(appender.list).isEmpty();
+		}
+		finally {
+			logger.detachAppender(appender);
+		}
+	}
 }

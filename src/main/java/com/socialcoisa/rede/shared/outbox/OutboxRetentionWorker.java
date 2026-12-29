@@ -60,7 +60,8 @@ class OutboxRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.outbox.retention.initial-delay-ms:600000}",
-			fixedDelayString = "${rede.outbox.retention.interval-ms:3600000}")
+			fixedDelayString = "${rede.outbox.retention.interval-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	void run() {
 		if (!enabled) {
 			return;

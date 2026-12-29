@@ -55,7 +55,8 @@ public class SuspensionExpiryWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.suspension.expiry-initial-delay-ms:120000}",
-		fixedDelayString = "${rede.moderation.suspension.expiry-delay-ms:1800000}")
+		fixedDelayString = "${rede.moderation.suspension.expiry-delay-ms:1800000}",
+			scheduler = "agendadorModeracao")
 	@Transactional
 	public void expireSuspensions() {
 		if (!enabled) {

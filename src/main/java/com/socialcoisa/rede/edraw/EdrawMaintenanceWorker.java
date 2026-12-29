@@ -18,7 +18,8 @@ public class EdrawMaintenanceWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.edraw.expiry-initial-delay-ms:120000}",
-		fixedDelayString = "${rede.edraw.expiry-delay-ms:900000}")
+		fixedDelayString = "${rede.edraw.expiry-delay-ms:900000}",
+			scheduler = "agendadorManutencao")
 	public void expireBoosters() {
 		int expired = boosters.expireDue();
 		if (expired > 0) {

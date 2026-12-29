@@ -96,7 +96,8 @@ public class SuspiciousAutoBanWorker {
 	// Contenção rápida: 1 min depois do boot e a cada 3 min. A varredura olha só as 500 contas
 	// mais recentes da janela, então rodar miúdo custa pouco — e o ataque não cresce por 15 min.
 	@Scheduled(initialDelayString = "${rede.moderation.auto-ban.initial-delay-ms:15000}",
-			fixedDelayString = "${rede.moderation.auto-ban.interval-ms:180000}")
+			fixedDelayString = "${rede.moderation.auto-ban.interval-ms:180000}",
+			scheduler = "agendadorModeracao")
 	public void run() {
 		if (!enabled) {
 			return;

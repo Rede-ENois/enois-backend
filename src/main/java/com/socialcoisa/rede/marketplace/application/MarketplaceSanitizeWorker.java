@@ -63,7 +63,8 @@ public class MarketplaceSanitizeWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.marketplace.sanitize-initial-delay-ms:90000}",
-		fixedDelayString = "${rede.marketplace.sanitize-delay-ms:3600000}")
+		fixedDelayString = "${rede.marketplace.sanitize-delay-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void sanitize() {
 		sanitizeNow();
 	}

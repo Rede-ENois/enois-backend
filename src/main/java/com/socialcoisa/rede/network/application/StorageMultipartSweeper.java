@@ -84,7 +84,8 @@ public class StorageMultipartSweeper {
 	}
 
 	@Scheduled(initialDelayString = "${rede.storage.multipart.sweep-initial-delay-ms:600000}",
-		fixedDelayString = "${rede.storage.multipart.sweep-delay-ms:3600000}")
+		fixedDelayString = "${rede.storage.multipart.sweep-delay-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;
