@@ -92,9 +92,10 @@ public class RequestObservabilityFilter extends OncePerRequestFilter {
 			// Health probes do Kubernetes batem a cada 10s: em INFO eles inundariam (e encareceriam)
 			// o CloudWatch sem dizer nada sobre o produto. Continuam disponíveis em DEBUG.
 			boolean probe = isProbe(request.getRequestURI());
+			boolean preflight = "OPTIONS".equals(method);
 			boolean clientDisconnected = Boolean.TRUE
 				.equals(request.getAttribute(GlobalExceptionHandler.CLIENT_DISCONNECTED_ATTRIBUTE));
-			var event = clientDisconnected || probe ? LOGGER.atDebug()
+			var event = clientDisconnected || probe || preflight ? LOGGER.atDebug()
 				: status >= 500 ? LOGGER.atError() : LOGGER.atInfo();
 			// http.method/http.path NAO entram via addKeyValue aqui: eles ja estao no MDC (acima) e o
 			// encoder estruturado (ECS) os inclui automaticamente nesta mesma linha. Repeti-los colidia
@@ -189,7 +190,7 @@ public class RequestObservabilityFilter extends OncePerRequestFilter {
 	/** Health probes e actuator: não entram no access log em INFO (ver {@link #SLOW_REQUEST_MS}). */
 	private static boolean isProbe(String uri) {
 		return uri.equals("/livez") || uri.equals("/readyz")
-			|| uri.startsWith("/actuator/health");
+			|| uri.equals("/actuator") || uri.startsWith("/actuator/");
 	}
 
 	/** Client-controlled: truncated and stripped of control chars so it cannot forge log lines. */
