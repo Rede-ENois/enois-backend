@@ -8,7 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
- * Permissão temporária de um nó {@code BROWSER} (V412). Cada concessão nova do mesmo escopo nasce
+ * Permissão temporária de um nó {@code BROWSER} (V413). Cada concessão nova do mesmo escopo nasce
  * com a geração seguinte e supera a anterior; revogação é sempre condicional (só toca linha ainda
  * não revogada), então duas revogações concorrentes não reescrevem o motivo original.
  */

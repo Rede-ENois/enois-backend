@@ -7,7 +7,7 @@ import java.util.Optional;
 import com.socialcoisa.rede.network.domain.BrowserPermissionRecord;
 
 /**
- * Permissões temporárias e usos únicos dos nós {@code BROWSER} (V412).
+ * Permissões temporárias e usos únicos dos nós {@code BROWSER} (V413).
  *
  * <p>As escritas de revogação são condicionais para não tocar permissões já encerradas; o uso é
  * inserido com índice único {@code (permission_id, use_nonce)} — duas requisições com o mesmo

@@ -159,7 +159,7 @@ public class IpRateLimiter {
 			// que se quer impedir. `0` desliga.
 			@Value("${rede.security.rate-limit.s3-request.limit:600}") int s3RequestLimit,
 			@Value("${rede.security.rate-limit.s3-request.window-minutes:1}") long s3RequestWindowMinutes,
-			// Rotas públicas do nó BROWSER (V409/V412): defaults próprios por tipo de chamada.
+			// Rotas públicas do nó BROWSER (V409/V413): defaults próprios por tipo de chamada.
 			@Value("${rede.security.rate-limit.browser-challenge.limit:30}") int browserChallengeLimit,
 			@Value("${rede.security.rate-limit.browser-challenge.window-minutes:15}") long browserChallengeWindowMinutes,
 			@Value("${rede.security.rate-limit.browser-credential.limit:20}") int browserCredentialLimit,

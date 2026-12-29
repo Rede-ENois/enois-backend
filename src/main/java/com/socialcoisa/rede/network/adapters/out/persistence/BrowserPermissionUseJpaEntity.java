@@ -8,7 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 /**
- * Uso único de uma permissão de nó {@code BROWSER} (V412): uma operação autorizada, identificada
+ * Uso único de uma permissão de nó {@code BROWSER} (V413): uma operação autorizada, identificada
  * pelo nonce que o dispositivo enviou. O índice único {@code (permission_id, use_nonce)} é a trava
  * atômica contra replay — a mesma operação nunca vira duas autorizações.
  */

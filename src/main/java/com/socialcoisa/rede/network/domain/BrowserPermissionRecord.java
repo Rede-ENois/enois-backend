@@ -3,7 +3,7 @@ package com.socialcoisa.rede.network.domain;
 import java.time.Instant;
 
 /**
- * Permissão temporária de um nó {@code BROWSER} (V412).
+ * Permissão temporária de um nó {@code BROWSER} (V413).
  *
  * <p>{@code generation} é monotônica por {@code (nodeId, scope)}: cada nova concessão nasce com a
  * geração seguinte e supera a anterior. O dispositivo guarda a maior geração vista e recusa
