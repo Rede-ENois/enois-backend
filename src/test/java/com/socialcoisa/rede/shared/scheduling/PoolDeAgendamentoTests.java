@@ -66,23 +66,35 @@ class PoolDeAgendamentoTests {
 	}
 
 	@Test
-	void o_executor_de_manutencao_sobe_com_a_thread_da_manutencao() {
+	void os_tres_executores_sobem_com_a_thread_do_proprio_pool() {
 		var propriedades = new org.springframework.boot.autoconfigure.task.TaskSchedulingProperties();
 		propriedades.setThreadNamePrefix("rede-sched-");
-		var agendador = (org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler) new SchedulePoolsConfig()
-			.agendadorManutencao(new org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder(), propriedades);
+		propriedades.getPool().setSize(3);
+		var config = new SchedulePoolsConfig();
+		var builder = new org.springframework.boot.task.ThreadPoolTaskSchedulerBuilder();
+		var agendadores = java.util.Map.of(
+			PoolDeAgendamento.ENTREGA, (org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler) config
+				.agendadorEntrega(builder, propriedades),
+			PoolDeAgendamento.MODERACAO, (org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler) config
+				.agendadorModeracao(builder, propriedades),
+			PoolDeAgendamento.MANUTENCAO, (org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler) config
+				.agendadorManutencao(builder, propriedades));
 		try {
-			agendador.initialize();
-			var thread = agendador.getScheduledThreadPoolExecutor().getThreadFactory().newThread(() -> {
-			});
-			assertThat(thread.getName()).startsWith("rede-sched-manutencao-");
-			int antes = agendador.getScheduledThreadPoolExecutor().getQueue().size();
-			agendador.schedule(() -> {
-			}, java.time.Instant.now().plusSeconds(3600));
-			assertThat(agendador.getScheduledThreadPoolExecutor().getQueue().size()).isEqualTo(antes + 1);
+			for (var entrada : agendadores.entrySet()) {
+				var agendador = entrada.getValue();
+				agendador.initialize();
+				var thread = agendador.getScheduledThreadPoolExecutor().getThreadFactory().newThread(() -> {
+				});
+				assertThat(thread.getName()).startsWith("rede-sched-" + entrada.getKey() + "-");
+				assertThat(agendador.getScheduledThreadPoolExecutor().getCorePoolSize()).isEqualTo(3);
+				int antes = agendador.getScheduledThreadPoolExecutor().getQueue().size();
+				agendador.schedule(() -> {
+				}, java.time.Instant.now().plusSeconds(3600));
+				assertThat(agendador.getScheduledThreadPoolExecutor().getQueue().size()).isEqualTo(antes + 1);
+			}
 		}
 		finally {
-			agendador.shutdown();
+			agendadores.values().forEach(org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler::shutdown);
 		}
 	}
 }

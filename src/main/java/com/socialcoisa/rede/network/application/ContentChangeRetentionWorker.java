@@ -53,7 +53,8 @@ public class ContentChangeRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.network.content.changes.retention.initial-delay-ms:600000}",
-			fixedDelayString = "${rede.network.content.changes.retention.delay-ms:3600000}")
+			fixedDelayString = "${rede.network.content.changes.retention.delay-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	void sweep() {
 		if (!enabled) {
 			return;

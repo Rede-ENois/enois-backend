@@ -67,7 +67,8 @@ public class MediaSafetySweepWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.media.initial-delay-ms:45000}",
-			fixedDelayString = "${rede.moderation.media.interval-ms:300000}")
+			fixedDelayString = "${rede.moderation.media.interval-ms:300000}",
+			scheduler = "agendadorModeracao")
 	public void run() {
 		if (!mediaSafety.enabled()) {
 			return;

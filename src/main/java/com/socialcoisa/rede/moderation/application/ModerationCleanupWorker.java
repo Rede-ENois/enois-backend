@@ -38,7 +38,8 @@ public class ModerationCleanupWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.cleanup-initial-delay-ms:120000}",
-		fixedDelayString = "${rede.moderation.cleanup-delay-ms:1800000}")
+		fixedDelayString = "${rede.moderation.cleanup-delay-ms:1800000}",
+			scheduler = "agendadorModeracao")
 	@Transactional
 	public void closeReportsAgainstBannedOrRemovedUsers() {
 		int closed = 0;

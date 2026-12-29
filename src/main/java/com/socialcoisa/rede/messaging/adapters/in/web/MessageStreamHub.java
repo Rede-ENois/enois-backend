@@ -196,7 +196,7 @@ public class MessageStreamHub {
 	}
 
 	/** Keeps idle streams alive through proxies that drop silent connections (often at 60s). */
-	@Scheduled(fixedDelay = 25_000, initialDelay = 25_000)
+	@Scheduled(fixedDelay = 25_000, initialDelay = 25_000, scheduler = "agendadorEntrega")
 	void heartbeat() {
 		streams.forEach((userId, userStreams) -> {
 			for (SseEmitter emitter : userStreams) {

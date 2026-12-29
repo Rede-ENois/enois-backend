@@ -47,7 +47,8 @@ public class EmailLogRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.email-log.retention.initial-delay-ms:300000}",
-			fixedDelayString = "${rede.email-log.retention.interval-ms:3600000}")
+			fixedDelayString = "${rede.email-log.retention.interval-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

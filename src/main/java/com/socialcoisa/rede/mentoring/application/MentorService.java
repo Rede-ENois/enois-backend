@@ -608,7 +608,8 @@ public class MentorService {
 	 * worker aplica a mesma regra da leitura, sem mexer no dinheiro do escrow.
 	 */
 	@Scheduled(fixedDelayString = "${rede.mentoring.session-completion-delay-ms:300000}",
-		initialDelayString = "${rede.mentoring.session-completion-initial-delay-ms:120000}")
+		initialDelayString = "${rede.mentoring.session-completion-initial-delay-ms:120000}",
+			scheduler = "agendadorManutencao")
 	public void completeFinishedSessions() {
 		Instant now = clock.instant();
 		List<MentorSession> scheduled = repository.findScheduledSessions();
@@ -811,7 +812,7 @@ public class MentorService {
 	 * {@code settledAt} distingue "concluída e paga" de "concluída esperando a janela", e é o que
 	 * impede o dinheiro de ser liberado duas vezes.
 	 */
-	@Scheduled(fixedDelay = 3_600_000, initialDelay = 600_000)
+	@Scheduled(fixedDelay = 3_600_000, initialDelay = 600_000, scheduler = "agendadorManutencao")
 	public void settleExpiredSessions() {
 		Instant now = clock.instant();
 		for (MentorSession candidate : repository.findUnsettledPaidSessions()) {

@@ -32,7 +32,8 @@ public class IdentityReleaseWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.identity.didit.release-initial-delay-ms:300000}",
-		fixedDelayString = "${rede.identity.didit.release-scan-delay-ms:900000}")
+		fixedDelayString = "${rede.identity.didit.release-scan-delay-ms:900000}",
+			scheduler = "agendadorManutencao")
 	public void tick() {
 		if (!enabled) {
 			return;

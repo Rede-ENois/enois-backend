@@ -49,7 +49,8 @@ public class AuthSessionRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.auth.session-retention.initial-delay-ms:600000}",
-			fixedDelayString = "${rede.auth.session-retention.interval-ms:3600000}")
+			fixedDelayString = "${rede.auth.session-retention.interval-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

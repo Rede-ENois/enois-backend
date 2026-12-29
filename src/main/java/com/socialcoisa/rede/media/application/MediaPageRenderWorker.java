@@ -39,7 +39,8 @@ public class MediaPageRenderWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.media.pages.initial-delay-ms:900000}",
-			fixedDelayString = "${rede.media.pages.interval-ms:600000}")
+			fixedDelayString = "${rede.media.pages.interval-ms:600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		try {
 			int handled = render.sweep(batch, grace);

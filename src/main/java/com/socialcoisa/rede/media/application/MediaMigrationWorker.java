@@ -30,7 +30,8 @@ class MediaMigrationWorker {
 	}
 
 	@Scheduled(fixedDelayString = "${rede.media.migration.delay-ms:30000}",
-		initialDelayString = "${rede.media.migration.initial-delay-ms:45000}")
+		initialDelayString = "${rede.media.migration.initial-delay-ms:45000}",
+			scheduler = "agendadorManutencao")
 	void run() {
 		try {
 			MediaMigrationService.MigrationResult result = service.runOnce(batchSize, batchSize);

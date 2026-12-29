@@ -152,7 +152,7 @@ public class NodeUptimeService {
 			this.enabled = enabled;
 		}
 
-		@Scheduled(cron = "${rede.network.uptime.retention.cron:0 20 4 * * *}")
+		@Scheduled(cron = "${rede.network.uptime.retention.cron:0 20 4 * * *}", scheduler = "agendadorManutencao")
 		public void run() {
 			if (!enabled) {
 				return;

@@ -33,7 +33,7 @@ public class CallExpiryWorker {
 		this.clock = clock;
 	}
 
-	@Scheduled(fixedDelay = 5_000, initialDelay = 10_000)
+	@Scheduled(fixedDelay = 5_000, initialDelay = 10_000, scheduler = "agendadorEntrega")
 	void sweep() {
 		Instant now = clock.instant();
 		// O prazo das abertas já embute o abandono: o domínio decide o estado final pelo estado atual.

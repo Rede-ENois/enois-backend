@@ -24,7 +24,7 @@ class DeceptionMetrics {
 		this.meters = meters;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.deception.intervalo-metricas-ms:5000}")
+	@Scheduled(fixedDelayString = "${rede.deception.intervalo-metricas-ms:5000}", scheduler = "agendadorManutencao")
 	void atualiza() {
 		if (!settings.enabled()) {
 			return;

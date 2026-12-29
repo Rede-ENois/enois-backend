@@ -35,7 +35,7 @@ class NetworkSchedulerWorker {
 		this.enabled = enabled;
 	}
 
-	@Scheduled(fixedDelayString = "${rede.network.scheduler.delay-ms:5000}")
+	@Scheduled(fixedDelayString = "${rede.network.scheduler.delay-ms:5000}", scheduler = "agendadorManutencao")
 	void sweep() {
 		if (!enabled) {
 			return;

@@ -32,7 +32,8 @@ class EdgeCacheWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.network.edge.cache.initial-delay-ms:90000}",
-			fixedDelayString = "${rede.network.edge.cache.delay-ms:120000}")
+			fixedDelayString = "${rede.network.edge.cache.delay-ms:120000}",
+			scheduler = "agendadorManutencao")
 	void sweep() {
 		if (!enabled) {
 			return;
