@@ -3,7 +3,9 @@ package com.socialcoisa.rede.moderation.application;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -105,10 +107,14 @@ public class SanctionProposalService {
 	public List<ProposalView> pending(String viewerId, int limit) {
 		long moderatorCount = moderatorCount();
 		int required = requiredVotes(moderatorCount);
-		return proposals.findByStatus(SanctionProposalStatus.PENDING, limit).stream()
-			// Alvo banido por outro caminho (admin, lote, automação): a votação perdeu o objeto.
-			// some da fila em vez de ficar pedindo votos para uma decisão já tomada.
-			.filter(proposal -> !sanctionGate.banned(proposal.targetUserId()))
+		List<SanctionProposal> abertas = proposals.findByStatus(SanctionProposalStatus.PENDING, limit);
+		// Alvo banido por outro caminho (admin, lote, automação): a votação perdeu o objeto.
+		// some da fila em vez de ficar pedindo votos para uma decisão já tomada. Em lote.
+		Set<String> bannedTargets = abertas.isEmpty() ? Set.of()
+			: sanctionGate.bannedAmong(abertas.stream().map(SanctionProposal::targetUserId)
+				.collect(Collectors.toSet()));
+		return abertas.stream()
+			.filter(proposal -> !bannedTargets.contains(proposal.targetUserId()))
 			.map(proposal -> view(proposal.withRequiredVotes(required), viewerId, moderatorCount))
 			.toList();
 	}

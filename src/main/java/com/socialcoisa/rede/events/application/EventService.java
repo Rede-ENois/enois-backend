@@ -3,7 +3,9 @@ package com.socialcoisa.rede.events.application;
 import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -332,9 +334,13 @@ public class EventService {
 		}
 		List<Event> fetched = repository.findAll(format, uf, cityKey, before, recurringOnly, limit);
 		List<Event> visible = includePast ? fetched : fetched.stream().filter(event -> !hasEnded(event)).toList();
-		// Evento de conta banida sai da vitrine (o conteúdo dela já está sendo limpo).
+		// Evento de conta banida sai da vitrine (o conteúdo dela já está sendo limpo). Em lote: uma
+		// consulta por página, não uma por evento.
+		Set<String> bannedCreators = visible.isEmpty() ? Set.of()
+			: sanctionGate.bannedAmong(visible.stream().map(Event::createdBy)
+				.filter(java.util.Objects::nonNull).collect(Collectors.toSet()));
 		visible = visible.stream()
-			.filter(event -> !sanctionGate.banned(event.createdBy()))
+			.filter(event -> !bannedCreators.contains(event.createdBy()))
 			.filter(event -> !suspiciousText.matches(event.title(), event.host()))
 			.toList();
 		return new EventPage(visible, fetched);

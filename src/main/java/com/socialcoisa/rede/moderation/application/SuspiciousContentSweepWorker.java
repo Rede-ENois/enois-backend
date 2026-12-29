@@ -124,9 +124,11 @@ public class SuspiciousContentSweepWorker {
 		int banned = 0;
 		int banFailures = 0;
 		if (!config.dryRun()) {
+			java.util.Set<String> alreadyBanned = authors.isEmpty() ? java.util.Set.of()
+				: sanctionGate.bannedAmong(authors.keySet());
 			for (var entry : authors.entrySet()) {
 				String authorId = entry.getKey();
-				if (sanctionGate.banned(authorId)) {
+				if (alreadyBanned.contains(authorId)) {
 					continue;
 				}
 				var profile = profiles.findById(authorId).orElse(null);
