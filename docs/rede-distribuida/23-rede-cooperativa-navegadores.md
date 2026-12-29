@@ -1,13 +1,14 @@
-# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapa B
+# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–C
 
 Esta entrega responde ao pedido de evoluir a rede cooperativa do Énóis para uma **rede P2P híbrida
 cooperativa**, em que os navegadores das pessoas também podem ser nós voluntários, sem reescrever o
 monólito Java e sem criar uma segunda infraestrutura concorrente.
 
 O trabalho foi dividido em etapas pequenas e reversíveis (A–I, §10). Este documento consolida a
-**Etapa A (auditoria)** e registra o que foi de fato entregue na **Etapa B (contratos + identidade
-Browser Node)** — backend, frontend, migração, testes e limites. As etapas C–I estão descritas como
-plano verificável, não como funcionalidade existente.
+**Etapa A (auditoria)** e registra o que foi de fato entregue nas **Etapas B (contratos + identidade
+Browser Node)** e **C (runtime sem P2P, executor local em worker isolado)** — backend, frontend,
+migração, testes e limites. As etapas D–I estão descritas como plano verificável, não como
+funcionalidade existente.
 
 > Regra que vale para o documento inteiro: só aparece como **entregue** o que existe no código e tem
 > teste executado; tudo o mais está marcado como **proposto** ou **fora do escopo desta etapa**.
@@ -70,7 +71,7 @@ O que **não** existia:
 
 ### 3.1 Backend (o que foi reutilizado sem duplicar)
 
-| ativo existente | onde | uso na Etapa B |
+| ativo existente | onde | uso nas Etapas B–C |
 |---|---|---|
 | Autoridade de usuário/sessão | `CurrentUserResolver`, `WriteRouteInterceptor` | rotas de registro/lista/limites/revogação exigem sessão; três rotas de dispositivo são públicas de propósito e declaradas nas listas de escrita pública |
 | Tabela e entidade de nós | `network_nodes`, `NetworkNodeJpaEntity` | ganhou `node_kind` e colunas de dispositivo/limites/capabilities; nós antigos continuam `SERVER` por default |
@@ -85,7 +86,7 @@ O que **não** existia:
 
 ### 3.2 Frontend (o que foi reutilizado)
 
-| ativo existente | onde | uso na Etapa B |
+| ativo existente | onde | uso nas Etapas B–C |
 |---|---|---|
 | Cliente de API de sessão | `src/lib/api-client.ts` (`api`, `apiUrl`, `ApiError`) | registro, listagem, PATCH de limites e revogação usam cookies HttpOnly + CSRF + origem |
 | Origem declarada | `src/lib/api/client-origin.ts` | chamadas públicas levam `X-Client-Origin` |
@@ -99,21 +100,21 @@ O que **não** existia:
 
 ## 4. Mapa de lacunas
 
-| lacuna identificada | antes | o que a Etapa B fecha | o que continua aberto (C–I) |
+| lacuna identificada | antes | o que as Etapas B–C fecham | o que continua aberto (D–I) |
 |---|---|---|---|
 | Tipo de nó | só servidor implícito | `NodeKind` (`SERVER`/`BROWSER`), coluna `node_kind`, filtros em scheduler/listagens | política de tarefas/quotas específica de `BROWSER` (D/E/G/H) |
 | Identidade do dispositivo | API key emitida por admin | chave ECDSA P-256 não exportável gerada no navegador; JWK público no servidor; prova de posse em duas fases | atestação de hardware, troca de chave guiada, rotação de chave do dispositivo |
 | Credencial do dispositivo | não existia | bearer curta `bnc_...`, hash no banco, rotação a cada renovação, TTL 15 min | escopo fino por operação, limite de taxa dedicado |
-| Revogação | só nó servidor | revogação pelo dono, status terminal, credenciais derrubadas, runtime bloqueia e limpa chave local | propagação para Data Plane P2P e cache offline (D/F) |
+| Revogação | só nó servidor | revogação pelo dono, status terminal, credenciais derrubadas, runtime bloqueia e limpa chave local; **C:** revogação local/descoberta encerra o worker e apaga a fila local | propagação para Data Plane P2P e cache offline (D/F) |
 | Registro | nó via admin | registro pelo dono na sessão + desafio assinado; nó nasce `ACTIVE`, perfis vazios | catálogo/diretório de descoberta, disponibilidade, moderação admin de nós BROWSER |
-| UI de participação | não existia | seção Rede cooperativa com opt-in explícito, limites, consentimentos, estado, dispositivos e revogação | consentimentos finos por tipo de tarefa, métricas reais, tela de atividade |
-| Runtime no navegador | não existia | módulo `cooperative-network` sem React: identidade, capabilities, API, lifecycle, heartbeat visível, renovação | workers/WASM, fila local, limites de CPU/memória/banda em execução (C) |
-| Execução cooperativa | não existia | — | tarefas assinadas, validação independente, idempotência, cancelamento, timeout (C/D/G) |
-| Armazenamento no navegador | não existia | — | IndexedDB/OPFS, fragmentos cifrados, integridade, expiração, reconciliação (H) |
+| UI de participação | não existia | seção Rede cooperativa com opt-in explícito, limites, consentimentos, estado, dispositivos e revogação; **C:** estado e contadores reais do executor local, disponibilidade de worker e último erro | consentimentos finos por tipo de tarefa, métricas de rede/storage, tela de atividade (D/G/H) |
+| Runtime no navegador | não existia | módulo `cooperative-network` sem React: identidade, capabilities, API, lifecycle, heartbeat visível, renovação; **C:** executor local em Web Worker dedicado, protocolo tipado, fila persistida em IndexedDB v2, limites e recuperação | P2P/WebRTC, sinalização, descoberta e WASM (avaliar em G quando houver necessidade demonstrada) (F/I) |
+| Execução cooperativa | não existia | **C:** tarefa local tipada `SHA256_DIGEST`, idempotência, cancelamento, timeout, retry limitado, validação independente do resultado na thread principal; nunca JS arbitrário | envelope remoto/assinado entre pares, permissões por tipo, resultado assinado e validação entre dispositivos (D/G) |
+| Armazenamento no navegador | não existia | **C:** IndexedDB persistente só para a fila local de execução (banco v2, store `execution-jobs`) | OPFS, fragmentos cifrados, integridade, expiração, disponibilidade e reconciliação (H) |
 | Transporte P2P | não existia | — | WebRTC Data Channels, sinalização, STUN/TURN, multiplexação, verificação de par, fallback relay (F/I) |
 | Descoberta | só heartbeat de servidor | heartbeat BROWSER | descoberta distribuída, anúncio de capabilities/disponibilidade, rendezvous (E/I) |
-| Ciclo de vida oportunístico | nó servidor presumido vivo | heartbeat só com aba visível e opt-in; sem Service Worker | classificação de disponibilidade separada, suspensão/revogação de sessão de aba, múltiplas abas |
-| CSP | sem workers/WASM | inalterada de propósito | ajustar apenas quando workers/WASM entrarem (C) |
+| Ciclo de vida oportunístico | nó servidor presumido vivo | heartbeat só com aba visível e opt-in; sem Service Worker; **C:** execução pausa com aba oculta/suspensão/consentimento, devolve job a `QUEUED` sem gastar tentativa e limpa na revogação | classificação de disponibilidade separada, coordenação/liderança entre múltiplas abas (E/I) |
+| CSP | sem workers/WASM | **C:** `worker-src 'self'` para o worker da própria origem, sem `wasm-unsafe-eval`/`unsafe-eval` | WASM só se houver necessidade demonstrada; nenhuma origem externa/blob de worker |
 
 ## 5. Arquitetura proposta (híbrida cooperativa)
 
@@ -173,21 +174,23 @@ Um nó `BROWSER`:
 - não recebe API key de nó (`NodeKeyService.issue` → `409 NODE_KIND_UNSUPPORTED`);
 - tem rotas próprias em `/network/browser-nodes`.
 
-Na Etapa B o navegador só mantém identidade, limites consentidos e heartbeat. Nas etapas seguintes,
-`BROWSER` ganha política própria de tarefas e armazenamento — nunca herda permissão de servidor.
+Na Etapa B o navegador mantém identidade, limites consentidos e heartbeat; na Etapa C ganha
+execução local isolada (`SHA256_DIGEST`) sob fila e limites próprios, sem tráfego de rede. Ainda
+não há política de tarefas remotas nem armazenamento cooperativo — e `BROWSER` nunca herda
+permissão de servidor.
 
 ### 5.3 Runtime do navegador
 
-Vive fora de React/sessão em `src/modules/cooperative-network/` (Etapa B: identidade, capabilities,
-API, runtime e lifecycle). As camadas previstas:
+Vive fora de React/sessão em `src/modules/cooperative-network/` (Etapas B–C: identidade,
+capabilities, API, runtime/lifecycle e executor local). As camadas previstas:
 
 | camada | estado | responsabilidade |
 |---|---|---|
 | Identity | **entregue** | chave P-256 não exportável, JWK público, thumbprint RFC 7638, assinatura P1363, store IndexedDB injetável |
 | Capabilities | **parcial (declaração)** | detecta WebCrypto/IndexedDB/OPFS/WebRTC/Worker/WASM; declaração não é permissão |
-| Lifecycle | **parcial** | opt-in persistido, bootstrap, ativação/desativação, revogação, suspensão, visibilidade da aba, heartbeat |
-| Security | pendente (C/D) | permissões temporárias, validação de capabilities, limites de execução |
-| Execution | pendente (C/G) | Web Worker isolado, fila local, cancelamento, timeout, idempotência, sem JS arbitrário |
+| Lifecycle | **parcial (B+C)** | opt-in persistido, bootstrap, ativação/desativação, revogação, suspensão, visibilidade da aba, heartbeat; C: pausa/retomada do executor por consentimento/visibilidade/suspensão e limpeza na revogação |
+| Security | **parcial (C/D)** | C: limites locais de fila/entrada/saída/CPU/timeout e validação independente do resultado; D: permissões temporárias, capabilities como permissão, escopos por operação e rate limit |
+| Execution | **entregue (C, local)** | Web Worker dedicado por tarefa, protocolo v1 fechado, allowlist `SHA256_DIGEST`, fila persistida, idempotência, cancelamento, timeout, retry limitado, recuperação; G: tarefas remotas entre pares |
 | Storage/Replication | pendente (H) | IndexedDB/OPFS, fragmentos cifrados, integridade SHA-256, expiração e reconciliação |
 | Discovery/Transport | pendente (F/I) | WebRTC Data Channels, ICE/STUN/TURN, sinalização, reconexão, multiplexação, verificação de identidade, relay |
 
@@ -197,19 +200,21 @@ Premissa: **todo participante pode estar comprometido**, inclusive o navegador, 
 par P2P e o operador de relay. O Control Plane é confiável para autorização, mas não deve ser ponto
 único de falha do caminho de dados.
 
-| ameaça | vetor | controle entregue na B | limite / o que falta |
+| ameaça | vetor | controle entregue (B–C) | limite / o que falta |
 |---|---|---|---|
 | Clonagem da chave privada | exportar chave, copiar perfil | chave gerada com `extractable=false`; `CryptoKey` fica no IndexedDB e nunca vira JWK privado; thumbprint único impede dois nós com a mesma chave | cópia do perfil/disco ou script same-origin consegue **usar** o handle da chave (não exportar); sem atestação de hardware |
 | Replay de desafio | reenviar assinatura antiga | desafio de uso único com nonce aleatório e TTL 120 s; payload canônico amarra propósito, `challengeId`, nonce, thumbprint, `nodeId` e `expiresAt`; consumo por UPDATE condicional (`used_at`); replay → `409 BROWSER_CHALLENGE_REPLAY` | — |
 | Replay/roubo de credencial | interceptar bearer | TTL 15 min, só hash SHA-256 no banco, rotação revoga a anterior na mesma transação, comparação por hash; renovar exige nova assinatura da chave | janela de até 15 min permite heartbeat com token roubado; não renova nem altera limites/revoga sem sessão ou chave; token fica no IndexedDB |
 | Dispositivo revogado continuar operando | usar token antes de expirar | revogação marca nó `REVOKED` terminal, revoga credenciais ativas, heartbeat/renovação/desafio respondem 403, PATCH 409; runtime detecta e para | Data Plane P2P futuro precisa propagar revogação sem depender de online eterno (D/F) |
-| Dispositivo autorizado mas malicioso | dono com sessão registra nó | nó BROWSER nasce sem perfis, não entra no scheduler, não recebe API key de servidor; capabilities são só declaração; toda entrada é validada (JWK, limites, whitelist) | política de tarefas/resultados e limites de confiança por tarefa (C/D/G) |
+| Dispositivo autorizado mas malicioso | dono com sessão registra nó | nó BROWSER nasce sem perfis, não entra no scheduler, não recebe API key de servidor; capabilities são só declaração; toda entrada é validada (JWK, limites, whitelist); **C:** tarefa local só na allowlist tipada e resultado validado de novo na thread principal | política de tarefas/resultados remotos e limites de confiança por tarefa (D/G) |
+| Código arbitrário / loop infinito no navegador | tarefa tenta injetar script, loop ou consumo excessivo | **C:** allowlist fechada `SHA256_DIGEST`, payload fechado base64url canônico sem campos extras, nenhum `eval`/`Function`/`importScripts`, worker novo por tarefa, timeout + `terminate()`, orçamento de CPU, tetos de fila/entrada/saída; sem Web Worker o executor fica indisponível e nunca cai na thread principal | `cpuMs` mede tempo de parede em volta do digest nativo (não há preempção por instrução); worker isola acidentes, não XSS same-origin |
+| Tarefa duplicada ou replay local | reenvio da mesma tarefa após retry/recarga | **C:** `idempotencyKey` com deduplicação e `IDEMPOTENCY_CONFLICT` para mesma chave com pedido diferente; fila persistida; recuperação revalida registros; retry só para `WORKER_ERROR`/`WORKER_FAILED` até `maxAttempts` | idempotência local à fila carregada (chave terminal podada é esquecida) e sem coordenação entre abas/dispositivos; envelope remoto em D/G |
 | Peer não autorizado / nó falso | outro navegador se dizendo `nb_...` | B não tem P2P; identidade existe no Control Plane | F/I: autenticação mútua no Data Channel (desafio-assinatura com chave do dispositivo, credencial curta); nunca confiar em id/UUID isolado |
-| XSS / script same-origin | script no app lê IndexedDB | chave não exportável; CSP por nonce; nenhum `eval`; o runtime não executa JS recebido | origem é a base de confiança: XSS same-origin pode usar a chave e ler a credencial; workers isolam acidentes, não XSS |
+| XSS / script same-origin | script no app lê IndexedDB | chave não exportável; CSP por nonce; **C:** `worker-src 'self'` sem `wasm-unsafe-eval`; worker só aceita contrato tipado e nunca avalia código recebido; fila local revalidada | origem é a base de confiança: XSS same-origin pode usar a chave/worker/fila e ler a credencial; workers isolam acidentes, não XSS |
 | Forjamento de registro | registrar chave alheia ou sem sessão | registro exige sessão + desafio `REGISTER` assinado pela chave; `d` no JWK é recusado; chave duplicada `409` | — |
 | Abuso/DoS das rotas públicas | spam de desafio/heartbeat | validação estrita, limites de tamanho, TTL curto, desafio sem estado útil sem assinatura | **não há rate limit dedicado** nas três rotas públicas do navegador nesta etapa (ver §9) |
 | Vazamento de dados privados | storage P2P | nada é armazenado nem transferido em B | H: fragmentos cifrados, separação de dados privados, política de classes de dado |
-| Corrupção de fragmento/resultado | par malicioso | não se aplica em B | G/H: validação independente, hash/digest, idempotência, reconciliação; nunca executar JS arbitrário recebido |
+| Corrupção de fragmento/resultado | par malicioso | **C (local):** validação estrita de protocolo/resultado, recálculo independente do SHA-256 na thread principal, checagem de `byteLength` e teto de saída; registro local corrompido é descartado/corrigido ao carregar; job `RUNNING` interrompido volta à fila com tentativas limitadas | resultado vindo de par remoto com assinatura/validação independente (D/G) e fragmentos (H) |
 | Rollback de permissão/limites | resposta antiga do servidor | limites/estado vêm do heartbeat/PATCH e são persistidos localmente; UI mostra o último estado conhecido | D/F: capacidades assinadas de curta duração e verificação offline segura |
 | Disponibilidade presumida | aba fechada/suspensa | heartbeat só com aba visível e opt-in; nada de Service Worker; suspensão para o loop sem apagar opt-in | E/I: classificar disponibilidade (ativa/background/offline/revogada) separada de capacidade |
 
@@ -274,7 +279,80 @@ verifica com `SHA256withECDSAinP1363Format`.
 `POST /network/browser-nodes` **não** é pública: sem sessão o interceptor devolve 401 antes do
 controller.
 
-### 7.2 Contratos propostos para as etapas seguintes (não existem no código)
+### 7.2 Execução local entregue na Etapa C
+
+Contrato interno do Browser Node (não é API HTTP; o backend não muda na Etapa C).
+
+**Tarefa (allowlist fechada)**:
+
+| campo | contrato |
+|---|---|
+| `task.kind` | apenas `SHA256_DIGEST`; qualquer outro → `TASK_KIND_UNSUPPORTED` |
+| `task.payload` | `{ dataBase64Url }` forma fechada, base64url canônico sem padding, ≤ `maxInputBytes` (512 KiB) |
+| `idempotencyKey` | 1–128 caracteres `[A-Za-z0-9._:-]+`; repetir com mesmo payload/timeout/cpu devolve o job existente; mesma chave com outro pedido → `IDEMPOTENCY_CONFLICT` |
+| `timeoutMs` | opcional, inteiro entre 10 ms e `maxTimeoutMs` (30 s); default 10 s; fora → `TASK_LIMITS_INVALID` |
+| `cpuMs` | opcional, inteiro entre 1 ms e `maxCpuMs` (10 s), também limitado pelo timeout; default 5 s |
+| resultado | `{ kind: "SHA256_DIGEST", digestBase64Url, byteLength }`, validado de novo na thread principal, inclusive recálculo independente do SHA-256 e teto de saída |
+
+**Limites locais (`DEFAULT_EXECUTION_POLICY`)**: `maxQueueItems 50`, `maxQueueBytes 2 MiB`,
+`maxInputBytes 512 KiB`, `maxOutputBytes 64 KiB`, `defaultTimeoutMs 10 s`, `maxTimeoutMs 30 s`,
+`defaultCpuMs 5 s`, `maxCpuMs 10 s`, `maxAttempts 3`, `maxTerminalJobs 100`.
+`limits.bandwidthMbps` continua sendo teto de tráfego e será aplicado no transporte (F); nesta
+etapa o limite local é de bytes de payload/fila, sem tráfego de rede.
+
+**Protocolo main ↔ worker (versão 1)** — worker dedicado novo por tarefa (`type: "module"`, URL
+da própria origem):
+
+```text
+main → worker: { protocol: 1, type: "execute", jobId, kind, payload, cpuMs }
+worker → main: { protocol: 1, type: "result", jobId, result }
+             | { protocol: 1, type: "error", jobId, code }
+```
+
+Códigos de erro do worker (fechados): `TASK_KIND_UNSUPPORTED`, `TASK_PAYLOAD_INVALID`,
+`CPU_LIMIT`, `WORKER_FAILED`. A forma é fechada dos dois lados; chave extra, `jobId` divergente
+ou resposta fora do contrato → `WORKER_ERROR`. Cancelamento e timeout são do runtime e encerram o
+worker com `terminate()`. Nunca há `eval`, `Function`, `importScripts` nem código recebido da
+rede; sem Web Worker + WebCrypto o executor fica `unavailable` e **nunca** cai para a thread
+principal.
+
+**Fila local e estados**:
+
+- Persistida em IndexedDB `enois-cooperative-network` **versão 2**, store `execution-jobs`, um
+  registro por conta dona com a lista de jobs; `browser-identities` da versão 1 é preservado.
+  Upgrade bloqueado por outra aba → erro explícito; store indisponível → executor em
+  `error`/`EXECUTION_STORE_UNAVAILABLE`, sem derrubar identidade/heartbeat.
+- Job (`version: 1`): `ownerUserId`, `jobId`, `idempotencyKey`, `kind`, `payload`,
+  `payloadBytes`, `timeoutMs`, `cpuMs`, `attempts`, `status`
+  (`QUEUED | RUNNING | SUCCEEDED | FAILED | CANCELLED | TIMED_OUT`), `result`, `errorCode` e
+  timestamps ISO.
+- Ao carregar: registros inválidos/duplicados são removidos; campos default são normalizados;
+  `RUNNING` interrompido volta a `QUEUED` (ou `FAILED`/`TASK_INTERRUPTED` se as tentativas
+  acabaram); `SUCCEEDED` com resultado inválido vira `FAILED`/`RESULT_INVALID`.
+- Retry automático limitado a `maxAttempts` apenas para `WORKER_ERROR`/`WORKER_FAILED`;
+  `TIMED_OUT`, `RESULT_INVALID` e `TASK_CANCELLED` são terminais sem retry. Pausa (aba oculta,
+  suspensão ou consentimento desligado) devolve o job em andamento a `QUEUED` sem gastar
+  tentativa.
+- Poda de jobs terminais acima de `maxTerminalJobs` (mais antigos primeiro) limita histórico e
+  contadores.
+- Erros próprios do executor/runtime: `WORKER_UNSUPPORTED`, `NOT_READY`, `TASK_NOT_FOUND`,
+  `QUEUE_FULL`, `TASK_TOO_LARGE`, `TASK_LIMITS_INVALID`, `IDEMPOTENCY_KEY_INVALID`,
+  `IDEMPOTENCY_CONFLICT`, `TASK_PAYLOAD_INVALID`, `TASK_KIND_UNSUPPORTED`,
+  `EXECUTION_STORE_UNAVAILABLE`, `TASK_CANCELLED`, `TASK_TIMEOUT`, `TASK_INTERRUPTED`,
+  `WORKER_ERROR`, `RESULT_INVALID`; no runtime: `NOT_REGISTERED`, `NOT_ACTIVE`, `REVOKED`,
+  `PROCESSING_DISABLED`.
+
+**Integração com o ciclo de vida**: o executor só roda com identidade ativa, `optedIn`,
+`limits.processingEnabled`, aba visível e runtime não suspenso. Aba oculta, suspensão ou
+desativação pausam; retomada reexecuta a fila. Revogação local/descoberta e descarte apagam a
+fila e encerram o worker. O snapshot público ganha `execution: { state:
+unavailable|paused|idle|running|error, workerSupported, queued, running, completed, failed,
+lastErrorCode }`.
+
+**CSP**: `worker-src 'self'` (sem `blob:`), mantendo `script-src` por nonce e sem
+`wasm-unsafe-eval`/`unsafe-eval`.
+
+### 7.3 Contratos propostos para as etapas seguintes (não existem no código)
 
 - **Sinalização** (`E/I`): oferta/resposta/ICE entre dois Browser Nodes via Control Plane, com
   identidade de nó e autorização explícita; nunca transporta dados de aplicação.
@@ -288,7 +366,7 @@ controller.
 - **Telemetria/Disponibilidade** (`E/I`): classificação separada de disponibilidade
   (`ACTIVE`, `BACKGROUND`, `SUSPENDED`, `CLOSED`, `OFFLINE`, `REVOKED`), métricas direto × relay.
 
-## 8. Etapa B entregue
+## 8. Etapas B e C entregues
 
 ### 8.1 Backend
 
@@ -374,17 +452,104 @@ Frontend (worktree `feat/rede-cooperativa-browser-node`, Node 22):
   (warnings pré-existentes do repositório); `npm run test:eslint-rules` passou; `npx tsc --noEmit`
   limpo.
 
-## 9. Limitações declaradas da Etapa B
+### 8.4 Etapa C — frontend
 
-- O navegador **não executa tarefas, não armazena fragmentos, não fala P2P e não participa da
-  descoberta**. Os contadores “Tarefas executadas” e “Espaço usado” ficam em zero com nota explícita
-  na tela.
-- Não há runtime em Web Worker/WASM, fila local, cancelamento, timeout nem limites de CPU/memória em
-  execução — é o conteúdo das etapas C/G. A CSP só deve ganhar `worker-src`/`wasm-unsafe-eval`
-  quando isso existir.
+Arquivos novos principais:
+
+- `src/modules/cooperative-network/encoding/base64url.ts` (extraído de `identity/device-key.ts`,
+  que reexporta os valores).
+- `src/modules/cooperative-network/storage/indexeddb.ts`: abertura compartilhada do banco
+  `enois-cooperative-network` versão 2 (stores `browser-identities` e `execution-jobs`);
+  `identity/indexeddb-identity-store.ts` passou a usá-la mantendo a mensagem de erro própria.
+- `src/modules/cooperative-network/execution/`: `execution-policy.ts`, `sha256.ts`,
+  `task-contract.ts`, `worker-core.ts`, `worker.ts`, `worker-runner.ts`, `worker-factory.ts`,
+  `job-copy.ts`, `browser-task-executor.ts`, `memory-execution-store.ts`,
+  `indexeddb-execution-store.ts`.
+- `src/modules/cooperative-network/testing/fake-browser-worker.ts` (worker falso que executa o
+  núcleo real com WebCrypto e registra mensagens/`terminate()`).
+- Tipos em `src/types/application/cooperative-network/`: `browser-execution-job`,
+  `browser-execution-job-status`, `browser-execution-policy`, `browser-execution-snapshot`,
+  `browser-execution-store`, `browser-task-envelope`, `browser-task-kind`,
+  `browser-task-payload`, `browser-task-result`, `browser-worker-error-code`,
+  `browser-worker-factory`, `browser-worker-port`, `browser-worker-request`,
+  `browser-worker-response`; `browser-runtime-snapshot` ganhou `execution`.
+
+Arquivos existentes ajustados:
+
+- `runtime/browser-node-runtime.ts`: executor integrado ao lifecycle (só roda com identidade
+  ativa, opt-in, `processingEnabled`, aba visível e não suspenso), opções injetáveis
+  `executionStore`/`workerFactory`/`executionPolicy`, snapshot `execution`, métodos públicos
+  `submitTask`, `cancelTask`, `getTask` e `listTasks`; `handleRevoked` pausa o executor antes de
+  limpar a fila local.
+- `runtime/cooperative-network-runtime.ts`: singleton injeta `IndexedDbBrowserExecutionStore`.
+- `src/lib/csp.ts` e `src/lib/csp.test.ts`: `worker-src 'self'`, sem `wasm-unsafe-eval`.
+- `src/components/design-system/settings-cooperative-network-page.tsx` e teste: tela Rede
+  cooperativa exibe estado real do executor local, disponibilidade de Web Worker, contadores
+  `completed`/`queued`/`failed`, último erro e nota de que os contadores vêm do executor local e
+  o armazenamento cooperativo segue zerado até a Etapa H.
+- `src/texts.ts`: chaves novas em `settings.cooperative` (PT-BR).
+
+Decisões da Etapa C:
+
+- **WASM adiado**: Web Worker dedicado + WebCrypto SHA-256 nativo atendem a esta etapa sem
+  ampliar a superfície de execução; `wasm-unsafe-eval` não entra no CSP e a necessidade de WASM
+  será reavaliada em G somente se houver demanda demonstrada.
+- Allowlist fechada inicial com uma única tarefa (`SHA256_DIGEST`), contrato tipado validado nas
+  duas pontas e resultado recalculado na thread principal.
+- Um worker novo por job; pausa devolve o job a `QUEUED` sem gastar tentativa; retry só para
+  falhas de worker; timeout/cancelamento encerram o worker.
+
+### 8.5 Testes reais executados na Etapa C
+
+Frontend (worktree `feat/rede-cooperativa-runtime`, Node 22; backend não foi alterado):
+
+- Novos/ajustados: `task-contract.test.ts` (9), `worker-core.test.ts` (4),
+  `worker-runner.test.ts` (5), `worker-factory.test.ts` (2), `browser-task-executor.test.ts`
+  (13), `indexeddb-execution-store.test.ts` (1), `browser-node-runtime.execution.test.ts` (10),
+  `csp.test.ts` (+1) e `settings-cooperative-network-page.test.tsx` (+1; 11 no arquivo).
+- Recorte focado `src/modules/cooperative-network` + `csp.test.ts` +
+  `settings-cooperative-network-page.test.tsx` + `texts.test.ts` → **15 arquivos / 102 testes
+  verdes** depois do commit.
+- Suíte completa `vitest run` → **462 arquivos / 2727 testes verdes**, 0 falhas.
+- `npx tsc --noEmit` limpo; `npm run lint` 0 erros (300 warnings pré-existentes); `npm run
+  test:eslint-rules` passou; `node scripts/check-lint-suppressions.mjs origin/qa` → supressões não
+  cresceram; `npm run build` concluiu emitindo o worker em `assets/worker-*.js` (bundle só com
+  contrato/base64url/SHA-256, sem React/DOM).
+- `node_modules` local veio da árvore `enois-frontend-1522` (DS 0.54.4; `package.json` pede
+  `^0.54.7` e não há credencial GitHub Packages no ambiente); `package.json` e lock não mudaram.
+- A suíte backend da Etapa B (118/118 em 14 classes) continua sendo a última execução backend
+  relevante; a Etapa C não tocou código backend.
+
+## 9. Limitações declaradas das Etapas B e C
+
+- O navegador **não fala P2P, não recebe tarefas de terceiros, não armazena fragmentos e não
+  participa da descoberta**. Na Etapa C a execução é apenas local e tipada (`SHA256_DIGEST`), sem
+  rede; “Espaço usado” e armazenamento cooperativo continuam indefinidos até H, e
+  `limits.storageMb`/`storageEnabled` seguem declarativos.
+- **Execução local sem coordenação entre abas (limitação C)**: não há Web Locks/lease entre abas;
+  cada aba mantém sua cópia em memória da fila e o store faz read-modify-write por job
+  (`execution-jobs`). Duas abas do mesmo dono operando simultaneamente podem executar/ordenar a
+  mesma tarefa em duplicidade. Coordenação/liderança entre abas fica para D/E/I.
+- **Orçamento de CPU (limitação C)**: `cpuMs` mede tempo de parede ao redor do digest nativo
+  (WebCrypto é assíncrono), não é preempção por instrução; o limite real contra execução
+  descontrolada é o timeout + `terminate()` do worker. Sem WASM nesta etapa.
+- **Idempotência local e poda (limitação C)**: a chave de idempotência só é lembrada enquanto o
+  job permanece na fila carregada; jobs terminais são podados acima de `maxTerminalJobs` (100) e
+  então a chave deixa de ser reconhecida. Os contadores `completed`/`failed` refletem o histórico
+  retido pelo executor local, não um total histórico do servidor.
+- **Worker isola acidentes, não XSS same-origin**: o contrato fechado impede execução de código
+  recebido e o CSP restringe worker à própria origem (`worker-src 'self'`, sem
+  `wasm-unsafe-eval`), mas script same-origin comprometido ainda pode usar o handle da chave, ler a
+  credencial e manipular a fila local.
+- **IndexedDB v2**: o upgrade mantém `browser-identities`; se outra aba bloquear o upgrade, o
+  store falha explicitamente e o executor vai para `error`/`EXECUTION_STORE_UNAVAILABLE` sem
+  derrubar identidade/heartbeat. Sem Web Worker/WebCrypto o executor fica `unavailable` e
+  `submitTask` recusa com `WORKER_UNSUPPORTED`.
+- **`limits.bandwidthMbps`** não é aplicado nesta etapa porque não há tráfego de rede; entra no
+  transporte (F). `limits.storageMb`/`storageEnabled` entram em H.
 - **Rate limit dedicado**: as três rotas públicas do navegador (`challenge`, `me/credential`,
-  `me/heartbeat`) não usam `IpRateLimiter` nesta etapa; a mitigação atual é validação estrita, TTL
-  curto e desafio de uso único. Entra na etapa D/E.
+  `me/heartbeat`) não usam `IpRateLimiter` ainda; a mitigação atual é validação estrita, TTL curto
+  e desafio de uso único. Entra na etapa D/E.
 - A migração `V409` foi exercitada via Flyway no H2 da suíte; a validação de duplicação em
   **MariaDB 11.4** com o harness de migrações ainda não foi rodada para esta migração.
 - A credencial bearer fica no IndexedDB junto da chave (a chave em si não é exportável); um XSS
@@ -402,7 +567,7 @@ Frontend (worktree `feat/rede-cooperativa-browser-node`, Node 22):
 |---|---|---|---|---|
 | **A — Auditoria** | entender e documentar antes de codar | diagnóstico, inventário, lacunas, arquitetura, ameaças, contratos, plano | este documento + revisão dos docs existentes | **entregue** |
 | **B — Contratos + identidade Browser Node** | provar quem é o dispositivo sem compartilhar segredo de sessão | `NodeKind`, chave P-256 não exportável, desafio/prova, credencial curta rotativa, revogação, registro, limites/capabilities, tela de opt-in, runtime de lifecycle sem P2P | registro em 2 fases, replay/expiração/revogação/limites testados, UI sem auto-registro, testes backend/frontend verdes | **entregue** |
-| **C — Runtime sem P2P** | executar com isolamento e limites no navegador | Web Worker dedicado (avaliar WASM), protocolo de mensagens, fila local, cancelamento, timeout, limites de memória/CPU/banda, recuperação; ajustar CSP | worker executa apenas contrato tipado, nunca JS arbitrário; limite/cancelamento/timeout testados; app continua funcionando sem Web Worker | planejado |
+| **C — Runtime sem P2P** | executar com isolamento e limites no navegador | Web Worker dedicado (avaliar WASM), protocolo de mensagens, fila local, cancelamento, timeout, limites de memória/CPU/banda, recuperação; ajustar CSP | worker executa apenas contrato tipado, nunca JS arbitrário; limite/cancelamento/timeout testados; app continua funcionando sem Web Worker | **entregue** (frontend, sem mudança backend; WASM adiado; banda só em F) |
 | **D — Security Plane e permissões** | transformar identidade em autorização verificável | capabilities como declaração × permissão temporária, escopos por operação, validação de capacidades/resultados, rate limit das rotas públicas, proteção replay/rollback | permissão temporária expira; capability não vira permissão; replay e rollback bloqueados; limites de taxa testados | planejado |
 | **E — Registro e diretório** | Control Plane reconhece e cataloga BROWSER com política própria | estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização, listagem de dispositivos para descoberta | painel admin lista/atua em BROWSER sem misturar com SERVER; disponibilidade classificada; endpoints de descoberta autorizados | planejado |
 | **F — P2P entre dois navegadores** | primeiro dado direto sem backend no caminho | WebRTC Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay | teste de integração com dois navegadores transfere dado direto; fallback relay medido; peer não autorizado e desconexão/reconexão cobertos | planejado |
@@ -416,15 +581,16 @@ Frontend (worktree `feat/rede-cooperativa-browser-node`, Node 22):
 |---|---|
 | registro, identidade/validação, revogação, expiração, replay | **B (coberto)** |
 | peer não autorizado, transferência direta, fallback relay, desconexão, reconexão | F |
-| tarefa duplicada, resultado inválido, limites, isolamento | C/G/D |
-| corrupção, storage indisponível, reconciliação | H |
-| ausência de OPFS/WebRTC, suspensão/encerramento de abas | B (capabilities/sem suporte e visibilidade/suspensão já testados; ausência de WebRTC/OPFS também em C/F/H) |
-| cenários de falha e integração | C–I |
+| tarefa duplicada, resultado inválido, limites, isolamento | **C (coberto localmente:** idempotência/conflito, resultado inválido, tetos de fila/entrada/saída/CPU/timeout, isolamento em worker sem JS arbitrário); G (envelope remoto assinado) |
+| corrupção, storage indisponível, reconciliação | **C (coberto localmente:** registro/resultado corrompido, store indisponível, recuperação de `RUNNING`); H (fragmentos criptografados e reconciliação) |
+| ausência de OPFS/WebRTC, suspensão/encerramento de abas | B (capabilities, visibilidade/suspensão); **C** (ausência de Web Worker/WebCrypto, pausa/recuperação, aba oculta, revogação); ausência de WebRTC/OPFS em F/H |
+| cenários de falha e integração | **C (falhas locais do worker/fila/recuperação cobertas)**; D–I (rede, storage e descoberta) |
 
 ## 11. Próximo passo sugerido
 
-Etapa **C — runtime sem P2P**: transformar o `BrowserNodeRuntime` atual em um runtime com worker
-isolado e protocolo de mensagens (sem ainda abrir Data Channel), mantendo a identidade e o lifecycle
-da Etapa B, adicionando fila local, cancelamento, timeout e limites, e só então ajustando a CSP para
-`worker-src`/WASM. O critério de saída é um worker que executa apenas contratos tipados e nunca
-código recebido da rede.
+Etapa **D — Security Plane e permissões**: transformar a identidade de dispositivo em autorização
+verificável, com capabilities como declaração × permissão temporária, escopos por operação,
+validação independente de capacidades/resultados, rate limit dedicado das rotas públicas do
+navegador, proteção contra replay/rollback e coordenação básica entre abas (Web Locks/lease) para
+a fila local. O critério de saída é permissão temporária que expira, capability que não vira
+permissão, replay/rollback bloqueados e limites de taxa testados — ainda sem abrir Data Channel.

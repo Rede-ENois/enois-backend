@@ -222,7 +222,7 @@ Provas: `NetworkConfigSignerTests` 8 (`discoLivreMedidoAssinaSeparadoDoNaoMedido
 medido derruba o teste ponta a ponta; `null`→`0` derruba o teste do não medido; no runtime, `ausente`
 virando `0` e o disco fora de posição derrubam o harness.
 
-## Rede cooperativa com navegadores — Etapas A e B
+## Rede cooperativa com navegadores — Etapas A, B e C
 
 O plano próprio da rede P2P híbrida com navegadores (nós `BROWSER` oportunísticos, workers, WebRTC,
 storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), com as etapas A–I.
@@ -239,7 +239,15 @@ storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), co
   Provas: `BrowserDeviceKeyTests` (5) + `BrowserNodesTests` (7) + `AutomatedWritePathsTests` (2) e
   suíte relacionada 118/118 no backend; no frontend, testes de device-key, capabilities, API HTTP,
   runtime, página e rota, além da suíte completa.
-- **Etapas C–I (planejadas):** runtime em worker sem P2P, Security Plane/permissões, registro e
-  diretório, P2P WebRTC entre dois navegadores, processamento cooperativo, storage cooperativo e
-  descoberta distribuída. Nada disso existe no código ainda; o doc 23 lista critérios de aceite e
-  os testes obrigatórios de cada etapa.
+- **Etapa C — runtime sem P2P (entregue no frontend; backend inalterado):** executor local em
+  Web Worker dedicado por tarefa, protocolo de mensagens tipado e fechado (allowlist inicial
+  `SHA256_DIGEST`), fila persistida em IndexedDB v2 (`execution-jobs`), idempotência,
+  cancelamento/timeout com `terminate()`, limites de fila/entrada/saída/CPU/timeout, retry
+  limitado, recuperação após recarga/suspensão, validação independente do resultado na thread
+  principal e CSP `worker-src 'self'` sem `wasm-unsafe-eval` (WASM adiado). Prova: suíte completa
+  do frontend **462 arquivos / 2727 testes verdes**, recorte focado 15/102, tsc/lint/build verdes
+  e worker emitido sem React/DOM no bundle.
+- **Etapas D–I (planejadas):** Security Plane/permissões (inclui rate limit das rotas públicas e
+  coordenação entre abas), registro e diretório, P2P WebRTC entre dois navegadores, processamento
+  cooperativo remoto, storage cooperativo e descoberta distribuída. Nada disso existe no código
+  ainda; o doc 23 lista critérios de aceite e os testes obrigatórios de cada etapa.
