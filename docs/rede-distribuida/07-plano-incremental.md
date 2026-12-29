@@ -222,7 +222,7 @@ Provas: `NetworkConfigSignerTests` 8 (`discoLivreMedidoAssinaSeparadoDoNaoMedido
 medido derruba o teste ponta a ponta; `null`→`0` derruba o teste do não medido; no runtime, `ausente`
 virando `0` e o disco fora de posição derrubam o harness.
 
-## Rede cooperativa com navegadores — Etapas A, B e C
+## Rede cooperativa com navegadores — Etapas A, B, C e D
 
 O plano próprio da rede P2P híbrida com navegadores (nós `BROWSER` oportunísticos, workers, WebRTC,
 storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), com as etapas A–I.
@@ -247,7 +247,19 @@ storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), co
   principal e CSP `worker-src 'self'` sem `wasm-unsafe-eval` (WASM adiado). Prova: suíte completa
   do frontend **462 arquivos / 2727 testes verdes**, recorte focado 15/102, tsc/lint/build verdes
   e worker emitido sem React/DOM no bundle.
-- **Etapas D–I (planejadas):** Security Plane/permissões (inclui rate limit das rotas públicas e
-  coordenação entre abas), registro e diretório, P2P WebRTC entre dois navegadores, processamento
-  cooperativo remoto, storage cooperativo e descoberta distribuída. Nada disso existe no código
-  ainda; o doc 23 lista critérios de aceite e os testes obrigatórios de cada etapa.
+- **Etapa D — Security Plane e permissões (entregue):** permissões temporárias de escopo fechado
+  (`TASK_EXECUTE`, `STORAGE_STORE`) com TTL 30-900 s (default 300 s); capability e consentimento são
+  pré-requisitos, nunca permissão sozinha; geração monotônica por `(nodeId, scope)` que supera a
+  concessão anterior como `SUPERSEDED`; consumo único com `useNonce` contra replay; cascatas por
+  revogação do nó (`NODE_REVOKED`) e desligamento de consentimento (`CONSENT_REVOKED`); auditoria
+  `BROWSER_PERMISSION_GRANTED/REVOKED/CONSUMED`; `BrowserNodeRateLimitFilter` com balde dedicado
+  por IP nas rotas públicas do dispositivo (429 `BROWSER_RATE_LIMITED`, `Retry-After`, CORS só para
+  origem confiável); migração `V413` (`network_browser_permissions` + `network_browser_permission_uses`).
+  Prova: `BrowserPermissionsTests` (4/4) + `BrowserNodeRateLimitTests` (3/3) + regressão relacionada
+  verdes no backend; no frontend, tipos, `HttpBrowserNodeApi` (grant/revoke/list/consume),
+  `fake-browser-node-api`, security store IndexedDB v3, Web Locks/lease no executor, gate
+  `TASK_EXECUTE` em `submitTask`, UI de permissões na tela Rede cooperativa, suíte completa
+  **464 arquivos / 2732 testes verdes**, tsc/lint/build/eslint-rules verdes.
+- **Etapas E–I (planejadas):** registro e diretório, P2P WebRTC entre dois navegadores,
+  processamento cooperativo remoto, storage cooperativo e descoberta distribuída. Nada disso existe
+  no código ainda; o doc 23 lista critérios de aceite e os testes obrigatórios de cada etapa.
