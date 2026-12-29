@@ -88,6 +88,7 @@ public class DailyGameRewardsService {
 	private final TransactionTemplate creditTransaction;
 	private final TransactionTemplate readTransaction;
 	private final List<Game> games;
+	private final DailyWordService words;
 
 	public DailyGameRewardsService(CoinService coins, NotificationService notifications, UserProfileRepository profiles,
 			Clock clock, PlatformTransactionManager transactionManager, DailyWordService word, DailyMazeService maze,
@@ -100,6 +101,7 @@ public class DailyGameRewardsService {
 		this.creditTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 		this.readTransaction = new TransactionTemplate(transactionManager);
 		this.readTransaction.setReadOnly(true);
+		this.words = word;
 		this.games = List.of(
 			new Game("palavras", "Palavras", word::payoutOrder),
 			new Game("labirinto", "Labirinto", maze::payoutOrder),
@@ -198,10 +200,15 @@ public class DailyGameRewardsService {
 			return false;
 		}
 		long amount = prizeFor(rank);
-		coins.reward(userId, amount, ref, "Jogo diário " + game.label() + " de " + day + " (" + rank + "º lugar)");
+		boolean doubled = "palavras".equals(game.key()) && words != null && words.doubleBonus(day, userId);
+		if (doubled) {
+			amount *= 2;
+		}
+		coins.reward(userId, amount, ref, "Jogo diário " + game.label() + " de " + day + " (" + rank + "º lugar)"
+			+ (doubled ? " — aposta dobrada" : ""));
 		notifications.create(userId, "JOGO_DIARIO", "", "Faíscas do jogo diário",
 			"Você ficou em " + rank + "º lugar em " + game.label() + " de " + day + " e ganhou "
-				+ formatFaiscas(amount) + " faíscas.",
+				+ formatFaiscas(amount) + " faíscas" + (doubled ? " (aposta dobrada)." : "."),
 			"/carteira", "Ver carteira");
 		return true;
 	}

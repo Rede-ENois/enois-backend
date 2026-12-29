@@ -98,6 +98,14 @@ conta da pessoa:
   resposta usada nos 120 dias anteriores.
 - `GET /daily-games/words/categories` devolve apenas contagens por categoria/dificuldade, sem
   expor as respostas. A mecânica de 6 tentativas, marcas, streaks, ranking e prêmios permanece.
+- **Dobrar aposta (Duetto):** depois de vencer o desafio normal, a pessoa pode iniciar uma
+  aposta dupla com duas respostas do dia e 6 tentativas compartilhadas; cada palpite é avaliado
+  nos dois quadros. Acertar as duas até a 6ª tentativa marca a sessão principal como
+  `double_bonus` e dobra o prêmio de faíscas do dia; falhar em uma delas muda a sessão principal
+  para `LOST`, tirando a pessoa do ranking e do prêmio. Endpoints:
+  `GET /daily-games/words/double/today`, `POST /daily-games/words/double/today/start` e
+  `POST /daily-games/words/double/today/guesses` (com `date` opcional para retomada do dia
+  anterior). As respostas das duas palavras só são reveladas após o fim da aposta.
 
 ## Blocos (Tetris)
 
