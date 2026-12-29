@@ -74,6 +74,9 @@ class CallEventRoomTests {
 	@Autowired
 	private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
+	@Autowired
+	private com.socialcoisa.rede.calls.application.CallExpiryWorker expiryWorker;
+
 	@Test
 	void salaDoEncontroNasceAoVivoComQuemAbriuDentroESemToque() throws Exception {
 		var host = auth("event-call-host1");
@@ -178,6 +181,27 @@ class CallEventRoomTests {
 		assertThat(callNotifications(attending)).anyMatch(item -> "CALL_EVENT_LIVE".equals(item.get("kind").asText()));
 		// Quem não tem vínculo com o encontro não recebe nada: o aviso não é um broadcast.
 		assertThat(callNotifications(stranger)).noneMatch(item -> "CALL_EVENT_LIVE".equals(item.get("kind").asText()));
+	}
+
+	@Test
+	void chamadaDeEventoApagadoExpiraSemFalharERepetir() throws Exception {
+		var host = auth("event-call-host-orphan");
+		String eventId = createEvent(host, "event-call-orphan");
+		String callId = startEventCall(host, eventId, "event-call-orphan").get("id").asText();
+		jdbc.update("delete from event_attendees where event_id = ?", eventId);
+		jdbc.update("delete from events where id = ?", eventId);
+		jdbc.update("update call_participants set state = 'LEFT', left_at = current_timestamp where call_id = ?",
+			callId);
+		jdbc.update("update call_sessions set expires_at = ? where id = ?",
+			java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(60)), callId);
+
+		assertThat(expiryWorker.sweepOnce()).isGreaterThanOrEqualTo(1);
+		assertThat(jdbc.queryForObject("select state from call_sessions where id = ?", String.class, callId))
+			.isNotIn("ACTIVE", "CONNECTING", "RINGING");
+		// A chamada já saiu da fila: a rodada seguinte não repete a falha.
+		expiryWorker.sweepOnce();
+		assertThat(jdbc.queryForObject("select state from call_sessions where id = ?", String.class, callId))
+			.isNotIn("ACTIVE", "CONNECTING", "RINGING");
 	}
 
 	@Test
