@@ -51,6 +51,15 @@ public class MediaSafetySweepWorker {
 	private final int batch;
 	private final int lookbackHours;
 	private final int renderBatch;
+	/** Executor próprio: o settle de 5s desta varredura não pode ocupar uma thread de moderação. */
+	private final java.util.concurrent.ExecutorService execucao = java.util.concurrent.Executors
+		.newSingleThreadExecutor(executavel -> {
+			Thread thread = new Thread(executavel, "media-safety-sweep");
+			thread.setDaemon(true);
+			return thread;
+		});
+	private final java.util.concurrent.atomic.AtomicBoolean emAndamento =
+		new java.util.concurrent.atomic.AtomicBoolean();
 
 	public MediaSafetySweepWorker(MediaSafetyService mediaSafety, MediaPageRenderService pageRender, Clock clock,
 			MediaSafetyCheckRepository checks,
@@ -73,12 +82,32 @@ public class MediaSafetySweepWorker {
 		if (!mediaSafety.enabled()) {
 			return;
 		}
+		if (!emAndamento.compareAndSet(false, true)) {
+			LOG.info("media_safety_sweep_skipped reason=em_andamento");
+			return;
+		}
 		try {
-			sweep();
+			execucao.execute(() -> {
+				try {
+					sweep();
+				}
+				catch (RuntimeException failure) {
+					LOG.error("media_safety_sweep_failed", failure);
+				}
+				finally {
+					emAndamento.set(false);
+				}
+			});
 		}
-		catch (RuntimeException failure) {
-			LOG.error("media_safety_sweep_failed", failure);
+		catch (RuntimeException rejected) {
+			emAndamento.set(false);
+			throw rejected;
 		}
+	}
+
+	@jakarta.annotation.PreDestroy
+	void encerrar() {
+		execucao.shutdownNow();
 	}
 
 	/** Uma passada; devolve quantas mídias foram barradas (também usado pelos testes). */
