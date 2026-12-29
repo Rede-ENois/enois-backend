@@ -19,10 +19,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.socialcoisa.rede.network.application.port.out.BrowserNodeAuthRepository;
 import com.socialcoisa.rede.network.application.port.out.BrowserNodeRepository;
+import com.socialcoisa.rede.network.application.port.out.BrowserPermissionRepository;
 import com.socialcoisa.rede.network.domain.BrowserChallengePurpose;
 import com.socialcoisa.rede.network.domain.BrowserDeviceKey;
 import com.socialcoisa.rede.network.domain.BrowserNodeLimits;
 import com.socialcoisa.rede.network.domain.BrowserNodeRecord;
+import com.socialcoisa.rede.network.domain.BrowserPermissionScope;
 import com.socialcoisa.rede.network.domain.NodeStatus;
 import com.socialcoisa.rede.shared.audit.AuditTrail;
 import com.socialcoisa.rede.shared.security.Hashes;
@@ -71,14 +73,16 @@ public class BrowserNodeService {
 
 	private final BrowserNodeRepository browserNodes;
 	private final BrowserNodeAuthRepository auth;
+	private final BrowserPermissionRepository permissions;
 	private final AuditTrail audit;
 	private final Clock clock;
 	private final ObjectMapper objectMapper;
 
-	BrowserNodeService(BrowserNodeRepository browserNodes, BrowserNodeAuthRepository auth, AuditTrail audit,
-			Clock clock, ObjectMapper objectMapper) {
+	BrowserNodeService(BrowserNodeRepository browserNodes, BrowserNodeAuthRepository auth,
+			BrowserPermissionRepository permissions, AuditTrail audit, Clock clock, ObjectMapper objectMapper) {
 		this.browserNodes = browserNodes;
 		this.auth = auth;
+		this.permissions = permissions;
 		this.audit = audit;
 		this.clock = clock;
 		this.objectMapper = objectMapper;
@@ -233,11 +237,32 @@ public class BrowserNodeService {
 	 */
 	@Transactional
 	public BrowserNodeRecord heartbeat(String credentialToken, String runtimeVersion) {
+		Instant now = clock.instant();
+		AuthenticatedCredential authenticated = authenticateCredential(credentialToken, now);
+		BrowserNodeRecord node = authenticated.node();
+		String version = sanitizeRuntimeVersion(runtimeVersion);
+		if (version == null) {
+			version = node.runtimeVersion();
+		}
+		auth.touchLastUsed(authenticated.credential().id(), now);
+		browserNodes.touchHeartbeat(node.nodeId(), version, now);
+		return browserNodes.findByNodeId(node.nodeId()).orElse(node);
+	}
+
+	/**
+	 * Autentica a credencial bearer curta e devolve o nó ativo, sem tocar heartbeat. Usado pelas
+	 * rotas públicas de permissão do dispositivo (listar e consumir), que falam em nome do nó sem
+	 * sessão de navegador.
+	 */
+	public BrowserNodeRecord requireCredentialNode(String credentialToken) {
+		return authenticateCredential(credentialToken, clock.instant()).node();
+	}
+
+	private AuthenticatedCredential authenticateCredential(String credentialToken, Instant now) {
 		String token = trimToNull(credentialToken);
 		if (token == null) {
 			throw new ApiException(401, "BROWSER_CREDENTIAL_INVALID", "Credencial de navegador ausente.");
 		}
-		Instant now = clock.instant();
 		BrowserNodeAuthRepository.CredentialRecord credential = auth.findCredentialByHash(Hashes.sha256Hex(token))
 			.orElseThrow(() -> new ApiException(401, "BROWSER_CREDENTIAL_INVALID",
 				"Credencial de navegador invalida ou expirada."));
@@ -254,13 +279,7 @@ public class BrowserNodeService {
 		if (node.status() != NodeStatus.ACTIVE) {
 			throw new ApiException(403, "BROWSER_NODE_INACTIVE", "Dispositivo nao esta ativo.");
 		}
-		String version = sanitizeRuntimeVersion(runtimeVersion);
-		if (version == null) {
-			version = node.runtimeVersion();
-		}
-		auth.touchLastUsed(credential.id(), now);
-		browserNodes.touchHeartbeat(node.nodeId(), version, now);
-		return browserNodes.findByNodeId(node.nodeId()).orElse(node);
+		return new AuthenticatedCredential(node, credential);
 	}
 
 	@Transactional(readOnly = true)
@@ -289,7 +308,23 @@ public class BrowserNodeService {
 		int nextBandwidth = bandwidthMbps == null ? node.bandwidthMbps() : validateBandwidth(bandwidthMbps);
 		boolean nextProcessing = processingEnabled == null ? node.processingEnabled() : processingEnabled;
 		boolean nextStorageEnabled = storageEnabled == null ? node.storageEnabled() : storageEnabled;
-		browserNodes.updateLimits(nodeId, nextStorage, nextBandwidth, nextProcessing, nextStorageEnabled, now());
+		Instant now = now();
+		browserNodes.updateLimits(nodeId, nextStorage, nextBandwidth, nextProcessing, nextStorageEnabled, now);
+		// Retirar o consentimento derruba na mesma transação as permissões do escopo correspondente:
+		// o dispositivo não pode continuar com um lease antigo para algo que o dono desligou.
+		int revokedPermissions = 0;
+		if (!nextProcessing) {
+			revokedPermissions += permissions.revokeAllByScope(nodeId, BrowserPermissionScope.TASK_EXECUTE.name(),
+				ownerUserId, "CONSENT_REVOKED", now);
+		}
+		if (!nextStorageEnabled || nextStorage <= 0) {
+			revokedPermissions += permissions.revokeAllByScope(nodeId, BrowserPermissionScope.STORAGE_STORE.name(),
+				ownerUserId, "CONSENT_REVOKED", now);
+		}
+		if (revokedPermissions > 0) {
+			audit.record(ownerUserId, "BROWSER_PERMISSION_REVOKED", nodeId,
+				"{\"reason\":\"CONSENT_REVOKED\",\"count\":" + revokedPermissions + "}");
+		}
 		audit.record(ownerUserId, "BROWSER_NODE_LIMITS_UPDATED", nodeId,
 			"{\"storageMb\":" + nextStorage + ",\"bandwidthMbps\":" + nextBandwidth
 				+ ",\"processingEnabled\":" + nextProcessing + ",\"storageEnabled\":" + nextStorageEnabled + "}");
@@ -306,9 +341,10 @@ public class BrowserNodeService {
 			browserNodes.revoke(nodeId, ownerUserId, now);
 		}
 		int revoked = auth.revokeActiveByNode(nodeId, ownerUserId, now);
+		int revokedPermissions = permissions.revokeAllByNode(nodeId, ownerUserId, "NODE_REVOKED", now);
 		if (!alreadyRevoked) {
 			audit.record(ownerUserId, "BROWSER_NODE_REVOKED", nodeId,
-				"{\"credentialsRevoked\":" + revoked + "}");
+				"{\"credentialsRevoked\":" + revoked + ",\"permissionsRevoked\":" + revokedPermissions + "}");
 		}
 		return getOwned(ownerUserId, nodeId);
 	}
@@ -541,5 +577,8 @@ public class BrowserNodeService {
 	}
 
 	public record OwnedBrowserNode(BrowserNodeRecord node, Instant credentialExpiresAt) {
+	}
+
+	private record AuthenticatedCredential(BrowserNodeRecord node, BrowserNodeAuthRepository.CredentialRecord credential) {
 	}
 }

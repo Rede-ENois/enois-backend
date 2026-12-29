@@ -1,4 +1,4 @@
-# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–C
+# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–D
 
 Esta entrega responde ao pedido de evoluir a rede cooperativa do Énóis para uma **rede P2P híbrida
 cooperativa**, em que os navegadores das pessoas também podem ser nós voluntários, sem reescrever o
@@ -6,9 +6,9 @@ monólito Java e sem criar uma segunda infraestrutura concorrente.
 
 O trabalho foi dividido em etapas pequenas e reversíveis (A–I, §10). Este documento consolida a
 **Etapa A (auditoria)** e registra o que foi de fato entregue nas **Etapas B (contratos + identidade
-Browser Node)** e **C (runtime sem P2P, executor local em worker isolado)** — backend, frontend,
-migração, testes e limites. As etapas D–I estão descritas como plano verificável, não como
-funcionalidade existente.
+Browser Node)**, **C (runtime sem P2P, executor local em worker isolado)** e **D (Security Plane e
+permissões temporárias)** — backend, frontend, migração, testes e limites. As etapas E–I estão
+descritas como plano verificável, não como funcionalidade existente.
 
 > Regra que vale para o documento inteiro: só aparece como **entregue** o que existe no código e tem
 > teste executado; tudo o mais está marcado como **proposto** ou **fora do escopo desta etapa**.
@@ -520,16 +520,156 @@ Frontend (worktree `feat/rede-cooperativa-runtime`, Node 22; backend não foi al
 - A suíte backend da Etapa B (118/118 em 14 classes) continua sendo a última execução backend
   relevante; a Etapa C não tocou código backend.
 
-## 9. Limitações declaradas das Etapas B e C
+### 8.6 Etapa D — Security Plane e permissões (entregue)
+
+Backend:
+
+- `V413__network_browser_permissions.sql`: tabelas `network_browser_permissions`
+  (`permission_generation`, índice único `(node_id, scope, permission_generation)`,
+  índices por node/scope/expires) e `network_browser_permission_uses`
+  (único `(permission_id, use_nonce)`).
+- Domínio: `BrowserPermissionScope` (`TASK_EXECUTE`, `STORAGE_STORE`) e
+  `BrowserPermissionRecord`.
+- Porta de saída: `BrowserPermissionRepository` (inserção, revogação por id/escopo,
+  uso único, geração máxima, listagem por nó).
+- Aplicação: `BrowserPermissionService` (`listOwned`, `grant`, `revokeOwned`,
+  `listForDevice`, `consume`) com:
+  - concessão só se o nó é `ACTIVE` do dono, escopo é válido, TTL entre 30 e 900 s
+    (default 300 s) e capacidade/consentimento são pré-requisitos (nunca permissão sozinha);
+  - nova concessão supera a anterior do mesmo escopo como `SUPERSEDED` (geração
+    monotônica por `(nodeId, scope)`);
+  - consumo exige credencial bearer do próprio nó, `permissionId`, escopo e geração
+    exatos; nonce único contra replay; recusa `STALE` (geração divergente/superada),
+    `REVOKED`, `EXPIRED`, `SCOPE_DENIED`, `REPLAY`, `REQUIRED`, `USE_INVALID`,
+    `SCOPE_INVALID`, `CONSENT_REQUIRED`, `CAPABILITY_MISSING`, `CONFLICT`;
+  - cascatas: `revoke(node)` → `NODE_REVOKED`; `updateLimits` desligando
+    `processingEnabled` → `TASK_EXECUTE` como `CONSENT_REVOKED`; desligando
+    `storageEnabled`/`storageMb<=0` → `STORAGE_STORE` como `CONSENT_REVOKED`; revogação
+    do dono → `OWNER_REVOKED` (idempotente);
+  - auditoria: `BROWSER_PERMISSION_GRANTED`, `BROWSER_PERMISSION_REVOKED`,
+    `BROWSER_PERMISSION_CONSUMED` via `AuditTrail`.
+- Web: `BrowserPermissionController` — sessão `POST /{id}/permissions`,
+  `GET /{id}/permissions`, `POST /{id}/permissions/{permissionId}/revoke`;
+  públicas Bearer `GET /me/permissions` e `POST /me/permissions/consume`
+  (resposta com `permissionId`, `nodeId`, `scope`, `generation`, `expiresAt`,
+  `useNonce`, `usedAt`, `serverTime`).
+- Rate limit: `BrowserNodeRateLimitFilter` (`@Order(2)`, pacote `shared.security`)
+  com balde dedicado por IP nas rotas públicas do dispositivo:
+  challenge (`browser-challenge`, 30/15min), credential (`browser-credential`,
+  20/5min), heartbeat (`browser-heartbeat`, 120/5min), permissões
+  (`browser-permission`, 300/5min, GET+POST compartilham balde); 429
+  `BROWSER_RATE_LIMITED` com `Retry-After: 60` e CORS só para origem confiável.
+- `BrowserNodeService` injeta `BrowserPermissionRepository` e aplica as cascatas
+  em `updateLimits`/`revoke`.
+- `WriteRouteInterceptor.PUBLIC_WRITES` e `AutomatedWritePathsTests`
+  declaram `/network/browser-nodes/me/permissions/consume` como escrita pública.
+- `IpRateLimiter` ganha as 4 ações `BROWSER_*` com 8 parâmetros novos após
+  `s3Request`; construtores manuais em testes existentes ajustados para 37 args;
+  tetos browser em 5000 em `src/test/resources/application.properties`.
+
+Testes reais executados (backend, worktree `feat/rede-cooperativa-security`, rebase na qa):
+
+- `BrowserPermissionsTests` (4/4): permissão temporária expira (default 300 s,
+  expiração forçada no banco → 409 `EXPIRED`), capability/consentimento são
+  pré-requisitos (sem consentimento → 409 `CONSENT_REQUIRED`; sem capability →
+  409 `CAPABILITY_MISSING`; sem cota → `CONSENT_REQUIRED`; sem grant → nada
+  listado), nova concessão supera anterior (gen1 `SUPERSEDED`, gen2 `ACTIVE`;
+  consume gen1 → 409 `STALE`; geração antiga/futura → `STALE`; escopo errado →
+  `SCOPE_DENIED`; replay do mesmo nonce → 409 `REPLAY`; nonce novo → ok;
+  validações 400 `REQUIRED`/`USE_INVALID`/`SCOPE_INVALID`), revogação cascatas e
+  isolamento entre donos (404 sem vazar; credencial revogada → 401; nó revogado
+  → `BROWSER_NODE_REVOKED`; auditoria `BROWSER_PERMISSION_GRANTED/REVOKED/
+  CONSUMED` em `audit_logs`).
+- `BrowserNodeRateLimitTests` (3/3): dentro do limite passa; 429 com
+  `BROWSER_RATE_LIMITED` + `Retry-After` + CORS confiável; sem CORS para origem
+  não confiável; IP vizinho não afetado; baldes separados por rota; GET+POST
+  permissões compartilham balde; OPTIONS não conta; trailing slash e
+  contextPath normalizados.
+- Regressão relacionada: `BrowserNodesTests` (7/7), `AutomatedWritePathsTests`
+  (2/2 exceto rota nova `/daily-games/words` da qa, falha ambiental pré-existente
+  na qa limpa), `NetworkNodeAuthRateLimitTests`, `IdentityRateLimitTests`,
+  `SharedFrontRateLimitTests`, `AuthAttemptRateLimitTests`, `RateLimitCorsTests`
+  verdes.
+- `./mvnw -q -DskipTests compile` exit 0; `BrowserNodeService` tem 584 linhas
+  (dívida tolerada, <600).
+
+Frontend:
+
+- Tipos (um por arquivo, `src/types/application/cooperative-network/`):
+  `browser-permission-scope`, `browser-permission-revoked-reason`,
+  `browser-permission`, `browser-consumed-permission`, `browser-security-state`,
+  `browser-security-store`, `browser-execution-locks`; `browser-node-api` ganhou
+  `permissions`, `grantPermission`, `revokePermission`, `myPermissions`,
+  `consumePermission`; `browser-runtime-snapshot` ganhou `security`.
+- `api/http-browser-node-api.ts`: `publicGet` para `myPermissions` (Bearer,
+  `credentials: "omit"`, sem cookie de sessão); `grantPermission`/`revokePermission`
+  via `api` de sessão; `consumePermission` público com bearer do dispositivo.
+- `testing/fake-browser-node-api.ts`: espelha regras do backend (geração
+  monotônica, TTL 30-900, revoga anterior como `SUPERSEDED`, nonce único contra
+  replay, capacidade/consentimento como pré-requisito, cascata `NODE_REVOKED` na
+  revogação do nó).
+- `security/indexeddb-security-store.ts` + `memory-security-store.ts`:
+  persistência do estado de segurança (maior geração por escopo para bloquear
+  rollback entre abas; último nonce por permissão).
+- `storage/indexeddb.ts` versão 3: adiciona stores `security-state` e
+  `execution-leases` (mantém `browser-identities` e `execution-jobs`).
+- `execution/execution-locks.ts`: coordenação entre abas — `navigator.locks`
+  (Web Locks) com fallback para lease com TTL no IndexedDB; se nenhum estiver
+  disponível, concede o lock por padrão sem travar a execução.
+- `execution/browser-task-executor.ts`: aceita `locks` no construtor; `runJob`
+  adquire lock exclusivo por job antes de executar e libera no `finally`; se outra
+  aba detém o lock, o job volta para `QUEUED` sem gastar tentativa.
+- `runtime/browser-node-runtime.ts`: injeta `securityStore`; carrega estado de
+  segurança no `bootstrap`; `myPermissions`, `grantPermission`, `revokePermission`,
+  `consumePermission`; `requirePermission("TASK_EXECUTE")` antes de `submitTask`
+  (consumindo uso único com nonce aleatório); desligar consentimento derruba
+  permissões do escopo localmente; `handleRevoked`/`deactivate`/`revoke`/`discardLocal`
+  limpam permissões e estado de segurança; snapshot expõe `security`.
+- `runtime/cooperative-network-runtime.ts`: singleton injeta
+  `IndexedDbBrowserSecurityStore`.
+- UI: seção "Permissões temporárias" na tela
+  `settings-cooperative-network-page.tsx` (conceder por escopo com TTL fixo 300 s,
+  listar com geração/validade/situação, revogar); textos PT-BR em
+  `src/texts.ts` (`settings.cooperative.permissions*`).
+- Testes: `http-browser-node-api.test.ts` (+6), `browser-node-runtime.execution.test.ts`
+  (ajustados para conceder permissão antes de `submitTask`),
+  `settings-cooperative-network-page.test.tsx` (ajustado para `myPermissions`),
+  `types/application/cooperative-network/` (novos arquivos de tipo).
+
+Testes reais executados (frontend, Node 22):
+
+- `vitest run` → 464 arquivos / 2732 testes verdes, 0 falhas.
+- `npx tsc --noEmit` limpo; `npm run lint` 0 erros; `npm run test:eslint-rules`
+  passou; `npm run build` concluído.
+
+Decisões da Etapa D:
+
+- **Capability não vira permissão**: declarar `webWorker`+`webCrypto` e ligar
+  `processingEnabled` só habilita a concessão; o dono deve conceder explicitamente
+  uma permissão com prazo curto. Sem concessão ativa, `submitTask` recusa com
+  `BROWSER_PERMISSION_REQUIRED`.
+- **Geração monotônica + uso único**: a concessão nova revoga a anterior do mesmo
+  escopo como `SUPERSEDED`; o consumo exige a geração exata e um `useNonce` nunca
+  usado (replay = 409). O frontend persiste a maior geração para bloquear rollback
+  entre abas.
+- **Rate limit dedicado**: rotas públicas do dispositivo têm balde próprio por IP,
+  separado do rate limit de sessão, com tetos altos na qa (5000) e pequenos nos
+  testes de unidade.
+- **Coordenação entre abas**: Web Locks quando disponível, senão lease IndexedDB;
+  o executor só roda um job por vez por aba, e uma segunda aba que tentar o mesmo
+  job devolve-o à fila sem gastar tentativa.
+
+## 9. Limitações declaradas das Etapas B, C e D
+
 
 - O navegador **não fala P2P, não recebe tarefas de terceiros, não armazena fragmentos e não
   participa da descoberta**. Na Etapa C a execução é apenas local e tipada (`SHA256_DIGEST`), sem
   rede; “Espaço usado” e armazenamento cooperativo continuam indefinidos até H, e
   `limits.storageMb`/`storageEnabled` seguem declarativos.
-- **Execução local sem coordenação entre abas (limitação C)**: não há Web Locks/lease entre abas;
-  cada aba mantém sua cópia em memória da fila e o store faz read-modify-write por job
-  (`execution-jobs`). Duas abas do mesmo dono operando simultaneamente podem executar/ordenar a
-  mesma tarefa em duplicidade. Coordenação/liderança entre abas fica para D/E/I.
+- **Coordenação entre abas (etapa D)**: Web Locks com lease IndexedDB fallback já coordena a execução
+  de jobs entre abas; o executor adquire lock exclusivo por job e, se outra aba detém o lock, o job
+  volta para `QUEUED` sem gastar tentativa. Ainda assim, cada aba mantém sua cópia em memória da
+  fila e o store faz read-modify-write por job (`execution-jobs`).
 - **Orçamento de CPU (limitação C)**: `cpuMs` mede tempo de parede ao redor do digest nativo
   (WebCrypto é assíncrono), não é preempção por instrução; o limite real contra execução
   descontrolada é o timeout + `terminate()` do worker. Sem WASM nesta etapa.
@@ -541,17 +681,20 @@ Frontend (worktree `feat/rede-cooperativa-runtime`, Node 22; backend não foi al
   recebido e o CSP restringe worker à própria origem (`worker-src 'self'`, sem
   `wasm-unsafe-eval`), mas script same-origin comprometido ainda pode usar o handle da chave, ler a
   credencial e manipular a fila local.
-- **IndexedDB v2**: o upgrade mantém `browser-identities`; se outra aba bloquear o upgrade, o
-  store falha explicitamente e o executor vai para `error`/`EXECUTION_STORE_UNAVAILABLE` sem
-  derrubar identidade/heartbeat. Sem Web Worker/WebCrypto o executor fica `unavailable` e
-  `submitTask` recusa com `WORKER_UNSUPPORTED`.
+- **IndexedDB v3**: o banco `enois-cooperative-network` versão 3 adiciona os stores
+  `security-state` e `execution-leases` mantendo `browser-identities` e `execution-jobs`; se outra
+  aba bloquear o upgrade, o store falha explicitamente e o executor vai para `error`/
+  `EXECUTION_STORE_UNAVAILABLE` sem derrubar identidade/heartbeat. Sem Web Worker/WebCrypto o
+  executor fica `unavailable` e `submitTask` recusa com `WORKER_UNSUPPORTED`.
 - **`limits.bandwidthMbps`** não é aplicado nesta etapa porque não há tráfego de rede; entra no
   transporte (F). `limits.storageMb`/`storageEnabled` entram em H.
-- **Rate limit dedicado**: as três rotas públicas do navegador (`challenge`, `me/credential`,
-  `me/heartbeat`) não usam `IpRateLimiter` ainda; a mitigação atual é validação estrita, TTL curto
-  e desafio de uso único. Entra na etapa D/E.
-- A migração `V409` foi exercitada via Flyway no H2 da suíte; a validação de duplicação em
-  **MariaDB 11.4** com o harness de migrações ainda não foi rodada para esta migração.
+- **Rate limit dedicado (etapa D)**: as rotas públicas do navegador (`challenge`, `me/credential`,
+  `me/heartbeat`, `me/permissions`, `me/permissions/consume`) já têm balde dedicado por IP via
+  `BrowserNodeRateLimitFilter`, com 429 `BROWSER_RATE_LIMITED`, `Retry-After: 60` e CORS só para
+  origem confiável. Tetos altos (5000) na qa; limites pequenos nos testes de unidade.
+- A migração `V409` foi exercitada via Flyway no H2 da suíte; a migração `V413` também foi
+  exercitada via Flyway no H2 da suíte de teste D. A validação de duplicação em **MariaDB 11.4**
+  com o harness de migrações ainda não foi rodada para essas migrações.
 - A credencial bearer fica no IndexedDB junto da chave (a chave em si não é exportável); um XSS
   same-origin poderia usar o handle da chave e ler a credencial. A origem do app é a base de
   confiança desta etapa; CSP por nonce e ausência de execução de JS recebido continuam valendo.
@@ -568,7 +711,7 @@ Frontend (worktree `feat/rede-cooperativa-runtime`, Node 22; backend não foi al
 | **A — Auditoria** | entender e documentar antes de codar | diagnóstico, inventário, lacunas, arquitetura, ameaças, contratos, plano | este documento + revisão dos docs existentes | **entregue** |
 | **B — Contratos + identidade Browser Node** | provar quem é o dispositivo sem compartilhar segredo de sessão | `NodeKind`, chave P-256 não exportável, desafio/prova, credencial curta rotativa, revogação, registro, limites/capabilities, tela de opt-in, runtime de lifecycle sem P2P | registro em 2 fases, replay/expiração/revogação/limites testados, UI sem auto-registro, testes backend/frontend verdes | **entregue** |
 | **C — Runtime sem P2P** | executar com isolamento e limites no navegador | Web Worker dedicado (avaliar WASM), protocolo de mensagens, fila local, cancelamento, timeout, limites de memória/CPU/banda, recuperação; ajustar CSP | worker executa apenas contrato tipado, nunca JS arbitrário; limite/cancelamento/timeout testados; app continua funcionando sem Web Worker | **entregue** (frontend, sem mudança backend; WASM adiado; banda só em F) |
-| **D — Security Plane e permissões** | transformar identidade em autorização verificável | capabilities como declaração × permissão temporária, escopos por operação, validação de capacidades/resultados, rate limit das rotas públicas, proteção replay/rollback | permissão temporária expira; capability não vira permissão; replay e rollback bloqueados; limites de taxa testados | planejado |
+| **D — Security Plane e permissões** | transformar identidade em autorização verificável | capabilities como declaração × permissão temporária, escopos por operação, validação de capacidades/resultados, rate limit das rotas públicas, proteção replay/rollback, coordenação entre abas | permissão temporária expira; capability não vira permissão; replay e rollback bloqueados; limites de taxa testados; Web Locks/lease na fila local | **entregue** (backend + frontend + testes verdes; sem Data Channel ainda) |
 | **E — Registro e diretório** | Control Plane reconhece e cataloga BROWSER com política própria | estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização, listagem de dispositivos para descoberta | painel admin lista/atua em BROWSER sem misturar com SERVER; disponibilidade classificada; endpoints de descoberta autorizados | planejado |
 | **F — P2P entre dois navegadores** | primeiro dado direto sem backend no caminho | WebRTC Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay | teste de integração com dois navegadores transfere dado direto; fallback relay medido; peer não autorizado e desconexão/reconexão cobertos | planejado |
 | **G — Processamento cooperativo** | tarefa assíncrona validada entre pares | envelope de tarefa, idempotência, duplicidade, resultado inválido, timeout/cancelamento em worker, validação independente, ausência de JS arbitrário | tarefa executada em worker, duplicada não duplica efeito, resultado inválido rejeitado, limites respeitados, isolamento testado | planejado |
@@ -588,9 +731,7 @@ Frontend (worktree `feat/rede-cooperativa-runtime`, Node 22; backend não foi al
 
 ## 11. Próximo passo sugerido
 
-Etapa **D — Security Plane e permissões**: transformar a identidade de dispositivo em autorização
-verificável, com capabilities como declaração × permissão temporária, escopos por operação,
-validação independente de capacidades/resultados, rate limit dedicado das rotas públicas do
-navegador, proteção contra replay/rollback e coordenação básica entre abas (Web Locks/lease) para
-a fila local. O critério de saída é permissão temporária que expira, capability que não vira
-permissão, replay/rollback bloqueados e limites de taxa testados — ainda sem abrir Data Channel.
+Etapa **E — Registro e diretório**: Control Plane reconhece e cataloga BROWSER com política própria
+(estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização,
+listagem de dispositivos para descoberta) — painel admin lista/atua em BROWSER sem misturar com
+SERVER, disponibilidade classificada, endpoints de descoberta autorizados — ainda sem Data Channel.

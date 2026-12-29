@@ -72,6 +72,15 @@ public class IpRateLimiter {
 	 * download do gateway passa pelo mesmo processo.</p>
 	 */
 	public static final String S3_REQUEST = "s3-request";
+	/**
+	 * Rotas públicas do nó BROWSER (etapa D). Cada uma tem teto próprio: desafio e renovação de
+	 * credencial são passos de identidade raros; heartbeat é periódico; permissões (listar e
+	 * consumir) são mais frequentes porque cada tarefa consome um uso único.
+	 */
+	public static final String BROWSER_CHALLENGE = "browser-challenge";
+	public static final String BROWSER_CREDENTIAL = "browser-credential";
+	public static final String BROWSER_HEARTBEAT = "browser-heartbeat";
+	public static final String BROWSER_PERMISSION = "browser-permission";
 
 	/** Teto de chaves guardadas: passou disso, a limpeza roda na hora (evita crescer sem limite). */
 	private static final int MAX_KEYS = 20_000;
@@ -93,6 +102,10 @@ public class IpRateLimiter {
 	private final int nodeAuthLimit;
 	private final int s3AuthLimit;
 	private final int s3RequestLimit;
+	private final int browserChallengeLimit;
+	private final int browserCredentialLimit;
+	private final int browserHeartbeatLimit;
+	private final int browserPermissionLimit;
 	private final long signupWindowMs;
 	private final long loginWindowMs;
 	private final long passwordWindowMs;
@@ -107,6 +120,10 @@ public class IpRateLimiter {
 	private final long nodeAuthWindowMs;
 	private final long s3AuthWindowMs;
 	private final long s3RequestWindowMs;
+	private final long browserChallengeWindowMs;
+	private final long browserCredentialWindowMs;
+	private final long browserHeartbeatWindowMs;
+	private final long browserPermissionWindowMs;
 
 	public IpRateLimiter(Clock clock,
 			@Value("${rede.security.rate-limit.signup.limit:5}") int signupLimit,
@@ -141,7 +158,16 @@ public class IpRateLimiter {
 			// multipart manda uma parte por requisição, e barrar cliente são custa mais que o laço
 			// que se quer impedir. `0` desliga.
 			@Value("${rede.security.rate-limit.s3-request.limit:600}") int s3RequestLimit,
-			@Value("${rede.security.rate-limit.s3-request.window-minutes:1}") long s3RequestWindowMinutes) {
+			@Value("${rede.security.rate-limit.s3-request.window-minutes:1}") long s3RequestWindowMinutes,
+			// Rotas públicas do nó BROWSER (V409/V413): defaults próprios por tipo de chamada.
+			@Value("${rede.security.rate-limit.browser-challenge.limit:30}") int browserChallengeLimit,
+			@Value("${rede.security.rate-limit.browser-challenge.window-minutes:15}") long browserChallengeWindowMinutes,
+			@Value("${rede.security.rate-limit.browser-credential.limit:20}") int browserCredentialLimit,
+			@Value("${rede.security.rate-limit.browser-credential.window-minutes:5}") long browserCredentialWindowMinutes,
+			@Value("${rede.security.rate-limit.browser-heartbeat.limit:120}") int browserHeartbeatLimit,
+			@Value("${rede.security.rate-limit.browser-heartbeat.window-minutes:5}") long browserHeartbeatWindowMinutes,
+			@Value("${rede.security.rate-limit.browser-permission.limit:300}") int browserPermissionLimit,
+			@Value("${rede.security.rate-limit.browser-permission.window-minutes:5}") long browserPermissionWindowMinutes) {
 		this.clock = clock;
 		this.signupLimit = signupLimit;
 		this.loginLimit = loginLimit;
@@ -171,6 +197,14 @@ public class IpRateLimiter {
 		this.s3AuthWindowMs = s3AuthWindowMinutes * 60_000L;
 		this.s3RequestLimit = s3RequestLimit;
 		this.s3RequestWindowMs = s3RequestWindowMinutes * 60_000L;
+		this.browserChallengeLimit = browserChallengeLimit;
+		this.browserChallengeWindowMs = browserChallengeWindowMinutes * 60_000L;
+		this.browserCredentialLimit = browserCredentialLimit;
+		this.browserCredentialWindowMs = browserCredentialWindowMinutes * 60_000L;
+		this.browserHeartbeatLimit = browserHeartbeatLimit;
+		this.browserHeartbeatWindowMs = browserHeartbeatWindowMinutes * 60_000L;
+		this.browserPermissionLimit = browserPermissionLimit;
+		this.browserPermissionWindowMs = browserPermissionWindowMinutes * 60_000L;
 	}
 
 	/**
@@ -217,6 +251,10 @@ public class IpRateLimiter {
 			case NODE_AUTH -> nodeAuthWindowMs;
 			case S3_AUTH -> s3AuthWindowMs;
 			case S3_REQUEST -> s3RequestWindowMs;
+			case BROWSER_CHALLENGE -> browserChallengeWindowMs;
+			case BROWSER_CREDENTIAL -> browserCredentialWindowMs;
+			case BROWSER_HEARTBEAT -> browserHeartbeatWindowMs;
+			case BROWSER_PERMISSION -> browserPermissionWindowMs;
 			default -> 0L;
 		};
 	}
@@ -237,6 +275,10 @@ public class IpRateLimiter {
 			case NODE_AUTH -> nodeAuthLimit;
 			case S3_AUTH -> s3AuthLimit;
 			case S3_REQUEST -> s3RequestLimit;
+			case BROWSER_CHALLENGE -> browserChallengeLimit;
+			case BROWSER_CREDENTIAL -> browserCredentialLimit;
+			case BROWSER_HEARTBEAT -> browserHeartbeatLimit;
+			case BROWSER_PERMISSION -> browserPermissionLimit;
 			default -> 0;
 		};
 	}

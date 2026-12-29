@@ -78,6 +78,8 @@ class AutomatedWritePathsTests {
 		"/network/browser-nodes/challenge",
 		"/network/browser-nodes/me/credential",
 		"/network/browser-nodes/me/heartbeat",
+		// Etapa D: consumo de uso único da permissão temporária do nó BROWSER, com bearer curto.
+		"/network/browser-nodes/me/permissions/consume",
 		// Nó da rede cooperativa não tem sessão: o enroll usa o token de provisionamento e o
 		// heartbeat a API key do nó, ambos conferidos no controller (fase 1 da rede distribuída).
 		"/network/nodes/enroll",

@@ -82,6 +82,9 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/network/browser-nodes/challenge",
 		"/network/browser-nodes/me/credential",
 		"/network/browser-nodes/me/heartbeat",
+		// Etapa D: consumo de uso único de permissão temporária. O dispositivo prova a posse pela
+		// credencial bearer curta + geração da permissão; conceder/revogar continuam com sessão.
+		"/network/browser-nodes/me/permissions/consume",
 		// Renovação do certificado mTLS do nó (brief §10): mesmo credencial de nó, e o nó não tem
 		// sessão de navegador. O controller confere X-Node-Id + X-Node-Key antes de assinar.
 		"/network/nodes/me/certificate",
