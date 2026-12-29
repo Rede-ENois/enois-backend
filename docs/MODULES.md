@@ -1697,8 +1697,8 @@ Projetos da comunidade (páginas públicas com moderação própria) e projetos 
 
 | Rota | Descrição |
 |---|---|
-| `GET /community-projects` / `.../{username}` / `.../{username}/{projectSlug}` | Catálogo e páginas públicas |
-| `POST /community-projects` / `PATCH /{projectId}` / `POST /{projectId}/resubmit` | Criar, editar, reenviar |
+| `GET /community-projects` / `.../featured` / `.../{username}` / `.../{username}/{projectSlug}` | Catálogo, destaque aleatório e páginas públicas |
+| `POST /community-projects` / `PATCH /{projectId}` / `DELETE /{projectId}` / `POST /{projectId}/resubmit` | Criar, editar, excluir, reenviar |
 | `GET /moderation/community-projects` / `POST /moderation/.../approve` / `.../reject` | Fila de revisão |
 | `POST /admin/.../suspend` / `.../unsuspend` | Suspender (admin) |
 | `GET /me/projects` / `POST /me/projects` / `PUT /me/projects/{projectId}` | Projetos do perfil |
@@ -1710,6 +1710,15 @@ em lotes de até 200 assinantes por evento da outbox, com continuação e recibo
 Não avisa o autor nem identidades bloqueadas nos dois sentidos; revalida publicação, conta e adesão
 na entrega. Recusa, edição e restauração não geram novo lançamento. Contrato e limites em
 [`DIGEST.md`](DIGEST.md#novos-projetos-da-comunidade).
+
+`cover` é opcional e, quando presente, precisa ser URL http(s) pública de até 500 caracteres, sem
+credenciais embutidas nem caracteres de controle; vazio ou nulo limpa a capa (`400 INVALID_URL`).
+A edição mantém o status atual — um projeto `PUBLISHED` editado continua publicado, sem voltar à
+moderação — e a exclusão é definitiva, removendo o projeto do catálogo e do destaque. Só o dono
+edita ou exclui (terceiros recebem `403 NOT_AUTHORIZED`). `GET /community-projects/featured` é
+declarado antes de `/{username}` e sorteia um projeto `PUBLISHED` cujo criador ainda existe, tem
+username público e não está banido; sem elegíveis responde `204`. A resposta usa o mesmo
+`CommunityProjectView` do catálogo e, com sessão, marca `owned`.
 
 O HTML dos projetos passa pelo `SafeHtml` e tem teto de 200.000 caracteres no documento colado (e depois da limpeza).
 A coluna `user_projects.html` é `LONGTEXT` com charset `utf8mb4`, inclusive em bancos legados:

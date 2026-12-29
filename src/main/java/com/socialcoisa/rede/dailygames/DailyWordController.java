@@ -25,4 +25,18 @@ public class DailyWordController {
     }
     @GetMapping("/leaderboard")
     public DailyWordService.Ranking leaderboard() { return games.leaderboard(); }
+    @GetMapping("/categories")
+    public DailyWordService.WordCatalog categories() { return games.catalog(); }
+    @GetMapping({"/double/today", "/today/double"})
+    public DailyWordService.DoubleState doubleToday(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestParam(required=false) LocalDate date) {
+        return games.doubleState(users.resolve(token).id().value(), date);
+    }
+    @PostMapping({"/double/today/start", "/today/double/start"})
+    public DailyWordService.DoubleState doubleStart(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestParam(required=false) LocalDate date) {
+        return games.startDouble(users.resolve(token).id().value(), date);
+    }
+    @PostMapping({"/double/today/guesses", "/today/double/guesses"})
+    public DailyWordService.DoubleState doubleGuess(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestBody GuessRequest request, @RequestParam(required=false) LocalDate date) {
+        return games.guessDouble(users.resolve(token).id().value(), request.guess(), request.requestId(), date);
+    }
 }

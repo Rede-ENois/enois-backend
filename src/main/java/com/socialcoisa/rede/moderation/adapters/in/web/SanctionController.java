@@ -172,7 +172,7 @@ class SanctionController {
 		static SanctionView from(UserSanction s, java.time.Duration grace) {
 			// Campo legado: prazo de recurso da suspensão ativa, nunca promessa de liberação.
 			String dueAt = s.isActive() && s.type() == SanctionType.SUSPENDED
-				? s.createdAt().plus(grace).toString() : null;
+				? s.suspensionDeadline(grace).toString() : null;
 			return new SanctionView(s.id(), s.userId(), s.reportId(), s.type().name(), s.reason(),
 				s.status().name(), s.createdAt().toString(),
 				s.removedAt() != null ? s.removedAt().toString() : null, dueAt);

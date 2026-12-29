@@ -436,6 +436,7 @@ jobs:
           HARBOR_USER: ${{ secrets.HARBOR_USER }}
           HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
           DB_PASSWORD: ${{ secrets.QA_DB_PASSWORD }}
+          EDRAW_WEBHOOK_SECRET: ${{ secrets.QA_EDRAW_WEBHOOK_SECRET }}
           REDE_SECURITY_ENCRYPTION_KEY: ${{ secrets.QA_REDE_SECURITY_ENCRYPTION_KEY }}
           # Assinatura do endereço da cópia anexada a uma denúncia. Sem este segredo na QA a cópia
           # não abre no painel (a API responde 503 nessa rota e registra o aviso no boot).
@@ -775,6 +776,7 @@ jobs:
               "DB_NAME=enois_qa",
               "DB_USER=enois_qa",
               "DB_PASSWORD=" + os.environ.get("DB_PASSWORD", ""),
+              "EDRAW_WEBHOOK_SECRET=" + os.environ.get("EDRAW_WEBHOOK_SECRET", ""),
               "REDE_FRONTEND_URL=https://enois-qa.b7cloud.tech",
               "REDE_BACKEND_URL=https://enois-api-qa.b7cloud.tech",
               "FRONTEND_URL=https://enois-qa.b7cloud.tech",
@@ -1097,6 +1099,7 @@ jobs:
           PROD_STACK_ID: 350
           IMAGE_REF: ${{ env.HARBOR_REGISTRY }}/${{ env.HARBOR_PROJECT }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
           DB_PASSWORD: ${{ secrets.PROD_DB_PASSWORD }}
+          EDRAW_WEBHOOK_SECRET: ${{ secrets.PROD_EDRAW_WEBHOOK_SECRET }}
           # Senha da caixa noreply@enois.ia.br no mail.b7cloud.tech. Sem ela o servidor
           # responde "Authentication failed" e nenhum e-mail de 2FA/reset sai.
           MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
@@ -1345,6 +1348,7 @@ jobs:
                 JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError -XX:-UseBASE64Intrinsics"
                 SPRING_PROFILES_ACTIVE: prd
                 DB_PASSWORD: __VARIAVEL:DB_PASSWORD__
+                EDRAW_WEBHOOK_SECRET: __VARIAVEL:EDRAW_WEBHOOK_SECRET:-=__
                 REDE_FRONTEND_URL: https://enois.ia.br
                 REDE_BACKEND_URL: https://api.enois.ia.br
                 FRONTEND_URL: https://enois.ia.br

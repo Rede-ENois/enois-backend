@@ -27,6 +27,8 @@ interface SpringDataCommunityProjectJpaRepository extends JpaRepository<Communit
 
 	List<CommunityProjectJpaEntity> findByStatusOrderBySubmittedAtAsc(CommunityProjectStatus status, Pageable pageable);
 
+	List<CommunityProjectJpaEntity> findByStatus(CommunityProjectStatus status);
+
 	boolean existsByUserIdAndSlug(String userId, String slug);
 
 	@Query("""

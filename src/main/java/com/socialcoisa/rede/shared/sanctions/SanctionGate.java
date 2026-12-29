@@ -64,7 +64,9 @@ public class SanctionGate {
 			message.append(". ").append(REASON_LABEL).append(sanction.reason());
 		}
 		if ("SUSPENDED".equals(sanction.type())) {
-			message.append(UNTIL_LABEL).append(sanction.createdAt().plus(suspensionGrace).toString());
+			int days = sanction.durationDays() == null ? (int) suspensionGrace.toDays()
+				: Math.max(1, Math.min(365, sanction.durationDays()));
+			message.append(UNTIL_LABEL).append(sanction.createdAt().plus(Duration.ofDays(days)).toString());
 		}
 		message.append(". Você pode acompanhar e recorrer na página Penalidades.");
 		throw new ApiException(403, CODE, message.toString());

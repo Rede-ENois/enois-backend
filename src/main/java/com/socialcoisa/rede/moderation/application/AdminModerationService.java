@@ -99,14 +99,39 @@ public class AdminModerationService {
 	@Transactional
 	public ModeratorService.SanctionResult sanction(String adminId, String username, SanctionType type,
 			String reason) {
+		return sanction(adminId, username, type, reason, null);
+	}
+
+	/**
+	 * Mesma sanção direta, com duração explícita em dias para suspensões. {@code BAN} com duração é
+	 * a forma legada do contrato do painel para suspensão e é normalizado para {@code SUSPENDED};
+	 * {@code BAN} sem duração continua banimento definitivo.
+	 */
+	@Transactional
+	public ModeratorService.SanctionResult sanction(String adminId, String username, SanctionType type,
+			String reason, Integer days) {
 		if (type == null) {
-			throw new ApiException(400, "INVALID_SANCTION_TYPE", "Escolha restrição, banimento ou banimento permanente.");
+			throw new ApiException(400, "INVALID_SANCTION_TYPE", "Escolha restrição, suspensão, banimento ou banimento permanente.");
+		}
+		SanctionType effectiveType = type;
+		Integer effectiveDays = days;
+		if (effectiveDays != null) {
+			if (effectiveType != SanctionType.SUSPENDED && effectiveType != SanctionType.BAN) {
+				throw new ApiException(400, "INVALID_SANCTION_TYPE",
+					"A duração em dias só se aplica a suspensão.");
+			}
+			if (effectiveDays < 1 || effectiveDays > 365) {
+				throw new ApiException(400, "INVALID_SUSPENSION_DAYS",
+					"A suspensão deve durar entre 1 e 365 dias.");
+			}
+			effectiveType = SanctionType.SUSPENDED;
 		}
 		String cleanReason = UserWarning.requireReason(reason, "punição");
-		ModeratorService.SanctionResult result = moderators.sanctionUser(adminId, username, type, cleanReason);
+		ModeratorService.SanctionResult result =
+			moderators.sanctionUser(adminId, username, effectiveType, cleanReason, effectiveDays);
 		audit.record(adminId, AUDIT_SANCTION, result.userId(), "{\"username\":\"" + quote(result.username())
 			+ "\",\"type\":\"" + result.type() + "\",\"status\":\"" + result.status() + "\",\"reason\":\""
-			+ quote(cleanReason) + "\"}");
+			+ quote(cleanReason) + "\"" + (effectiveDays == null ? "" : ",\"days\":" + effectiveDays) + "}");
 		return result;
 	}
 
@@ -257,7 +282,7 @@ public class AdminModerationService {
 		static SanctionRow from(UserSanction sanction, Duration grace) {
 			String dueAt = null;
 			if (sanction.isActive() && sanction.type() == SanctionType.SUSPENDED) {
-				dueAt = sanction.createdAt().plus(grace).toString();
+				dueAt = sanction.suspensionDeadline(grace).toString();
 			}
 			return new SanctionRow(sanction.id(), sanction.type().name(), sanction.reason(), sanction.status().name(),
 				sanction.createdAt().toString(), dueAt, sanction.isActive(), sanction.removedBy());

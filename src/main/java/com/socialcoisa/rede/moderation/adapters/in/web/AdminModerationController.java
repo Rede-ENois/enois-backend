@@ -140,6 +140,8 @@ class AdminModerationController {
 
 	/**
 	 * Sanção direta: {@code RESTRICTION}, {@code SUSPENDED}, {@code BAN} ou {@code PERMABAN}.
+	 * A suspensão aceita {@code days} (1 a 365) para fixar o prazo; {@code BAN} com {@code days}
+	 * também vira suspensão para manter compatibilidade com o contrato do painel.
 	 * O ban revoga as sessões, recusa novo login e põe o conteúdo do autor na purga — os mesmos
 	 * efeitos da decisão por denúncia, sem esperar a votação.
 	 */
@@ -150,9 +152,16 @@ class AdminModerationController {
 		CurrentUser user = requireAdmin(token);
 		String type = request == null ? null : request.type();
 		String reason = request == null ? null : request.reason();
+		Integer days = request == null ? null : request.days();
+		Map<String, Object> auditRequest = new java.util.HashMap<>();
+		auditRequest.put("username", username);
+		auditRequest.put("type", type == null ? "" : type);
+		auditRequest.put("reason", reason == null ? "" : reason);
+		if (days != null) {
+			auditRequest.put("days", days);
+		}
 		return write(user, "POST", "/api/admin/moderation/users/{username}/sanction", idempotencyKey,
-			Map.of("username", username, "type", type == null ? "" : type, "reason", reason == null ? "" : reason), 200,
-			() -> admin.sanction(user.id().value(), username, parseType(type), reason));
+			auditRequest, 200, () -> admin.sanction(user.id().value(), username, parseType(type), reason, days));
 	}
 
 	/**
@@ -260,6 +269,6 @@ class AdminModerationController {
 	record ReasonRequest(String reason) {
 	}
 
-	record SanctionBody(String type, String reason) {
+	record SanctionBody(String type, String reason, Integer days) {
 	}
 }

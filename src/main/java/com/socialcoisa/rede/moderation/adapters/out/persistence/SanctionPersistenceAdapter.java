@@ -72,4 +72,13 @@ class SanctionPersistenceAdapter implements SanctionRepository, ExpiredSuspensio
 			.stream().map(UserSanctionJpaEntity::toDomain).toList();
 	}
 
+
+	@Override
+	public List<UserSanction> activeSuspensions(int limit) {
+		return sanctions
+			.findByTypeAndStatusOrderByCreatedAtAsc(SanctionType.SUSPENDED, SanctionStatus.ACTIVE,
+				PageRequest.of(0, Math.max(1, Math.min(limit, 5000))))
+			.stream().map(UserSanctionJpaEntity::toDomain).toList();
+	}
+
 }

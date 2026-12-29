@@ -7,6 +7,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.socialcoisa.rede.network.domain.NetworkNode;
+import com.socialcoisa.rede.network.domain.NodeKind;
 import com.socialcoisa.rede.network.domain.NodeProfile;
 import com.socialcoisa.rede.network.domain.NodeStatus;
 
@@ -31,6 +32,37 @@ class NetworkNodeJpaEntity {
 
 	@Column(nullable = false, length = 24)
 	private String status;
+
+	/** V409: SERVER (padrão dos nós existentes) ou BROWSER (identidade própria de navegador). */
+	@Column(name = "node_kind", nullable = false, length = 16)
+	private String nodeKind = "SERVER";
+
+	/** Coordenadas JWK da chave pública do dispositivo (só em nó BROWSER). */
+	@Column(name = "device_key_x", length = 64)
+	private String deviceKeyX;
+
+	@Column(name = "device_key_y", length = 64)
+	private String deviceKeyY;
+
+	@Column(name = "device_key_thumbprint", length = 64)
+	private String deviceKeyThumbprint;
+
+	/** Limites e consentimentos declarados pelo participante para o próprio navegador. */
+	@Column(name = "browser_storage_mb", nullable = false)
+	private int browserStorageMb;
+
+	@Column(name = "browser_bandwidth_mbps", nullable = false)
+	private int browserBandwidthMbps;
+
+	@Column(name = "browser_processing_enabled", nullable = false)
+	private boolean browserProcessingEnabled;
+
+	@Column(name = "browser_storage_enabled", nullable = false)
+	private boolean browserStorageEnabled;
+
+	/** JSON objeto de booleanos: o que o navegador declarou suportar (nunca permissão). */
+	@Column(name = "browser_capabilities", columnDefinition = "text")
+	private String browserCapabilities;
 
 	@Column(nullable = false, length = 255)
 	private String profiles;
@@ -182,6 +214,26 @@ class NetworkNodeJpaEntity {
 		this.configIssuedAt = createdAt;
 	}
 
+	/**
+	 * Nó de navegador (V409): nasce ACTIVE por opt-in explícito do dono + prova de posse, porém
+	 * com perfis vazios e tipo BROWSER — nunca é candidato a tarefa de servidor.
+	 */
+	NetworkNodeJpaEntity(String id, String displayName, String ownerUserId, String status, String profiles,
+			String region, String country, Instant createdAt, String nodeKind, String deviceKeyX,
+			String deviceKeyY, String deviceKeyThumbprint, int browserStorageMb, int browserBandwidthMbps,
+			boolean browserProcessingEnabled, boolean browserStorageEnabled, String browserCapabilities) {
+		this(id, displayName, ownerUserId, status, profiles, 0, 0, 0, 0, region, country, createdAt);
+		this.nodeKind = nodeKind;
+		this.deviceKeyX = deviceKeyX;
+		this.deviceKeyY = deviceKeyY;
+		this.deviceKeyThumbprint = deviceKeyThumbprint;
+		this.browserStorageMb = browserStorageMb;
+		this.browserBandwidthMbps = browserBandwidthMbps;
+		this.browserProcessingEnabled = browserProcessingEnabled;
+		this.browserStorageEnabled = browserStorageEnabled;
+		this.browserCapabilities = browserCapabilities;
+	}
+
 	NetworkNode toDomain() {
 		return new NetworkNode(id, displayName, ownerUserId, NodeStatus.valueOf(status),
 			NodeProfilesCsv.parse(profiles), region, country, runtimeVersion, lastSeenAt, declaredCpuCores,
@@ -190,7 +242,64 @@ class NetworkNodeJpaEntity {
 			observedMemoryAvailableMb, observedRunningTasks, observedLatencyMs, observedDiskFreeMb,
 			observedDiskTotalMb, observedDiskIops, observedDiskLatencyMs, observedContentUsedMb,
 			observedBytesInMb, observedBytesOutMb, consecutiveFailures, quarantinedUntil, quarantineReason,
-			observedTemperatureC, declaramExecutaveis(executorTaskTypes));
+			observedTemperatureC, declaramExecutaveis(executorTaskTypes),
+			nodeKind == null ? NodeKind.SERVER : NodeKind.valueOf(nodeKind));
+	}
+
+	String id() {
+		return id;
+	}
+
+	String displayName() {
+		return displayName;
+	}
+
+	String ownerUserId() {
+		return ownerUserId;
+	}
+
+	Instant lastSeenAt() {
+		return lastSeenAt;
+	}
+
+	String nodeKind() {
+		return nodeKind;
+	}
+
+	String deviceKeyX() {
+		return deviceKeyX;
+	}
+
+	String deviceKeyY() {
+		return deviceKeyY;
+	}
+
+	String deviceKeyThumbprint() {
+		return deviceKeyThumbprint;
+	}
+
+	int browserStorageMb() {
+		return browserStorageMb;
+	}
+
+	int browserBandwidthMbps() {
+		return browserBandwidthMbps;
+	}
+
+	boolean browserProcessingEnabled() {
+		return browserProcessingEnabled;
+	}
+
+	boolean browserStorageEnabled() {
+		return browserStorageEnabled;
+	}
+
+	String browserCapabilities() {
+		return browserCapabilities;
+	}
+
+	String runtimeVersion() {
+		return runtimeVersion;
 	}
 
 	/**

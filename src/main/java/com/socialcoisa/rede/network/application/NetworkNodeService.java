@@ -488,7 +488,9 @@ public class NetworkNodeService {
 
 	private NetworkNode requireOwned(String nodeId, String ownerUserId) {
 		NetworkNode node = require(nodeId);
-		if (!node.ownerUserId().equals(ownerUserId)) {
+		if (node.isBrowser() || !node.ownerUserId().equals(ownerUserId)) {
+			// Dispositivo BROWSER não é servidor: as operações de participante de servidor não o
+			// alcançam (ele tem ciclo de vida e rotas próprias em /network/browser-nodes).
 			throw new ApiException(404, "NODE_UNKNOWN", "No nao encontrado.");
 		}
 		if (node.status() == NodeStatus.REVOKED) {
@@ -506,8 +508,9 @@ public class NetworkNodeService {
 	@Transactional
 	public NetworkNode disconnectVoluntarily(String nodeId, String ownerUserId) {
 		NetworkNode node = require(nodeId);
-		if (!node.ownerUserId().equals(ownerUserId)) {
-			// Nó de outro participante é 404, não 403: 403 confirmaria que o id existe.
+		if (node.isBrowser() || !node.ownerUserId().equals(ownerUserId)) {
+			// Nó de outro participante — ou dispositivo BROWSER — é 404, não 403: 403 confirmaria
+			// que o id existe.
 			throw new ApiException(404, "NODE_UNKNOWN", "No nao encontrado.");
 		}
 		if (node.status() == NodeStatus.REVOKED) {

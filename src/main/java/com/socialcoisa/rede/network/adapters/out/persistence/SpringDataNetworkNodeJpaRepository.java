@@ -3,6 +3,7 @@ package com.socialcoisa.rede.network.adapters.out.persistence;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,13 +13,38 @@ import org.springframework.data.repository.query.Param;
 
 interface SpringDataNetworkNodeJpaRepository extends JpaRepository<NetworkNodeJpaEntity, String> {
 
-	@Query("select n from NetworkNodeJpaEntity n order by n.createdAt desc")
+	@Query("select n from NetworkNodeJpaEntity n where n.nodeKind = 'SERVER' order by n.createdAt desc")
 	List<NetworkNodeJpaEntity> listRecent(PageRequest page);
 
 	@Query("select n from NetworkNodeJpaEntity n where n.ownerUserId = :owner order by n.createdAt desc")
 	List<NetworkNodeJpaEntity> listByOwner(@Param("owner") String owner, PageRequest page);
 
-	long countByStatus(String status);
+	@Query("select n from NetworkNodeJpaEntity n where n.ownerUserId = :owner and n.nodeKind = :kind "
+			+ "order by n.createdAt desc")
+	List<NetworkNodeJpaEntity> listByOwnerAndKind(@Param("owner") String owner, @Param("kind") String kind,
+			PageRequest page);
+
+	Optional<NetworkNodeJpaEntity> findByDeviceKeyThumbprint(String thumbprint);
+
+	@Query("select n from NetworkNodeJpaEntity n where n.id = :id and n.nodeKind = 'BROWSER'")
+	Optional<NetworkNodeJpaEntity> findBrowserById(@Param("id") String id);
+
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("update NetworkNodeJpaEntity n set n.runtimeVersion = :version, n.lastSeenAt = :now "
+			+ "where n.id = :id and n.nodeKind = 'BROWSER' and n.status <> 'REVOKED'")
+	int touchBrowserHeartbeat(@Param("id") String id, @Param("version") String version, @Param("now") Instant now);
+
+	@Modifying(clearAutomatically = true, flushAutomatically = true)
+	@Query("update NetworkNodeJpaEntity n set n.browserStorageMb = :storageMb, "
+			+ "n.browserBandwidthMbps = :bandwidthMbps, n.browserProcessingEnabled = :processingEnabled, "
+			+ "n.browserStorageEnabled = :storageEnabled "
+			+ "where n.id = :id and n.nodeKind = 'BROWSER' and n.status <> 'REVOKED'")
+	int updateBrowserLimits(@Param("id") String id, @Param("storageMb") int storageMb,
+			@Param("bandwidthMbps") int bandwidthMbps, @Param("processingEnabled") boolean processingEnabled,
+			@Param("storageEnabled") boolean storageEnabled);
+
+	@Query("select count(n) from NetworkNodeJpaEntity n where n.status = :status and n.nodeKind = 'SERVER'")
+	long countServerByStatus(@Param("status") String status);
 
 	/*
 	 * Toda transição administrativa soma 1 em `configVersion` e carimba `configIssuedAt`. A versão é
@@ -113,8 +139,8 @@ interface SpringDataNetworkNodeJpaRepository extends JpaRepository<NetworkNodeJp
 			@Param("usedMb") Long usedMb, @Param("bytesIn") Long bytesIn,
 			@Param("bytesOut") Long bytesOut, @Param("now") Instant now);
 
-	@Query("select n from NetworkNodeJpaEntity n where n.status = 'ACTIVE' and n.lastSeenAt >= :seenAfter "
-			+ "order by n.lastSeenAt desc")
+	@Query("select n from NetworkNodeJpaEntity n where n.status = 'ACTIVE' and n.nodeKind = 'SERVER' "
+			+ "and n.lastSeenAt >= :seenAfter order by n.lastSeenAt desc")
 	List<NetworkNodeJpaEntity> findCandidates(@Param("seenAfter") Instant seenAfter, PageRequest page);
 
 	/*
@@ -145,7 +171,7 @@ interface SpringDataNetworkNodeJpaRepository extends JpaRepository<NetworkNodeJp
 			+ "n.consecutiveFailures = 0 where n.id = :id")
 	int release(@Param("id") String id);
 
-	@Query("select n from NetworkNodeJpaEntity n where n.status = 'ACTIVE' and n.quarantinedUntil is not null "
-			+ "and n.quarantinedUntil <= :now order by n.quarantinedUntil asc")
+	@Query("select n from NetworkNodeJpaEntity n where n.status = 'ACTIVE' and n.nodeKind = 'SERVER' "
+			+ "and n.quarantinedUntil is not null and n.quarantinedUntil <= :now order by n.quarantinedUntil asc")
 	List<NetworkNodeJpaEntity> findQuarantineExpired(@Param("now") Instant now, PageRequest page);
 }

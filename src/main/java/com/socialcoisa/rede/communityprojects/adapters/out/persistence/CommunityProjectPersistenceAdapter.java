@@ -59,6 +59,12 @@ class CommunityProjectPersistenceAdapter implements CommunityProjectRepository {
 	}
 
 	@Override
+	public List<CommunityProject> findPublished() {
+		return jpaRepository.findByStatus(CommunityProjectStatus.PUBLISHED).stream()
+			.map(CommunityProjectJpaEntity::toDomain).toList();
+	}
+
+	@Override
 	public boolean existsByUserAndSlug(String userId, String slug) {
 		return jpaRepository.existsByUserIdAndSlug(userId, slug);
 	}

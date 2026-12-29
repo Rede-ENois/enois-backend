@@ -52,6 +52,13 @@ sem notas de revisão. O push usa a mesma preferência `communityProjects`, inde
 de `pushGroups` e `pushSystem`. Desligar a preferência impede entregas futuras, preservando o
 histórico já recebido. O descadastro do resumo semanal preserva essa escolha.
 
+Editar um projeto mantém o status atual (inclusive `PUBLISHED`, sem nova moderação) e não gera
+novo lançamento; excluir é definitivo. A capa opcional aceita somente URL http(s) pública de até
+500 caracteres, sem credenciais nem caracteres de controle; vazio ou nulo limpa o campo.
+`GET /community-projects/featured` sorteia entre os `PUBLISHED` de criadores existentes, com
+username público e sem sanção de banimento, e responde `204` quando não há elegível. O destaque
+e o catálogo não incluem projeto recusado, pendente, suspenso ou excluído.
+
 ## Resumo semanal
 
 - **Quando**: `rede.digest.cron` (padrão segunda 09:00) em `rede.digest.zone` (padrão

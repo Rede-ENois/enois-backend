@@ -79,7 +79,11 @@ public class NetworkParticipantService {
 
 	@Transactional(readOnly = true)
 	public List<NodeWithContribution> myNodes(String ownerUserId) {
-		List<NetworkNode> found = nodes.listByOwner(ownerUserId, MAX_LIST);
+		// A interface do participante lista servidores; dispositivos BROWSER têm rotas próprias
+		// (/network/browser-nodes) com a identidade criptográfica e os limites deles.
+		List<NetworkNode> found = nodes.listByOwner(ownerUserId, MAX_LIST).stream()
+			.filter(node -> !node.isBrowser())
+			.toList();
 		Map<String, Long> done = tasks.countDoneByNode(found.stream().map(NetworkNode::id).toList());
 		return found.stream()
 			.map(node -> new NodeWithContribution(node, done.getOrDefault(node.id(), 0L), requeued(node.id()),
@@ -90,8 +94,9 @@ public class NetworkParticipantService {
 	@Transactional(readOnly = true)
 	public NodeWithContribution myNode(String ownerUserId, String nodeId) {
 		NetworkNode node = lifecycle.require(nodeId);
-		if (!node.ownerUserId().equals(ownerUserId)) {
-			// Nó de outro participante é 404, não 403: 403 confirmaria que o id existe.
+		if (node.isBrowser() || !node.ownerUserId().equals(ownerUserId)) {
+			// Nó de outro participante — ou dispositivo BROWSER, que não é servidor — é 404, não
+			// 403: 403 confirmaria que o id existe.
 			throw new ApiException(404, "NODE_UNKNOWN", "No nao encontrado.");
 		}
 		return new NodeWithContribution(node, tasks.countDoneByNode(List.of(nodeId)).getOrDefault(nodeId, 0L),

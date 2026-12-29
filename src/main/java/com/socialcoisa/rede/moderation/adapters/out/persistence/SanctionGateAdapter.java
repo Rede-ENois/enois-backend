@@ -55,6 +55,7 @@ class SanctionGateAdapter implements SanctionGateReader {
 	@Override
 	public Optional<ActiveSanctionSummary> activeSanctionOf(String userId) {
 		return sanctions.findActiveByUser(userId)
-			.map(s -> new ActiveSanctionSummary(s.type().name(), s.reason(), s.createdAt()));
+			.map(s -> new ActiveSanctionSummary(s.type().name(), s.reason(), s.createdAt(),
+				s.durationDays()));
 	}
 }

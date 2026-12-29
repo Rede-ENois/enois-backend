@@ -72,6 +72,12 @@ public class NodeKeyService {
 		if (node.status() == NodeStatus.REVOKED) {
 			throw new ApiException(409, "NODE_REVOKED", "No revogado nao recebe chave nova.");
 		}
+		if (node.isBrowser()) {
+			// BROWSER usa desafio assinado + credencial bearer curta; API key de servidor daria a
+			// ele um caminho de autorização que a política de navegador não reconhece.
+			throw new ApiException(409, "NODE_KIND_UNSUPPORTED",
+				"No de navegador usa credencial propria, nao API key de servidor.");
+		}
 		keys.revokeActiveByNode(nodeId, actorId, clock.instant());
 		String secret = randomSecret();
 		String head = PREFIX + shortId(nodeId) + "_";
