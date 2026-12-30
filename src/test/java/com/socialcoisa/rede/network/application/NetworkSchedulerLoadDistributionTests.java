@@ -95,6 +95,38 @@ class NetworkSchedulerLoadDistributionTests {
 	}
 
 	@Test
+	void rodadaSeguidaSemHeartbeatNaoMultiplicaAVagaJaDesignada() throws Exception {
+		insertNode("nd_claims", "NODE_WORKER", 20.0, 1024, 25600L, 51200L, 500, 0);
+		// Nó vivo (heartbeat antigo, mas dentro da janela): o último contato aconteceu antes das
+		// designações que vamos fazer agora.
+		jdbc.update("update network_nodes set last_seen_at = ? where id = ?",
+			Timestamp.from(Instant.now().minusSeconds(10)), "nd_claims");
+		for (int i = 0; i < 12; i++) {
+			job("load-claims-" + i, TaskType.ASYNC_JOB);
+		}
+
+		assertThat(tasks.dispatchPending()).isEqualTo(4);
+		// Sem heartbeat novo, o nó continua devendo as 4 primeiras entregas: a rodada seguinte não
+		// pode ler "zero rodando" do heartbeat velho e abrir outras 4.
+		assertThat(tasks.dispatchPending()).isZero();
+		assertThat(jdbc.queryForObject("select count(*) from network_tasks where assigned_node_id = ?",
+			Integer.class, "nd_claims")).isEqualTo(4);
+
+		// Heartbeat chega depois das designações: informa 3 em execução (um slot livre) e passa a
+		// representar os claims antigos; a próxima rodada só pode usar esse 1 slot.
+		jdbc.update("update network_tasks set dispatched_at = ? where assigned_node_id = ?",
+			Timestamp.from(Instant.now().minusSeconds(5)), "nd_claims");
+		jdbc.update("update network_nodes set last_seen_at = ?, observed_running_tasks = 3 where id = ?",
+			Timestamp.from(Instant.now()), "nd_claims");
+		Thread.sleep(10);
+		assertThat(tasks.dispatchPending()).isEqualTo(1);
+		// Esse novo claim nasceu depois do heartbeat: sem outro heartbeat, ocupa o slot remanescente.
+		assertThat(tasks.dispatchPending()).isZero();
+		assertThat(jdbc.queryForObject("select count(*) from network_tasks where assigned_node_id = ?",
+			Integer.class, "nd_claims")).isEqualTo(5);
+	}
+
+	@Test
 	void tarefaDeDiscoFicaNaFilaSeONoUnicoEstaComDiscoCheio() {
 		insertNode("nd_unico_cheio", "NODE_STORAGE", 10.0, 1024, 0L, 51200L, 500, 0);
 

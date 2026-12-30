@@ -2,7 +2,9 @@ package com.socialcoisa.rede.network.application;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -208,14 +210,44 @@ public class NetworkModeService {
 		// enquanto a região estiver fora. Contá-lo faria a razão fila/vagas parecer folgada justamente
 		// durante o incidente — o mesmo defeito que excluir nó saturado e em quarentena já corrigiu.
 		List<String> evacuated = regions.outOfService();
+		Map<String, Integer> unreported = unreportedClaims(candidates, now);
 		long total = 0;
 		for (NetworkNode node : candidates) {
 			if (node.saturated() || node.memoryExhausted() || node.quarantined(now)
 					|| NetworkRegions.outOfService(evacuated, node.region())) {
 				continue;
 			}
-			total += Math.max(0, node.concurrencyLimit() - node.runningTasks());
+			int free = node.concurrencyLimit() - node.runningTasks() - unreported.getOrDefault(node.id(), 0);
+			total += Math.max(0, free);
 		}
 		return total;
+	}
+
+	/**
+	 * Claims vivos abertos depois do último heartbeat do nó: o nó ainda não os reportou em
+	 * {@code observedRunningTasks}, então a vaga já está comprometida. Sem descontá-los, uma fila
+	 * que acabou de ser designada deixaria a razão fila/vagas artificialmente baixa e a rede não
+	 * entraria em {@code HIGH_LOAD} mesmo sem nenhuma vaga sobrando.
+	 */
+	private Map<String, Integer> unreportedClaims(List<NetworkNode> candidates, Instant now) {
+		Map<String, Integer> reserved = new HashMap<>();
+		if (candidates.isEmpty()) {
+			return reserved;
+		}
+		Map<String, NetworkNode> byId = new HashMap<>();
+		for (NetworkNode node : candidates) {
+			byId.put(node.id(), node);
+		}
+		for (NetworkTaskRepository.InFlightClaim claim : tasks.listInFlightClaims(byId.keySet(), now)) {
+			NetworkNode node = byId.get(claim.nodeId());
+			if (node == null) {
+				continue;
+			}
+			if (node.lastSeenAt() == null || claim.dispatchedAt() == null
+				|| claim.dispatchedAt().isAfter(node.lastSeenAt())) {
+				reserved.merge(claim.nodeId(), 1, Integer::sum);
+			}
+		}
+		return reserved;
 	}
 }

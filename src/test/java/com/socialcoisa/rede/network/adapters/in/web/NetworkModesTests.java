@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -303,27 +304,48 @@ class NetworkModesTests {
 		var admin = adminSession();
 		// Capacidade escolhida para o tema deste teste ser o freio do modo, e não a vaga do nó: com
 		// quatro núcleos a fila esbarraria no limite de concorrência (quatro por rodada) e nunca se
-		// mediria a metade do teto. Sessenta e quatro vagas ficam acima do teto de varredura, então
-		// quem limita cada rodada é o modo.
-		activeNode(admin.token(), "no-local-1", List.of("NODE_LOCAL"), 64);
+		// mediria a metade do teto. Sessenta e quatro vagas ficam acima do teto de varredura e
+		// mantêm a fila (35) acima do limiar de saída depois da primeira rodada de 25; os claims ainda
+		// não observados pelo heartbeat descontam vaga, então a rodada NORMAL ganha um segundo nó para
+		// medir o teto cheio de 50 sem esbarrar na capacidade do primeiro.
+		Node node = activeNode(admin.token(), "no-local-1", List.of("NODE_LOCAL"), 64);
 		enqueue("rec", 60);
 
 		modes.declare(admin.userId(), NetworkMode.RECOVERY, "voltando do incidente");
 		// RECOVERY despacha metade do teto: retomar com a fila inteira é repetir o pico.
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT / 2);
 
-		// Com a fila ainda acima do limiar de saída, a recuperação continua: sair cedo seria repetir
-		// o pico no meio dele.
+		// Com a fila ainda acima do limiar de saída (35 pendentes contra 39 vagas reais), a
+		// recuperação continua: sair cedo seria repetir o pico no meio dele.
 		assertThat(modes.evaluate()).isEqualTo(NetworkMode.RECOVERY);
 
 		// Segunda rodada de RECOVERY, e aí o número fecha o ciclo sozinho — sem ninguém declarar
-		// NORMAL, que aliás não é acionável à mão.
+		// NORMAL, que aliás não é acionável à mão. O nó devolve o heartbeat com 10 em execução (os
+		// 50 claims anteriores ficam representados por esse número e as 54 vagas restantes dão razão
+		// 10/54 abaixo do limiar de saída).
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT / 2);
+		jdbc.update("update network_nodes set last_seen_at = ?, observed_running_tasks = 10 where id = ?",
+			Timestamp.from(Instant.now().plusSeconds(1)), node.id());
 		assertThat(modes.evaluate()).isEqualTo(NetworkMode.NORMAL);
 
 		// Em NORMAL a varredura volta ao teto cheio.
 		enqueue("nrm", NetworkTaskService.SCAN_LIMIT);
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT);
+	}
+
+	@Test
+	void highLoadConsideraVagasComprometidasPorClaimsAindaNaoReportados() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-claims", List.of("NODE_LOCAL"), 4);
+		enqueue("claims", 6);
+		assertThat(tasks.dispatchPending()).isEqualTo(4);
+
+		// 4 claims vivos consumiram as 4 vagas; sobram 2 pendentes e nenhuma vaga real. O heartbeat
+		// ainda diz zero em execução (os claims são posteriores a ele), então contar só o heartbeat
+		// veria razão 2/4 e deixaria a rede em NORMAL.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=0");
 	}
 
 	@Test

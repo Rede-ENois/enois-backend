@@ -182,8 +182,11 @@ public class NetworkTaskService {
 		// este contador, dez tarefas na fila iam todas para o mesmo nó de quatro núcleos: cada escolha
 		// relia a lista de candidatos, que ainda dizia "zero rodando", e a concorrência declarada pelo
 		// participante era ignorada justamente quando havia trabalho para distribuir. O mapa é local da
-		// rodada — quem de fato executa continua sendo o nó, e o próximo heartbeat dele corrige a conta.
-		Map<String, Integer> reserved = new HashMap<>();
+		// rodada e já nasce com as designações vivas feitas depois do último heartbeat (que o nó ainda
+		// não teve como reportar em observedRunningTasks) — sem isso, rodadas seguidas antes do
+		// próximo heartbeat multiplicavam a mesma vaga. Quem de fato executa continua sendo o nó, e o
+		// próximo heartbeat dele corrige a conta.
+		Map<String, Integer> reserved = unreportedReservations(candidates, now);
 		int dispatched = 0;
 		for (NetworkTask task : pending) {
 			Optional<NetworkNode> chosen = choose(task, candidates, evacuated, now, reserved);
@@ -634,9 +637,37 @@ public class NetworkTaskService {
 	}
 
 	/**
-	 * O nó ainda tem vaga depois do que esta rodada já reservou. O nó que reporta em execução e o
-	 * que já recebeu nesta rodada são o mesmo tipo de ocupação — contá-los juntos é o que mantém a
-	 * designação dentro do limite declarado.
+	 * Reservas feitas depois do último heartbeat e ainda não observadas em {@code runningTasks}.
+	 * Claims novos demais para aparecer no heartbeat contam como ocupação; claims anteriores ao
+	 * último contato já estão representados pelo número que o nó reportou (ou pelo slot que a
+	 * conclusão liberou) e não podem ser descontados duas vezes.
+	 */
+	private Map<String, Integer> unreportedReservations(List<NetworkNode> candidates, Instant now) {
+		Map<String, Integer> reserved = new HashMap<>();
+		if (candidates.isEmpty()) {
+			return reserved;
+		}
+		Map<String, NetworkNode> byId = new HashMap<>();
+		for (NetworkNode node : candidates) {
+			byId.put(node.id(), node);
+		}
+		for (NetworkTaskRepository.InFlightClaim claim : tasks.listInFlightClaims(byId.keySet(), now)) {
+			NetworkNode node = byId.get(claim.nodeId());
+			if (node == null) {
+				continue;
+			}
+			if (node.lastSeenAt() == null || claim.dispatchedAt() == null
+				|| claim.dispatchedAt().isAfter(node.lastSeenAt())) {
+				reserved.merge(claim.nodeId(), 1, Integer::sum);
+			}
+		}
+		return reserved;
+	}
+
+	/**
+	 * O nó ainda tem vaga depois do que esta rodada já reservou. O nó que reporta em execução, o
+	 * claim ainda não observado pelo último heartbeat e o que já recebeu nesta rodada são o mesmo
+	 * tipo de ocupação — contá-los juntos é o que mantém a designação dentro do limite declarado.
 	 */
 	private static boolean hasRoom(NetworkNode node, Map<String, Integer> reserved) {
 		return node.runningTasks() + reserved.getOrDefault(node.id(), 0) < node.concurrencyLimit();
