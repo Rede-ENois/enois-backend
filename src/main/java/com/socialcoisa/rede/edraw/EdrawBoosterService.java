@@ -362,15 +362,15 @@ public class EdrawBoosterService {
 			return new SupportTicketResult(booster.supportTicketId(), "OPEN", booster.id(), true);
 		}
 		String cleanProof = proof == null ? "" : proof.trim();
-		if (cleanProof.length() < 10) {
-			throw new ApiException(400, "BOOSTER_PROOF_REQUIRED",
-				"Cole o comprovante Pix (identificador, valor ou texto) com pelo menos 10 caracteres.");
-		}
 		if (cleanProof.length() > 2000) {
 			throw new ApiException(400, "BOOSTER_PROOF_TOO_LONG", "Comprovante grande demais (máximo 2000 caracteres).");
 		}
-		String cleanImage = imageUrl == null || imageUrl.isBlank() ? null : imageUrl.trim();
-		if (cleanImage != null && (!cleanImage.startsWith("https://") || cleanImage.length() > 500)) {
+		String cleanImage = imageUrl == null ? "" : imageUrl.trim();
+		if (cleanImage.isEmpty()) {
+			throw new ApiException(400, "BOOSTER_PROOF_REQUIRED",
+				"Anexe um print do comprovante Pix para o suporte conferir.");
+		}
+		if (!cleanImage.startsWith("https://") || cleanImage.length() > 500) {
 			throw new ApiException(400, "BOOSTER_PROOF_IMAGE_INVALID", "Anexo deve ser um link https válido.");
 		}
 		UserProfile profile = profiles.findById(userId)
@@ -384,7 +384,8 @@ public class EdrawBoosterService {
 			+ "Pixels: " + booster.pixelAmount() + "\n"
 			+ "Valor: R$ 100,00\n"
 			+ "Txid: " + booster.txid() + "\n"
-			+ "Comprovante Pix:\n" + cleanProof;
+			+ "Print do comprovante anexado."
+			+ (cleanProof.isEmpty() ? "" : "\nObservação:\n" + cleanProof);
 		SupportRequest ticket = support.open(userId, subject, message, email, cleanImage, SupportCategory.BOOSTER);
 		jdbc.update("update edraw_boosters set support_ticket_id=? where id=?", ticket.id(), booster.id());
 		paymentEvent(booster.id(), "SUPPORT_TICKET_OPENED", null, booster.amountCents(), "Chamado " + ticket.id());

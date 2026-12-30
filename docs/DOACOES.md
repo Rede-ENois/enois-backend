@@ -18,10 +18,17 @@ DICT e recebe o recebedor, sem espaço para concatenar nada.
 1. A conta logada pede o código (`POST /doacoes/pix`). O servidor sorteia o txid
    (`ENOIS` + 13 caracteres do alfabeto sem `0/1/I/O`, 18 no total, 84 bits) e monta o BR Code.
 2. A pessoa escolhe o valor (R$ 1,00 a R$ 5.000,00) e paga **exatamente** esse valor.
-3. Para o selo, ela cola o comprovante (extrato do próprio banco ou a linha digitada). O servidor
-   **lê** o comprovante, confere que o valor é o mesmo gerado no código e extrai o identificador
-   fim a fim, que é único por pix. **O comprovante não é armazenado**: o texto é descartado no
-   mesmo request; o que fica é a decisão (concluída ou não) e o resultado da leitura.
+3. Para o selo, ela anexa o **print do comprovante Pix** e envia ao suporte
+   (`POST /doacoes/{id}/suporte`). O pedido vira um chamado da categoria `DONATION`, com o print
+   em `image_url`; admins e moderadores recebem uma notificação no app com link direto para
+   `/moderador?tab=support&ticket=<id>`. O time confere o print e aprova no painel
+   (`POST /admin/support/{ticketId}/approve-donation`), o que confirma a doação e libera o selo.
+   O mesmo Pix de uma doação não pode confirmar outra conta pelo caminho legado de leitura.
+4. O caminho legado (`POST /doacoes/{id}/comprovante`) continua aceitando o texto do extrato ou a
+   linha digitada: o servidor **lê** valor e identificador fim a fim e confirma na hora quando
+   bate. O texto **não é armazenado**; só decisão e identificadores ficam. O print enviado ao
+   suporte fica guardado como anexo do chamado (`support_requests.image_url`), separado da
+   tabela `doacoes`.
 
 ## Por que o txid sozinho não vale selo
 
@@ -78,9 +85,12 @@ abertos multiplicariam comprovantes a conferir e o txid antigo pode chegar atras
 - O perfil público recebe só `{ apoiador: boolean }` (`GET /users/{username}/apoiador`). Valor e
   data de doação não saem da conta da pessoa.
 - O selo não aparece em mensagens (conversa privada não é lugar de dado financeiro).
-- Não há comprovante em disco, nem no banco, nem em log. A tabela `doacoes_pix_ids` guarda só os
-  identificadores de pix que já confirmaram uma doação (é o que impede o mesmo comprovante pagar o
-  selo de duas contas); o txid é público por construção.
+- O texto do comprovante colado no caminho legado nunca é gravado (nem em log). O **print**
+  enviado ao suporte fica armazenado como anexo do chamado de aprovação, visível ao time no
+  painel (e à pessoa na própria solicitação); a doação guarda só o id do chamado em
+  `doacoes.support_ticket_id`. A tabela `doacoes_pix_ids` guarda só os identificadores de pix
+  que já confirmaram uma doação (é o que impede o mesmo comprovante pagar o selo de duas contas);
+  o txid é público por construção.
 
 ## Configuração
 
@@ -94,9 +104,13 @@ abertos multiplicariam comprovantes a conferir e o txid antigo pode chegar atras
 
 - Domínio: `BrCode`, `EndToEndId`, `PixStatement`, `ComprovanteTexto`, `Doacao`, `DoacaoStatus`.
 - Aplicação: `DoacaoService` (open, confirmWithProof, reconcile, decide, sealState).
-- Web: `DoacaoController` (`/doacoes/pix`, `/doacoes/{id}/comprovante`, `/doacoes/minhas`,
-  `/admin/doacoes*`, `/admin/doacoes/sele/{username}`) e `ApoiadorSealController`
+- Web: `DoacaoController` (`/doacoes/pix`, `/doacoes/{id}/comprovante`, `/doacoes/{id}/suporte`,
+  `/doacoes/minhas`, `/admin/doacoes*`, `/admin/doacoes/sele/{username}`,
+  `/admin/support/{ticketId}/approve-donation`) e `ApoiadorSealController`
   (`/users/{username}/apoiador`).
-- Migração: `V372__doacoes.sql` (tabelas `doacoes` e `doacoes_pix_ids`).
+- Migrações: `V372__doacoes.sql` (tabelas `doacoes` e `doacoes_pix_ids`) e
+  `V419__doacao_support_ticket.sql` (`doacoes.support_ticket_id`).
 - Projeções: `PostView.authorApoiador` e `CommentView.authorApoiador`, carimbados em lote no
-  `GetFeedService`.
+  `FeedPageAssembler` / `GetFeedService` / `PostInteractionService`.
+- Frontend: `/apoiar` usa o card de doação com upload do print; perfil e feed mostram o selo
+  `SupporterSeal` quando `/users/{username}/apoiador` (ou `authorApoiador`) é verdadeiro.

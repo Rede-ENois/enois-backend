@@ -35,13 +35,16 @@ class DoacaoController {
 	private final DoacaoService doacoes;
 	private final CurrentUserResolver currentUserResolver;
 	private final com.socialcoisa.rede.shared.web.AdminGuard adminGuard;
+	private final com.socialcoisa.rede.shared.web.ModeratorGuard moderatorGuard;
 	private final ActionThrottle throttle;
 
 	DoacaoController(DoacaoService doacoes, CurrentUserResolver currentUserResolver,
-			com.socialcoisa.rede.shared.web.AdminGuard adminGuard, ActionThrottle throttle) {
+			com.socialcoisa.rede.shared.web.AdminGuard adminGuard,
+			com.socialcoisa.rede.shared.web.ModeratorGuard moderatorGuard, ActionThrottle throttle) {
 		this.doacoes = doacoes;
 		this.currentUserResolver = currentUserResolver;
 		this.adminGuard = adminGuard;
+		this.moderatorGuard = moderatorGuard;
 		this.throttle = throttle;
 	}
 
@@ -81,6 +84,30 @@ class DoacaoController {
 		}
 		var resultado = doacoes.confirmWithProof(user.id().value(), id, request.comprovante());
 		return Map.of("doacao", view(resultado.doacao()), "situacao", resultado.situacao());
+	}
+
+	/**
+	 * Envia o print do comprovante ao suporte para aprovação do selo de apoiador. Mesmo mecanismo
+	 * da compra de faíscas e do Booster: chamado com anexo, aviso direto ao time e aprovação humana.
+	 */
+	@PostMapping("/doacoes/{id}/suporte")
+	DoacaoService.SupportTicketResult openSupport(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String id, @RequestBody(required = false) SupportProofRequest request) {
+		CurrentUser user = currentUserResolver.resolve(sessionToken);
+		throttle.exigePermitido("doacao-suporte", user.id().value(), 20, JANELA_PROVA);
+		return doacoes.openSupportTicket(user.id().value(), id, request == null ? null : request.proof(),
+			request == null ? null : request.imageUrl());
+	}
+
+	/** Aprovação do chamado de doação (moderadores e admins): libera o selo de apoiador. */
+	@PostMapping("/admin/support/{ticketId}/approve-donation")
+	DoacaoService.DonationApprovalResult approveDonation(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String ticketId) {
+		CurrentUser actor = currentUserResolver.resolve(sessionToken);
+		moderatorGuard.requireModerator(actor);
+		return doacoes.confirmBySupportTicket(ticketId, actor.id().value());
 	}
 
 	/**
@@ -188,6 +215,7 @@ class DoacaoController {
 		m.put("status", d.status().name());
 		m.put("createdAt", d.createdAt().toString());
 		m.put("confirmedAt", d.confirmedAt() == null ? "" : d.confirmedAt().toString());
+		m.put("supportTicketId", d.supportTicketId());
 		return m;
 	}
 
@@ -203,6 +231,9 @@ class DoacaoController {
 	}
 
 	record ProofRequest(String comprovante) {
+	}
+
+	record SupportProofRequest(String proof, String imageUrl) {
 	}
 
 	record ReconcileRequest(String texto, Boolean dryRun) {

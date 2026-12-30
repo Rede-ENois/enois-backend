@@ -48,15 +48,20 @@ class CoinEconomyCalculatorTests {
 	}
 
 	@Test
-	void retornoAoCofreSozinhoNaoMoveACotacao() {
-		// ANTES do fix a taxa de transferência era contada DUAS vezes: o TRANSFER_IN (que estorna
-		// a taxa) entrava no giro e o FEE_IN na conta do cofre entrava como retorno. Agora o
-		// retorno (loja + taxa) é informativo: sem uso, ele não segura a cotação.
-		var retornoSozinho = CoinEconomyCalculator.evaluate(20_000,
+	void retornoAoCofreSozinhoAgoraMoveACotacaoPelaUtilidade() {
+		// O retorno de taxa sem uso real continua informativo, mas o gasto na loja (que devolve
+		// faíscas ao cofre) e a compra com Pix são utilidade e entram no giro.
+		var taxaSozinha = CoinEconomyCalculator.evaluate(20_000,
 			metrics(0, 0, 50_000, 0, 1_000_000, 1_000_000), params);
+		assertThat(taxaSozinha.index()).isZero();
+		assertThat(taxaSozinha.suggestedMicros()).isEqualTo(19_800);
 
-		assertThat(retornoSozinho.index()).isZero();
-		assertThat(retornoSozinho.suggestedMicros()).isEqualTo(19_800);
+		var gastoNaLoja = new Metrics(0, 0, 50_000, 0, 1_000_000, 1_000_000, 0, 50_000);
+		assertThat(CoinEconomyCalculator.coreOf(gastoNaLoja, params).index()).isGreaterThan(0);
+
+		var compraComPix = new Metrics(0, 0, 0, 0, 1_000_000, 1_000_000, 100_000, 0);
+		assertThat(CoinEconomyCalculator.coreOf(compraComPix, params).index())
+			.isGreaterThan(CoinEconomyCalculator.coreOf(gastoNaLoja, params).index());
 	}
 
 	@Test

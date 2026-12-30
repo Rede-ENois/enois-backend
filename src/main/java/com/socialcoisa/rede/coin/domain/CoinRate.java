@@ -9,8 +9,8 @@ import com.socialcoisa.rede.shared.web.ApiException;
 
 /**
  * A cotação de REFERÊNCIA da faísca (plano C7/Fase 5): quanto vale 1 faísca em BRL — o preço
- * publicado que financia o saque de criador pelo revenue do marketplace. NÃO é câmbio nem
- * bolsa de ativos: não compra faísca com dinheiro.
+ * publicado que financia o saque de criador pelo revenue do marketplace e a compra de faíscas
+ * com Pix. NÃO é câmbio nem bolsa de ativos: a plataforma não recompra faíscas.
  *
  * <p>O valor é guardado em MICRO-REAIS por faísca (1 centavo = 10.000 µ) porque a cotação
  * precisa andar em passos pequenos (1% de 1 centavo é 100 µ); inteiro em centavos só permitiria

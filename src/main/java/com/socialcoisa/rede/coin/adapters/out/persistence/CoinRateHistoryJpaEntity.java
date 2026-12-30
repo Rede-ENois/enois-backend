@@ -11,8 +11,8 @@ import jakarta.persistence.Table;
 
 /**
  * Uma cotação de REFERÊNCIA da faísca em BRL (plano C7/Fase 5): o valor que a plataforma
- * usa para remunerar criadores e exibir no monitor. NÃO é câmbio — não compra faísca
- * com dinheiro nem troca P2P (isso é Fase 6/7, só com parecer jurídico).
+ * usa para remunerar criadores, exibir no monitor e precificar a compra de faíscas com Pix.
+ * NÃO é câmbio: não há recompra de faíscas pela plataforma nem mercado secundário.
  *
  * `brl_cents` é a leitura arredondada (compatibilidade da API); `brl_micros` é a precisão
  * real usada no cálculo automático (1 centavo = 10.000 µ).

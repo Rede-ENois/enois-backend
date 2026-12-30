@@ -11,10 +11,10 @@ import com.socialcoisa.rede.coin.application.port.out.CoinRateRepository;
 import com.socialcoisa.rede.coin.domain.CoinRate;
 
 /**
- * A cotação de REFERÊNCIA da faísca (plano C7/Fase 5): um preço publicado em BRL que financia
- * o saque de criador pelo revenue do marketplace. A moderação/administração pode publicar
- * manualmente; o cálculo automático por uso é do {@link CoinEconomyService}. NÃO é câmbio —
- * não compra faísca.
+ * A cotação de REFERÊNCIA da faísca: um preço publicado em BRL usado para remunerar criadores,
+ * mostrar a mini bolsa e precificar a compra de faíscas com Pix. A moderação/administração pode
+ * publicar manualmente; o cálculo automático por uso é do {@link CoinEconomyService}. NÃO é
+ * câmbio nem promessa de valor — a plataforma não recompra faíscas.
  */
 @Service
 public class CoinRateService {
