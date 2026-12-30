@@ -207,7 +207,10 @@ claims `DISPATCHED` ainda vivos abertos **depois do último heartbeat** do nó (
 last_seen_at`): o nó ainda não teve como reportá-los em `observed_running_tasks`, e ler só o número
 antigo permitia rodadas seguidas antes do próximo heartbeat multiplicarem a mesma vaga declarada.
 Claims anteriores ao último contato já estão representados pelo número que o nó reportou (ou pelo
-slot que a conclusão liberou) e não são descontados duas vezes.
+slot que a conclusão liberou) e não são descontados duas vezes. O mesmo critério vale para a
+capacidade que o modo operacional usa em `NetworkModeService.availableCapacity`: vagas já
+comprometidas por claims ainda não reportados não contam como livres, então uma fila recém-designada
+não deixa a razão fila/vagas artificialmente baixa e não evita o `HIGH_LOAD`.
 
 Saúde é **medida**, não declarada, e mora em quatro colunas de `network_nodes` (V311):
 
