@@ -52,7 +52,7 @@ public class PersonalizationService {
 			.map(p -> new Personalization(parse(p.likedTopics()), parse(p.blockedTopics()),
 				parse(p.disabledModules()), p.nightRestReminder(), p.nightRestDismissedOn(),
 				p.liteMode(), p.batataMode(), p.hideReposts(), p.whatsNewEnabled(), p.whatsNewLastSeen()))
-			.orElseGet(() -> new Personalization(List.of(), List.of(), List.of(), true, null, false, false, false, true, null));
+			.orElseGet(() -> new Personalization(List.of(), List.of(), List.of(), true, null, false, false, false, false, null));
 	}
 
 	public Personalization update(String userId, List<String> likedTopics, List<String> blockedTopics,
@@ -93,7 +93,8 @@ public class PersonalizationService {
 		// BATATA e um modo de apresentacao independente: ligar ou desligar um nao mexe no outro
 		// (o cliente e que trata BATATA como lite ligado na hora de escolher os efeitos).
 		boolean batata = batataMode != null ? batataMode : (existing != null && existing.batataMode());
-		boolean whatsNew = whatsNewEnabled != null ? whatsNewEnabled : (existing == null || existing.whatsNewEnabled());
+		// "O que há de novo" é opt-in: sem preferência gravada, fica desligado.
+		boolean whatsNew = whatsNewEnabled != null ? whatsNewEnabled : (existing != null && existing.whatsNewEnabled());
 		// Nulo = não altera: o padrão (sem preferência gravada) é mostrar reposts.
 		boolean hide = hideReposts != null ? hideReposts : (existing != null && existing.hideReposts());
 		repository.save(new UserPreference(userId,
@@ -127,7 +128,7 @@ public class PersonalizationService {
 			existing == null || existing.nightRestReminder(), date,
 			existing != null && existing.liteMode(), existing != null && existing.batataMode(),
 			existing != null && existing.hideReposts(),
-			existing == null || existing.whatsNewEnabled(),
+			existing != null && existing.whatsNewEnabled(),
 			existing == null ? null : existing.whatsNewLastSeen(),
 			clock.instant()));
 		return of(userId);
@@ -155,7 +156,7 @@ public class PersonalizationService {
 			existing == null ? null : existing.nightRestDismissedOn(),
 			existing != null && existing.liteMode(), existing != null && existing.batataMode(),
 			existing != null && existing.hideReposts(),
-			existing == null || existing.whatsNewEnabled(),
+			existing != null && existing.whatsNewEnabled(),
 			cleanVersion,
 			clock.instant()));
 		return of(userId);
