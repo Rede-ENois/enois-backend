@@ -33,6 +33,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
 class BrowserDirectoryServiceTests {
 
 	private static final String PREFIX = "dir_browser_" + UUID.randomUUID().toString().substring(0, 8) + "_";
+	private static final String OWNER = "user_dir_e";
 
 	@Autowired
 	private BrowserDirectoryService directory;
