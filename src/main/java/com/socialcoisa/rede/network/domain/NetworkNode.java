@@ -286,6 +286,14 @@ public record NetworkNode(String id, String displayName, String ownerUserId, Nod
 		return runningTasks() < concurrencyLimit();
 	}
 
+	/**
+	 * O nó reportou volume sem espaço? {@code null} é "não mediu" e não bloqueia; zero ou negativo
+	 * é "sem espaço" e só tira o nó das tarefas que gravam disco ({@link TaskType#needsDisk()}).
+	 */
+	public boolean diskExhausted() {
+		return observedDiskFreeMb != null && observedDiskFreeMb <= 0;
+	}
+
 	/** CPU observada acima do limiar: o nó está saturado mesmo que ainda tenha vaga declarada. */
 	public boolean saturated() {
 		return observedCpuPercent != null && observedCpuPercent >= SATURATED_CPU_PERCENT;

@@ -172,11 +172,35 @@ O scheduler escolhe o nó em duas etapas: **filtro** e **ordem**.
 
 O filtro exclui quem não pode receber a tarefa agora: nó morto (heartbeat velho), nó **fora do
 balanceamento** (janela de remoção vigente), perfil que não cobre o tipo, classe de dado que não pode
-sair da infra autorizada, sem vaga, CPU saturada e **memória declarada esgotada**.
+sair da infra autorizada, sem vaga, CPU saturada, **memória declarada esgotada** e — para tarefa que
+grava disco (`EDGE_CACHE`, `EDGE_DELIVER`, `MEDIA_TRANSCODE`, `MEDIA_THUMBNAIL`, `OBJECT_PUT`) — nó
+que reportou **disco livre zero** (`observedDiskFreeMb <= 0`). Disco não medido (`null`) não barra:
+“não mediu” não é “sem espaço”.
 
-A ordem é por **saúde e depois por folga**: nó saudável antes de nó degradado; dentro do mesmo grupo,
-quem tem mais vagas livres proporcionalmente. Empate é resolvido por jitter, senão o primeiro da
-lista viraria gargalo.
+A ordem é por **saúde, origem, região e nota de carga**: nó saudável antes de nó degradado; dentro do
+mesmo grupo, nó `NODE_LOCAL` antes dos demais; depois nó da região do pedido antes de outras regiões;
+e dentro do mesmo grupo de região vence a **maior nota de carga** (`NodeLoadScorer`), que combina
+cinco folgas normalizadas entre 0 e 1 com pesos conforme o tipo de tarefa:
+
+| dimensão | como é medida | `null` (não medido) |
+|---|---|---|
+| vagas | `(concorrência − rodando − reservado na rodada) / concorrência` | — (rodando ausente = 0) |
+| CPU | `1 − cpuPercent/100` | 1 (neutro) |
+| memória | `1 − memóriaUsada / memóriaDeclarada` | 1 (neutro) |
+| disco | `discoLivre / discoTotal` medidos | 1 (neutro) |
+| saúde | média entre `1 − falhasSeguidas/3` e `1 − latência/30 s` | latência `null` = 1 |
+
+| tipo de tarefa | vagas | CPU | memória | disco | saúde |
+|---|---|---|---|---|---|
+| armazenamento (`OBJECT_PUT`/`OBJECT_GET`) | 0,30 | 0,05 | 0,10 | **0,40** | 0,15 |
+| borda (`EDGE_CACHE`/`EDGE_DELIVER`) | 0,30 | 0,10 | 0,10 | 0,30 | 0,20 |
+| mídia (`MEDIA_TRANSCODE`/`MEDIA_THUMBNAIL`) | 0,30 | **0,30** | 0,20 | 0,10 | 0,10 |
+| API/leitura (`API_REQUEST`/`READ_QUERY`) | 0,35 | 0,20 | 0,15 | 0,05 | **0,25** |
+| genérica (`ASYNC_JOB`) | **0,40** | 0,25 | 0,20 | 0,05 | 0,10 |
+
+Com todas as medidas nulas a nota é estritamente crescente na folga de vagas — o comportamento
+anterior continua valendo para runtime antigo. O desempate final segue sendo jitter, só quando a nota
+é idêntica.
 
 Saúde é **medida**, não declarada, e mora em quatro colunas de `network_nodes` (V311):
 
@@ -214,9 +238,9 @@ do combinado — o container do nó estoura e a tarefa morre com ele.
 
 | limite declarado | como a rede respeita |
 |---|---|
-| `cpuCores` | vira `concurrencyLimit()`; o despacho desconta o que a rodada já entregou |
-| `memoryMb` | `memoryExhausted()`: memória observada ≥ teto declarado tira o nó do filtro e da conta de vagas |
-| `diskMb` | teto do estado de conteúdo no volume do nó (`edge/` + `replica/`); o runtime mede antes de gravar — ver a seção seguinte |
+| `cpuCores` | vira `concurrencyLimit()`; o despacho desconta o que a rodada já entregou e a CPU observada entra na nota de carga |
+| `memoryMb` | `memoryExhausted()`: memória observada ≥ teto declarado tira o nó do filtro e da conta de vagas; abaixo do teto, o uso reduz a nota de carga |
+| `diskMb` | teto do estado de conteúdo no volume do nó (`edge/` + `replica/`); o runtime mede antes de gravar — ver a seção seguinte; disco livre zero medido barra tarefa que grava disco e disco livre proporcional entra na nota |
 | `bandwidthMbps` | teto de taxa das transferências de corpo do runtime (`--limit-rate` no curl, `Mbps × 125` kB/s) — ver §7.3 |
 
 **Sem reporte, o nó continua elegível.** Não medir não é estar cheio: um nó que não manda
