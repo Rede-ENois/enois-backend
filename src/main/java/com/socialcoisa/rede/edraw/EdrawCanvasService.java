@@ -66,12 +66,17 @@ public class EdrawCanvasService {
 	}
 
 	public record PixelInput(int x, int y, String colorHex) {}
+	private record PrevPixel(int colorRgb, String colorHex, String userId, String origin, Timestamp changedAt) {}
+	private record UndoRequest(String requestId, int hourlySpent, int boosterSpent, Timestamp createdAt) {}
+	private record UndoPixel(int x, int y, String paintedColorHex, Timestamp paintedAt, Integer prevColorRgb,
+			String prevColorHex, String prevUserId, String prevOrigin, Timestamp prevChangedAt) {}
 	public record PixelView(int x, int y, int colorRgb, String colorHex, String userId, String username,
 			String origin, Instant changedAt) {}
 	public record ChunkView(int cx, int cy, int size, List<PixelView> pixels) {}
 	public record EnergyView(int available, int boosterPixels, int max, Instant nextRegenAt) {}
 	public record PaintResult(EnergyView energy, List<PixelView> pixels, boolean alreadyApplied,
 			List<String> unlockedAchievements) {}
+	public record UndoResult(EnergyView energy, List<PixelView> pixels) {}
 	public record HistoryEntry(long id, int x, int y, int colorRgb, String colorHex, String oldColorHex,
 			String userId, String username, String origin, Instant changedAt) {}
 	public record PixelInfo(int x, int y, int colorRgb, String colorHex, String userId, String username,
@@ -254,13 +259,24 @@ public class EdrawCanvasService {
 		Instant nextRegen = settled.available() >= ENERGY_MAX && takeHourly > 0 ? now : settled.last();
 		jdbc.update("update edraw_energy set available=?,booster_pixels=?,last_regen_at=?,updated_at=? where user_id=?",
 			remaining, remainingBooster, Timestamp.from(nextRegen), nowTs, userId);
-		jdbc.update("insert into edraw_paint_requests (user_id,request_id,payload_hash,pixels_count,created_at) "
-			+ "values (?,?,?,?,?)", userId, requestId, hash, pixels.size(), nowTs);
+		jdbc.update("insert into edraw_paint_requests (user_id,request_id,payload_hash,pixels_count,created_at,"
+			+ "hourly_spent,booster_spent) values (?,?,?,?,?,?,?)",
+			userId, requestId, hash, pixels.size(), nowTs, takeHourly, takeBooster);
 
 		for (PixelInput pixel : pixels) {
-			List<String> old = jdbc.query("select color_hex from edraw_pixels where x=? and y=?",
-				(r, n) -> r.getString(1), pixel.x(), pixel.y());
-			String oldHex = old.isEmpty() ? null : old.get(0);
+			List<PrevPixel> previous = jdbc.query(
+				"select color_rgb,color_hex,user_id,origin,changed_at from edraw_pixels where x=? and y=?",
+				(rs, n) -> new PrevPixel(rs.getInt("color_rgb"), rs.getString("color_hex"),
+					rs.getString("user_id"), rs.getString("origin"), rs.getTimestamp("changed_at")),
+				pixel.x(), pixel.y());
+			PrevPixel before = previous.isEmpty() ? null : previous.get(0);
+			String oldHex = before == null ? null : before.colorHex();
+			jdbc.update("insert into edraw_paint_request_pixels (user_id,request_id,x,y,painted_color_hex,painted_at,"
+				+ "prev_color_rgb,prev_color_hex,prev_user_id,prev_origin,prev_changed_at) values (?,?,?,?,?,?,?,?,?,?,?)",
+				userId, requestId, pixel.x(), pixel.y(), pixel.colorHex(), nowTs,
+				before == null ? null : before.colorRgb(), before == null ? null : before.colorHex(),
+				before == null ? null : before.userId(), before == null ? null : before.origin(),
+				before == null ? null : before.changedAt());
 			int rgb = rgbOf(pixel.colorHex());
 			int cx = pixel.x() / CHUNK_SIZE;
 			int cy = pixel.y() / CHUNK_SIZE;
@@ -277,6 +293,97 @@ public class EdrawCanvasService {
 		EnergyView energy = new EnergyView(remaining, remainingBooster, ENERGY_MAX,
 			remaining >= ENERGY_MAX ? null : nextRegen.plus(ENERGY_INTERVAL));
 		return new PaintResult(energy, pixelViews(pixels), false, unlocked);
+	}
+
+	/**
+	 * Desfaz a última pintura da conta feita nos últimos 5 minutos: restaura cada pixel ao estado
+	 * anterior, marca o pedido como desfeito e devolve à conta os pixels gastos (comuns e Booster).
+	 * Se alguém alterou o pixel depois, recusa sem mexer em nada.
+	 */
+	@Transactional
+	public UndoResult undoLastPaint(String userId) {
+		Instant now = clock.instant();
+		Timestamp nowTs = Timestamp.from(now);
+		jdbc.update("insert into edraw_energy (user_id,available,booster_pixels,last_regen_at,updated_at) values (?,?,0,?,?) "
+			+ "on duplicate key update user_id=user_id", userId, ENERGY_INITIAL, nowTs, nowTs);
+		Map<String, Object> energyRow = jdbc.queryForMap(
+			"select available,booster_pixels,last_regen_at from edraw_energy where user_id=? for update", userId);
+		int available = ((Number) energyRow.get("available")).intValue();
+		int boosterPixels = ((Number) energyRow.get("booster_pixels")).intValue();
+		Instant last = ((Timestamp) energyRow.get("last_regen_at")).toInstant();
+		Energy settled = settleEnergy(available, last, now);
+
+		Timestamp cutoff = Timestamp.from(now.minus(Duration.ofMinutes(5)));
+		List<UndoRequest> requests = jdbc.query(
+			"select request_id,hourly_spent,booster_spent,created_at from edraw_paint_requests "
+				+ "where user_id=? and undone_at is null and created_at>=? order by created_at desc limit 1",
+			(rs, n) -> new UndoRequest(rs.getString("request_id"), rs.getInt("hourly_spent"),
+				rs.getInt("booster_spent"), rs.getTimestamp("created_at")),
+			userId, cutoff);
+		if (requests.isEmpty()) {
+			throw new ApiException(409, "EDRAW_UNDO_UNAVAILABLE",
+				"Não há pintura para desfazer nos últimos 5 minutos.");
+		}
+		UndoRequest request = requests.get(0);
+		List<UndoPixel> pixels = jdbc.query(
+			"select x,y,painted_color_hex,painted_at,prev_color_rgb,prev_color_hex,prev_user_id,prev_origin,"
+				+ "prev_changed_at from edraw_paint_request_pixels where user_id=? and request_id=? order by x,y",
+			(rs, n) -> {
+				Object prevRgb = rs.getObject("prev_color_rgb");
+				return new UndoPixel(rs.getInt("x"), rs.getInt("y"), rs.getString("painted_color_hex"),
+					rs.getTimestamp("painted_at"), prevRgb == null ? null : ((Number) prevRgb).intValue(),
+					rs.getString("prev_color_hex"), rs.getString("prev_user_id"), rs.getString("prev_origin"),
+					rs.getTimestamp("prev_changed_at"));
+			}, userId, request.requestId());
+		if (pixels.isEmpty()) {
+			throw new ApiException(409, "EDRAW_UNDO_UNAVAILABLE", "Esta pintura não pode mais ser desfeita.");
+		}
+		for (UndoPixel pixel : pixels) {
+			Integer matches = jdbc.queryForObject(
+				"select count(*) from edraw_pixels where x=? and y=? and user_id=? and color_hex=? and changed_at=?",
+				Integer.class, pixel.x(), pixel.y(), userId, pixel.paintedColorHex(), request.createdAt());
+			if (matches == null || matches == 0) {
+				throw new ApiException(409, "EDRAW_UNDO_CONFLICT",
+					"Esse pixel já foi alterado depois; não dá para desfazer.");
+			}
+			int cx = pixel.x() / CHUNK_SIZE;
+			int cy = pixel.y() / CHUNK_SIZE;
+			if (pixel.prevColorHex() == null) {
+				jdbc.update("delete from edraw_pixels where x=? and y=?", pixel.x(), pixel.y());
+				jdbc.update("insert into edraw_pixel_history (x,y,chunk_x,chunk_y,color_rgb,color_hex,old_color_hex,"
+					+ "user_id,origin,booster_id,changed_at) values (?,?,?,?,?,'#FFFFFF',?,null,'UNDO',null,?)",
+					pixel.x(), pixel.y(), cx, cy, 0xFFFFFF, pixel.paintedColorHex(), nowTs);
+			}
+			else {
+				int prevRgb = pixel.prevColorRgb() == null ? rgbOf(pixel.prevColorHex()) : pixel.prevColorRgb();
+				String prevOrigin = pixel.prevOrigin() == null ? "CANVAS" : pixel.prevOrigin();
+				Timestamp prevChanged = pixel.prevChangedAt() == null ? nowTs : pixel.prevChangedAt();
+				jdbc.update("update edraw_pixels set color_rgb=?,color_hex=?,chunk_x=?,chunk_y=?,user_id=?,origin=?,"
+					+ "changed_at=? where x=? and y=?", prevRgb, pixel.prevColorHex(), cx, cy,
+					pixel.prevUserId(), prevOrigin, prevChanged, pixel.x(), pixel.y());
+				jdbc.update("insert into edraw_pixel_history (x,y,chunk_x,chunk_y,color_rgb,color_hex,old_color_hex,"
+					+ "user_id,origin,booster_id,changed_at) values (?,?,?,?,?,?,?,?,'UNDO',null,?)",
+					pixel.x(), pixel.y(), cx, cy, prevRgb, pixel.prevColorHex(), pixel.paintedColorHex(),
+					pixel.prevUserId(), nowTs);
+			}
+		}
+		int undone = jdbc.update("update edraw_paint_requests set undone_at=? where user_id=? and request_id=? "
+			+ "and undone_at is null", nowTs, userId, request.requestId());
+		if (undone == 0) {
+			throw new ApiException(409, "EDRAW_UNDO_UNAVAILABLE", "Esta pintura não pode mais ser desfeita.");
+		}
+		int newAvailable = Math.min(ENERGY_MAX, settled.available() + request.hourlySpent());
+		int newBooster = boosterPixels + request.boosterSpent();
+		Instant nextRegen = newAvailable >= ENERGY_MAX ? now : settled.last();
+		jdbc.update("update edraw_energy set available=?,booster_pixels=?,last_regen_at=?,updated_at=? where user_id=?",
+			newAvailable, newBooster, Timestamp.from(nextRegen), nowTs, userId);
+		audit.record(userId, "EDRAW_UNDO", request.requestId(),
+			"{\"pixels\":" + pixels.size() + ",\"hourlySpent\":" + request.hourlySpent()
+				+ ",\"boosterSpent\":" + request.boosterSpent() + "}");
+		List<PixelView> restored = pixels.stream().map(p -> pixelView(p.x(), p.y())).toList();
+		EnergyView energy = new EnergyView(newAvailable, newBooster, ENERGY_MAX,
+			newAvailable >= ENERGY_MAX ? null : nextRegen.plus(ENERGY_INTERVAL));
+		return new UndoResult(energy, restored);
 	}
 
 	private EnergyView refreshEnergyViewLocked(String userId, Map<String, Object> row, Instant now, Timestamp nowTs) {
