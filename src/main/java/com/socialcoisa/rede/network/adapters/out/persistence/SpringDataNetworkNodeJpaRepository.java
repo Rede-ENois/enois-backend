@@ -5,7 +5,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import jakarta.persistence.LockModeType;
+
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -151,6 +154,11 @@ interface SpringDataNetworkNodeJpaRepository extends JpaRepository<NetworkNodeJp
 	@Query("select n from NetworkNodeJpaEntity n where n.status = 'ACTIVE' and n.nodeKind = 'SERVER' "
 			+ "and n.lastSeenAt >= :seenAfter order by n.lastSeenAt desc")
 	List<NetworkNodeJpaEntity> findCandidates(@Param("seenAfter") Instant seenAfter, PageRequest page);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select n from NetworkNodeJpaEntity n where n.status = 'ACTIVE' and n.nodeKind = 'SERVER' "
+			+ "and n.lastSeenAt >= :seenAfter order by n.id asc")
+	List<NetworkNodeJpaEntity> findCandidatesForUpdate(@Param("seenAfter") Instant seenAfter, PageRequest page);
 
 	/*
 	 * Desfecho de tarefa, em uma instrução só. Concorrência: dois resultados do mesmo nó chegam por

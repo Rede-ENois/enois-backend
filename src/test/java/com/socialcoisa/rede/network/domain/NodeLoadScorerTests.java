@@ -24,7 +24,7 @@ class NodeLoadScorerTests {
 
 		assertThat(NodeLoadScorer.score(task, idle, Map.of())).isCloseTo(1.0, within(1e-9));
 		// 2 de 4 núcleos livres => folga 0.5; o resto das dimensões é neutro (1).
-		double expected = 0.40 * 0.5 + 0.60;
+		double expected = 0.35 * 0.5 + 0.65;
 		assertThat(NodeLoadScorer.score(task, half, Map.of())).isCloseTo(expected, within(1e-9));
 	}
 
@@ -35,7 +35,7 @@ class NodeLoadScorerTests {
 
 		double semReserva = NodeLoadScorer.score(task, node, Map.of());
 		double comDuas = NodeLoadScorer.score(task, node, Map.of("nd_reserved", 2));
-		double esperado = 0.40 * 0.5 + 0.60;
+		double esperado = 0.35 * 0.5 + 0.65;
 
 		assertThat(semReserva).isCloseTo(1.0, within(1e-9));
 		assertThat(comDuas).isCloseTo(esperado, within(1e-9));
@@ -76,6 +76,29 @@ class NodeLoadScorerTests {
 	}
 
 	@Test
+	void bandaDeclaradaMaiorAumentaANotaEmTarefaDeRede() {
+		NetworkNode lento = nodeWith("nd_lento", 20.0, 1024, 5120L, 51200L, 0, 500, 0, 100, null, null);
+		NetworkNode rapido = nodeWith("nd_rapido", 20.0, 1024, 5120L, 51200L, 0, 500, 0, 1000, null, null);
+		NodeLoadScorer.Context context = NodeLoadScorer.Context.of(List.of(lento, rapido));
+
+		assertThat(NodeLoadScorer.score(task(TaskType.EDGE_DELIVER), rapido, Map.of(), context))
+			.isGreaterThan(NodeLoadScorer.score(task(TaskType.EDGE_DELIVER), lento, Map.of(), context));
+		assertThat(NodeLoadScorer.score(task(TaskType.EDGE_DELIVER), rapido, Map.of()))
+			.isCloseTo(NodeLoadScorer.score(task(TaskType.EDGE_DELIVER), lento, Map.of()), within(1e-9));
+	}
+
+	@Test
+	void discoMaisRapidoAumentaANotaEmTarefaDeArmazenamento() {
+		NetworkNode rapido = nodeWith("nd_disco_rapido", 20.0, 1024, 5120L, 51200L, 0, 500, 0, 100, 2.0,
+			1000.0);
+		NetworkNode lento = nodeWith("nd_disco_lento", 20.0, 1024, 5120L, 51200L, 0, 500, 0, 100, 50.0, 100.0);
+		NodeLoadScorer.Context context = NodeLoadScorer.Context.of(List.of(rapido, lento));
+
+		assertThat(NodeLoadScorer.score(task(TaskType.OBJECT_PUT), rapido, Map.of(), context))
+			.isGreaterThan(NodeLoadScorer.score(task(TaskType.OBJECT_PUT), lento, Map.of(), context));
+	}
+
+	@Test
 	void discoCheioSoBarraTarefaQueGravaDisco() {
 		NetworkNode semEspaco = node("nd_cheio", 10.0, 1024, 0L, 51200L, 0, 100, 0);
 		assertThat(semEspaco.diskExhausted()).isTrue();
@@ -98,8 +121,16 @@ class NodeLoadScorerTests {
 
 	private static NetworkNode node(String id, Double cpuPercent, Integer memoryMb, Long diskFreeMb,
 			Long diskTotalMb, int runningTasks, Integer latencyMs, int failures) {
+		return nodeWith(id, cpuPercent, memoryMb, diskFreeMb, diskTotalMb, runningTasks, latencyMs, failures, 100,
+			null, null);
+	}
+
+	private static NetworkNode nodeWith(String id, Double cpuPercent, Integer memoryMb, Long diskFreeMb,
+			Long diskTotalMb, int runningTasks, Integer latencyMs, int failures, int bandwidthMbps,
+			Double diskLatencyMs, Double diskIops) {
 		return new NetworkNode(id, id, "owner-" + id, NodeStatus.ACTIVE, Set.of(NodeProfile.NODE_WORKER), null, null,
-			"0.1.0", NOW, 4, 8192, 51200, 100, cpuPercent, memoryMb, null, runningTasks, latencyMs, diskFreeMb,
-			diskTotalMb, null, null, null, null, null, failures, null, null, BigDecimal.ZERO, List.of());
+			"0.1.0", NOW, 4, 8192, 51200, bandwidthMbps, cpuPercent, memoryMb, null, runningTasks, latencyMs,
+			diskFreeMb, diskTotalMb, diskIops, diskLatencyMs, null, null, null, failures, null, null, BigDecimal.ZERO,
+			List.of());
 	}
 }

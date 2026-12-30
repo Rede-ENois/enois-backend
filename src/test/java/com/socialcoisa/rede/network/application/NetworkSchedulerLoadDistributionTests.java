@@ -127,6 +127,32 @@ class NetworkSchedulerLoadDistributionTests {
 	}
 
 	@Test
+	void bandaDeclaradaMaiorGanhaTarefaDeRede() {
+		insertNode("nd_bw_lento", "NODE_WORKER", 20.0, 1024, 25600L, 51200L, 500, 0);
+		insertNode("nd_bw_rapido", "NODE_WORKER", 20.0, 1024, 25600L, 51200L, 500, 0);
+		jdbc.update("update network_nodes set declared_bandwidth_mbps = 100 where id = ?", "nd_bw_lento");
+		jdbc.update("update network_nodes set declared_bandwidth_mbps = 1000 where id = ?", "nd_bw_rapido");
+
+		NetworkTask task = job("load-bw", TaskType.ASYNC_JOB);
+		assertThat(tasks.dispatchPending()).isEqualTo(1);
+		assertThat(assignedNode(task.id())).isEqualTo("nd_bw_rapido");
+	}
+
+	@Test
+	void discoMaisRapidoGanhaTarefaDeArmazenamento() {
+		insertNode("nd_disk_lento", "NODE_STORAGE", 20.0, 1024, 25600L, 51200L, 500, 0);
+		insertNode("nd_disk_rapido", "NODE_STORAGE", 20.0, 1024, 25600L, 51200L, 500, 0);
+		jdbc.update("update network_nodes set observed_disk_latency_ms = 50, observed_disk_iops = 100 "
+			+ "where id = ?", "nd_disk_lento");
+		jdbc.update("update network_nodes set observed_disk_latency_ms = 2, observed_disk_iops = 1000 "
+			+ "where id = ?", "nd_disk_rapido");
+
+		NetworkTask task = job("load-disk-speed", TaskType.OBJECT_PUT);
+		assertThat(tasks.dispatchPending()).isEqualTo(1);
+		assertThat(assignedNode(task.id())).isEqualTo("nd_disk_rapido");
+	}
+
+	@Test
 	void tarefaDeDiscoFicaNaFilaSeONoUnicoEstaComDiscoCheio() {
 		insertNode("nd_unico_cheio", "NODE_STORAGE", 10.0, 1024, 0L, 51200L, 500, 0);
 

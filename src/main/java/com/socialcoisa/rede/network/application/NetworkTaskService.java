@@ -174,7 +174,10 @@ public class NetworkTaskService {
 		if (pending.isEmpty()) {
 			return 0;
 		}
-		List<NetworkNode> candidates = nodes.findCandidates(now.minus(nodeStaleAfter), MAX_LIST);
+		// Trava os candidatos até o commit: outra instância do Control Plane que despache no mesmo
+		// instante espera esta rodada confirmar os claims e relê a ocupação já gravada, em vez de
+		// reservar as mesmas vagas a partir do mesmo heartbeat antigo.
+		List<NetworkNode> candidates = nodes.findCandidatesForUpdate(now.minus(nodeStaleAfter), MAX_LIST);
 		// Regiões evacuadas são lidas UMA vez por rodada, como os candidatos: a escolha de cada tarefa
 		// consulta a mesma resposta, e uma declaração que chegue no meio da rodada vale na próxima.
 		List<String> evacuated = regions.outOfService();
@@ -187,9 +190,10 @@ public class NetworkTaskService {
 		// próximo heartbeat multiplicavam a mesma vaga. Quem de fato executa continua sendo o nó, e o
 		// próximo heartbeat dele corrige a conta.
 		Map<String, Integer> reserved = unreportedReservations(candidates, now);
+		NodeLoadScorer.Context loadContext = NodeLoadScorer.Context.of(candidates);
 		int dispatched = 0;
 		for (NetworkTask task : pending) {
-			Optional<NetworkNode> chosen = choose(task, candidates, evacuated, now, reserved);
+			Optional<NetworkNode> chosen = choose(task, candidates, evacuated, now, reserved, loadContext);
 			if (chosen.isEmpty()) {
 				// Sem nó elegível a tarefa fica na fila: o próximo ciclo tenta de novo. Não é erro —
 				// é a rede sem capacidade agora, e matar a tarefa seria perder trabalho.
@@ -601,7 +605,7 @@ public class NetworkTaskService {
 	 * passa por cima do limite de concorrência que o participante declarou.</p>
 	 */
 	private Optional<NetworkNode> choose(NetworkTask task, List<NetworkNode> candidates, List<String> evacuated,
-			Instant now, Map<String, Integer> reserved) {
+			Instant now, Map<String, Integer> reserved, NodeLoadScorer.Context loadContext) {
 		List<NetworkNode> eligible = candidates.stream()
 			// Região evacuada é FILTRO, ao contrário da afinidade (ADR-012), e a diferença é o que
 			// "evacuar" significa: afinidade é preferência entre nós que podem executar; evacuação é
@@ -629,8 +633,8 @@ public class NetworkTaskService {
 			.sorted(Comparator.comparing(NetworkTaskService::degraded)
 				.thenComparing(NetworkTaskService::localPriority)
 				.thenComparing(Comparator.comparingInt(node -> regionPenalty(task.region(), node)))
-				.thenComparing(Comparator
-					.<NetworkNode>comparingDouble(node -> NodeLoadScorer.score(task, node, reserved)).reversed())
+				.thenComparing(Comparator.<NetworkNode>comparingDouble(
+					node -> NodeLoadScorer.score(task, node, reserved, loadContext)).reversed())
 				.thenComparingDouble(node -> ThreadLocalRandom.current().nextDouble()))
 			.toList();
 		return eligible.stream().findFirst();
