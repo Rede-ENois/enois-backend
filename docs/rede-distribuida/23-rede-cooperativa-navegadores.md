@@ -1,4 +1,4 @@
-# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–D
+# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–E
 
 Esta entrega responde ao pedido de evoluir a rede cooperativa do Énóis para uma **rede P2P híbrida
 cooperativa**, em que os navegadores das pessoas também podem ser nós voluntários, sem reescrever o
@@ -6,9 +6,9 @@ monólito Java e sem criar uma segunda infraestrutura concorrente.
 
 O trabalho foi dividido em etapas pequenas e reversíveis (A–I, §10). Este documento consolida a
 **Etapa A (auditoria)** e registra o que foi de fato entregue nas **Etapas B (contratos + identidade
-Browser Node)**, **C (runtime sem P2P, executor local em worker isolado)** e **D (Security Plane e
-permissões temporárias)** — backend, frontend, migração, testes e limites. As etapas E–I estão
-descritas como plano verificável, não como funcionalidade existente.
+Browser Node)**, **C (runtime sem P2P, executor local em worker isolado)**, **D (Security Plane e
+permissões temporárias)** e **E (Registro e diretório)** — backend, frontend, migração, testes e
+limites. As etapas F–I estão descritas como plano verificável, não como funcionalidade existente.
 
 > Regra que vale para o documento inteiro: só aparece como **entregue** o que existe no código e tem
 > teste executado; tudo o mais está marcado como **proposto** ou **fora do escopo desta etapa**.
@@ -712,7 +712,7 @@ Decisões da Etapa D:
 | **B — Contratos + identidade Browser Node** | provar quem é o dispositivo sem compartilhar segredo de sessão | `NodeKind`, chave P-256 não exportável, desafio/prova, credencial curta rotativa, revogação, registro, limites/capabilities, tela de opt-in, runtime de lifecycle sem P2P | registro em 2 fases, replay/expiração/revogação/limites testados, UI sem auto-registro, testes backend/frontend verdes | **entregue** |
 | **C — Runtime sem P2P** | executar com isolamento e limites no navegador | Web Worker dedicado (avaliar WASM), protocolo de mensagens, fila local, cancelamento, timeout, limites de memória/CPU/banda, recuperação; ajustar CSP | worker executa apenas contrato tipado, nunca JS arbitrário; limite/cancelamento/timeout testados; app continua funcionando sem Web Worker | **entregue** (frontend, sem mudança backend; WASM adiado; banda só em F) |
 | **D — Security Plane e permissões** | transformar identidade em autorização verificável | capabilities como declaração × permissão temporária, escopos por operação, validação de capacidades/resultados, rate limit das rotas públicas, proteção replay/rollback, coordenação entre abas | permissão temporária expira; capability não vira permissão; replay e rollback bloqueados; limites de taxa testados; Web Locks/lease na fila local | **entregue** (backend + frontend + testes verdes; sem Data Channel ainda) |
-| **E — Registro e diretório** | Control Plane reconhece e cataloga BROWSER com política própria | estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização, listagem de dispositivos para descoberta | painel admin lista/atua em BROWSER sem misturar com SERVER; disponibilidade classificada; endpoints de descoberta autorizados | planejado |
+| **E — Registro e diretório** | Control Plane reconhece e cataloga BROWSER com política própria | estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização, listagem de dispositivos para descoberta | painel admin lista/atua em BROWSER sem misturar com SERVER; disponibilidade classificada; endpoints de descoberta autorizados | **entregue** (backend + testes verdes; frontend depende do merge do D em qa) |
 | **F — P2P entre dois navegadores** | primeiro dado direto sem backend no caminho | WebRTC Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay | teste de integração com dois navegadores transfere dado direto; fallback relay medido; peer não autorizado e desconexão/reconexão cobertos | planejado |
 | **G — Processamento cooperativo** | tarefa assíncrona validada entre pares | envelope de tarefa, idempotência, duplicidade, resultado inválido, timeout/cancelamento em worker, validação independente, ausência de JS arbitrário | tarefa executada em worker, duplicada não duplica efeito, resultado inválido rejeitado, limites respeitados, isolamento testado | planejado |
 | **H — Storage cooperativo** | fragmentos cifrados com integridade e expiração | IndexedDB/OPFS conforme capability, fragmentos cifrados, SHA-256, manifesto, expiração/liberação, corrupção detectada, storage indisponível, reconciliação | fragmento criptografado armazenado/recuperado entre participantes; corrupção e indisponibilidade tratadas sem perda silenciosa | planejado |
@@ -731,7 +731,7 @@ Decisões da Etapa D:
 
 ## 11. Próximo passo sugerido
 
-Etapa **E — Registro e diretório**: Control Plane reconhece e cataloga BROWSER com política própria
-(estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização,
-listagem de dispositivos para descoberta) — painel admin lista/atua em BROWSER sem misturar com
-SERVER, disponibilidade classificada, endpoints de descoberta autorizados — ainda sem Data Channel.
+Etapa **F — P2P entre dois navegadores**: primeiro dado direto sem backend no caminho — WebRTC
+Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake
+mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay — ainda sem Data
+Channel no próprio navegador (isso só acontece em F).

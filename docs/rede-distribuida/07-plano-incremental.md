@@ -222,7 +222,7 @@ Provas: `NetworkConfigSignerTests` 8 (`discoLivreMedidoAssinaSeparadoDoNaoMedido
 medido derruba o teste ponta a ponta; `null`→`0` derruba o teste do não medido; no runtime, `ausente`
 virando `0` e o disco fora de posição derrubam o harness.
 
-## Rede cooperativa com navegadores — Etapas A, B, C e D
+## Rede cooperativa com navegadores — Etapas A, B, C, D e E
 
 O plano próprio da rede P2P híbrida com navegadores (nós `BROWSER` oportunísticos, workers, WebRTC,
 storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), com as etapas A–I.
@@ -260,6 +260,14 @@ storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), co
   `fake-browser-node-api`, security store IndexedDB v3, Web Locks/lease no executor, gate
   `TASK_EXECUTE` em `submitTask`, UI de permissões na tela Rede cooperativa, suíte completa
   **464 arquivos / 2732 testes verdes**, tsc/lint/build/eslint-rules verdes.
-- **Etapas E–I (planejadas):** registro e diretório, P2P WebRTC entre dois navegadores,
-  processamento cooperativo remoto, storage cooperativo e descoberta distribuída. Nada disso existe
-  no código ainda; o doc 23 lista critérios de aceite e os testes obrigatórios de cada etapa.
+- **Etapa E — Registro e diretório (entregue):** Control Plane reconhece e cataloga BROWSER com
+  política própria. Painel de moderação admin lista e atua em BROWSER sem misturar com SERVER
+  (`GET /admin/network/browsers`, `POST /{id}/suspend`, `POST /{id}/resume`,
+  `POST /{id}/quarantine`, `GET /admin/network/browsers/discoverable`). Disponibilidade classificada
+  separada da capacidade (ativa/background/offline/revogada) via janela de "vivo" e último heartbeat;
+  endpoint de descoberta devolve só navegadores ativos. Migração não necessária (reusa colunas
+  existentes de `network_nodes`). Prova: `BrowserDirectoryServiceTests` (9/9) +
+  `AdminNetworkBrowserControllerTests` (7/7) + regressão relacionada verdes no backend.
+- **Etapas F–I (planejadas):** P2P WebRTC entre dois navegadores, processamento cooperativo remoto,
+  storage cooperativo e descoberta distribuída. Nada disso existe no código ainda; o doc 23 lista
+  critérios de aceite e os testes obrigatórios de cada etapa.

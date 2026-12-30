@@ -74,6 +74,9 @@ public interface NetworkNodeRepository {
 			Double diskIops, Double diskLatencyMs, BigDecimal temperatureC, Long contentUsedMb, Long bytesInMb,
 			Long bytesOutMb, Instant now);
 
+	/** Nós {@code BROWSER} para o diretório de moderação, mais novos primeiro. */
+	List<NetworkNode> listBrowser(int limit);
+
 	long countByStatus(NodeStatus status);
 
 	/**
