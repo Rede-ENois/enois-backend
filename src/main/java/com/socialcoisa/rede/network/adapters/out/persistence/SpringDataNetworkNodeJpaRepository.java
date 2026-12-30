@@ -50,6 +50,11 @@ interface SpringDataNetworkNodeJpaRepository extends JpaRepository<NetworkNodeJp
 	@Query("select n from NetworkNodeJpaEntity n where n.nodeKind = 'BROWSER' order by n.createdAt desc")
 	List<NetworkNodeJpaEntity> listBrowser(PageRequest page);
 
+	/** Pares BROWSER ativos e com heartbeat recente (descoberta e sinalização da etapa F). */
+	@Query("select n from NetworkNodeJpaEntity n where n.nodeKind = 'BROWSER' and n.status = 'ACTIVE' "
+			+ "and n.lastSeenAt > :seenAfter order by n.lastSeenAt desc")
+	List<NetworkNodeJpaEntity> listAvailableBrowsers(@Param("seenAfter") Instant seenAfter, PageRequest page);
+
 	/*
 	 * Toda transição administrativa soma 1 em `configVersion` e carimba `configIssuedAt`. A versão é
 	 * derivada do ciclo de vida dentro do próprio UPDATE: um contador que o chamador incrementasse

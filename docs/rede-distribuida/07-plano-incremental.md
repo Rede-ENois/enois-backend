@@ -268,6 +268,19 @@ storage em fragmentos) está no [doc 23](23-rede-cooperativa-navegadores.md), co
   endpoint de descoberta devolve só navegadores ativos. Migração não necessária (reusa colunas
   existentes de `network_nodes`). Prova: `BrowserDirectoryServiceTests` (9/9) +
   `AdminNetworkBrowserControllerTests` (7/7) + regressão relacionada verdes no backend.
-- **Etapas F–I (planejadas):** P2P WebRTC entre dois navegadores, processamento cooperativo remoto,
-  storage cooperativo e descoberta distribuída. Nada disso existe no código ainda; o doc 23 lista
-  critérios de aceite e os testes obrigatórios de cada etapa.
+- **Etapa F — P2P entre dois navegadores (backend entregue; frontend em PR próprio):** sinalização
+  WebRTC pelo Control Plane com credencial bearer curta do dispositivo e caixa curta de sinais por
+  destinatário (`network_browser_signals`, V417; TTL 120 s; teto 100; payload JSON ≤32 KiB; tipos
+  `OFFER|ANSWER|ICE`; sessão `sess_...`). Descoberta de pares só devolve BROWSER `ACTIVE` vivo e com
+  capability `webRtc`, incluindo chave pública P-256 e thumbprint (nunca segredo). Rotas
+  `GET /network/browser-nodes/me/peers`, `GET /me/peers/{id}`, `POST/GET /me/signals`,
+  `DELETE /me/signals/{id}`, todas públicas com Bearer, com rate limit dedicado `browser-signal`
+  (600/5min por IP). Erros estáveis: `BROWSER_PEER_UNKNOWN` (404), `BROWSER_PEER_NOT_AUTHORIZED`
+  (403), `BROWSER_PEER_UNSUPPORTED` (409), `BROWSER_SIGNAL_SELF`, `BROWSER_SIGNAL_INVALID`,
+  `BROWSER_SIGNAL_UNKNOWN`, `BROWSER_SIGNAL_QUEUE_FULL` (429). Dados de aplicação nunca passam pelo
+  Control Plane: o Data Channel WebRTC entre navegadores (com handshake mútuo assinado, ICE/STUN/TURN,
+  multiplexação e métrica direto × relay) mora no frontend. Prova: `BrowserSignalingTests` (6/6) +
+  `BrowserNodeRateLimitTests` (4/4) + regressão relacionada verde; `AutomatedWritePathsTests` falha
+  só no caso pré-existente `/daily-games/words` da `qa`.
+- **Etapas G–I (planejadas):** processamento cooperativo remoto, storage cooperativo e descoberta
+  distribuída. O doc 23 lista critérios de aceite e os testes obrigatórios de cada etapa.

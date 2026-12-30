@@ -81,6 +81,11 @@ public class IpRateLimiter {
 	public static final String BROWSER_CREDENTIAL = "browser-credential";
 	public static final String BROWSER_HEARTBEAT = "browser-heartbeat";
 	public static final String BROWSER_PERMISSION = "browser-permission";
+	/**
+	 * Sinalização WebRTC e descoberta de pares (etapa F): consultas de caixa e envio de ICE são
+	 * mais frequentes que permissões enquanto uma conexão está sendo negociada.
+	 */
+	public static final String BROWSER_SIGNAL = "browser-signal";
 
 	/** Teto de chaves guardadas: passou disso, a limpeza roda na hora (evita crescer sem limite). */
 	private static final int MAX_KEYS = 20_000;
@@ -106,6 +111,7 @@ public class IpRateLimiter {
 	private final int browserCredentialLimit;
 	private final int browserHeartbeatLimit;
 	private final int browserPermissionLimit;
+	private final int browserSignalLimit;
 	private final long signupWindowMs;
 	private final long loginWindowMs;
 	private final long passwordWindowMs;
@@ -124,6 +130,7 @@ public class IpRateLimiter {
 	private final long browserCredentialWindowMs;
 	private final long browserHeartbeatWindowMs;
 	private final long browserPermissionWindowMs;
+	private final long browserSignalWindowMs;
 
 	public IpRateLimiter(Clock clock,
 			@Value("${rede.security.rate-limit.signup.limit:5}") int signupLimit,
@@ -167,7 +174,9 @@ public class IpRateLimiter {
 			@Value("${rede.security.rate-limit.browser-heartbeat.limit:120}") int browserHeartbeatLimit,
 			@Value("${rede.security.rate-limit.browser-heartbeat.window-minutes:5}") long browserHeartbeatWindowMinutes,
 			@Value("${rede.security.rate-limit.browser-permission.limit:300}") int browserPermissionLimit,
-			@Value("${rede.security.rate-limit.browser-permission.window-minutes:5}") long browserPermissionWindowMinutes) {
+			@Value("${rede.security.rate-limit.browser-permission.window-minutes:5}") long browserPermissionWindowMinutes,
+			@Value("${rede.security.rate-limit.browser-signal.limit:600}") int browserSignalLimit,
+			@Value("${rede.security.rate-limit.browser-signal.window-minutes:5}") long browserSignalWindowMinutes) {
 		this.clock = clock;
 		this.signupLimit = signupLimit;
 		this.loginLimit = loginLimit;
@@ -205,6 +214,8 @@ public class IpRateLimiter {
 		this.browserHeartbeatWindowMs = browserHeartbeatWindowMinutes * 60_000L;
 		this.browserPermissionLimit = browserPermissionLimit;
 		this.browserPermissionWindowMs = browserPermissionWindowMinutes * 60_000L;
+		this.browserSignalLimit = browserSignalLimit;
+		this.browserSignalWindowMs = browserSignalWindowMinutes * 60_000L;
 	}
 
 	/**
@@ -255,6 +266,7 @@ public class IpRateLimiter {
 			case BROWSER_CREDENTIAL -> browserCredentialWindowMs;
 			case BROWSER_HEARTBEAT -> browserHeartbeatWindowMs;
 			case BROWSER_PERMISSION -> browserPermissionWindowMs;
+			case BROWSER_SIGNAL -> browserSignalWindowMs;
 			default -> 0L;
 		};
 	}
@@ -279,6 +291,7 @@ public class IpRateLimiter {
 			case BROWSER_CREDENTIAL -> browserCredentialLimit;
 			case BROWSER_HEARTBEAT -> browserHeartbeatLimit;
 			case BROWSER_PERMISSION -> browserPermissionLimit;
+			case BROWSER_SIGNAL -> browserSignalLimit;
 			default -> 0;
 		};
 	}
