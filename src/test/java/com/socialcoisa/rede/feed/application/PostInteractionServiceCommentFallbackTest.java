@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 
 import com.socialcoisa.rede.coin.application.CoinService;
 import com.socialcoisa.rede.contributions.application.port.out.UserSealRepository;
+import com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository;
 import com.socialcoisa.rede.feed.application.port.out.CommentRepository;
 import com.socialcoisa.rede.feed.application.port.out.OutboxEventRepository;
 import com.socialcoisa.rede.feed.application.port.out.PostInteractionRepository;
@@ -66,6 +67,7 @@ SanctionGate sanctionGate = mock(SanctionGate.class);
 SanctionGateReader sanctionGateReader = mock(SanctionGateReader.class);
 RiskEngine riskEngine = mock(RiskEngine.class);
 CoinService coins = mock(CoinService.class);
+DoacaoRepository doacoes = mock(DoacaoRepository.class);
 NewAccountCooldown newAccountCooldown = mock(NewAccountCooldown.class);
 UserRateLimiter userRateLimiter = mock(UserRateLimiter.class);
 ContentDuplicationGuard duplicationGuard = mock(ContentDuplicationGuard.class);
@@ -79,7 +81,7 @@ PostInteractionService service = new PostInteractionService(
 postRepository, commentRepository, postInteractionRepository, outboxEventRepository,
 cursorCodec, clock, notificationService, userProfileRepository, userSeals,
 blockedUsersReader, validateMediaOwnership, sanctionGate, sanctionGateReader, riskEngine, coins,
-newAccountCooldown, userRateLimiter, duplicationGuard, behavioralTimingGuard,
+doacoes, newAccountCooldown, userRateLimiter, duplicationGuard, behavioralTimingGuard,
 agePolicy, identityVerifications, mediaSummaries
 );
 
@@ -108,6 +110,7 @@ when(commentRepository.findActiveByPostExcludingPinned(postId, Instant.parse("99
 		when(sanctionGateReader.bannedAmong(anySet())).thenReturn(Set.of());
 when(userSeals.findActiveUserIds(anySet())).thenReturn(Set.of());
 when(identityVerifications.verifiedAmong(anySet())).thenReturn(Set.of(missingAuthorId));
+when(doacoes.confirmedUserIds(anySet())).thenReturn(Set.of());
 when(userProfileRepository.findAllByIds(anyCollection())).thenReturn(List.of());
 when(postInteractionRepository.countCommentReactionsByType(anyList(), anySet())).thenReturn(Map.of());
 when(cursorCodec.encode(any())).thenReturn("cursor");

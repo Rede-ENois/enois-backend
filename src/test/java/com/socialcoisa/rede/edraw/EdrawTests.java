@@ -365,14 +365,21 @@ class EdrawTests {
 		String reuseBody = objectMapper.writeValueAsString(Map.of("txid", secondTxid, "e2eId", e2e, "amountCents", 10000));
 		assertThat(webhook(reuseBody).getResponse().getStatus()).isEqualTo(409);
 
-		// Caminho alternativo: chamado de suporte com comprovante + aprovação do time.
+		// Caminho alternativo: chamado de suporte com print do comprovante + aprovação do time.
 		MvcResult third = mockMvc.perform(post("/edraw/boosters").header("X-Session-Token", otherBuyer.token()))
 			.andExpect(status().isOk()).andReturn();
 		String supportBoosterId = objectMapper.readTree(third.getResponse().getContentAsString()).get("id").asString();
-		MvcResult ticket = mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
+		mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
 				.header("X-Session-Token", otherBuyer.token())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("proof", REASON))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BOOSTER_PROOF_REQUIRED"));
+		MvcResult ticket = mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
+				.header("X-Session-Token", otherBuyer.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("proof", REASON,
+					"imageUrl", "https://cdn.enois.ia.br/print-booster.png"))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.alreadyOpened").value(false))
 			.andReturn();
@@ -380,13 +387,16 @@ class EdrawTests {
 		assertThat(jdbc.queryForObject("select category from support_requests where id=?", String.class, ticketId))
 			.isEqualTo("BOOSTER");
 		assertThat(jdbc.queryForObject("select message from support_requests where id=?", String.class, ticketId))
-			.contains(supportBoosterId).contains(REASON);
+			.contains(supportBoosterId).contains("Print do comprovante").contains(REASON);
+		assertThat(jdbc.queryForObject("select image_url from support_requests where id=?", String.class, ticketId))
+			.isEqualTo("https://cdn.enois.ia.br/print-booster.png");
 
 		// Repetir o chamado devolve o mesmo ticket.
 		mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
 				.header("X-Session-Token", otherBuyer.token())
 				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(Map.of("proof", REASON))))
+				.content(objectMapper.writeValueAsString(Map.of("proof", REASON,
+					"imageUrl", "https://cdn.enois.ia.br/print-booster.png"))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.ticketId").value(ticketId))
 			.andExpect(jsonPath("$.alreadyOpened").value(true));

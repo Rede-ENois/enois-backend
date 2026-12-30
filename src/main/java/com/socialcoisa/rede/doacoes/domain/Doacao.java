@@ -29,7 +29,8 @@ public record Doacao(
 		DoacaoStatus.Origem origem,
 		Instant createdAt,
 		Instant confirmedAt,
-		String decidedBy) {
+		String decidedBy,
+		String supportTicketId) {
 
 	/** Teto de uma doação. O selo é pelo gesto; valor acima disso vai para a conversa direta. */
 	public static final long MAX_AMOUNT_CENTS = 500_000;
@@ -51,7 +52,7 @@ public record Doacao(
 				"O valor da doação fica entre R$ 1,00 e R$ 5.000,00.");
 		}
 		return new Doacao("dona_" + UUID.randomUUID().toString().replace("-", ""), userId, txid, amountCents,
-			java.util.List.of(), DoacaoStatus.ABERTA, null, now, null, null);
+			java.util.List.of(), DoacaoStatus.ABERTA, null, now, null, null, null);
 	}
 
 	/**
@@ -84,7 +85,7 @@ public record Doacao(
 				"O comprovante precisa trazer o identificador fim a fim do Pix.");
 		}
 		return new Doacao(id, userId, txid, amountCents, java.util.List.copyOf(pixIds),
-			DoacaoStatus.CONFIRMADA, DoacaoStatus.Origem.DOADOR, createdAt, now, null);
+			DoacaoStatus.CONFIRMADA, DoacaoStatus.Origem.DOADOR, createdAt, now, null, supportTicketId);
 	}
 
 	/**
@@ -101,7 +102,26 @@ public record Doacao(
 			ids.add(idDoExtrato.trim());
 		}
 		return new Doacao(id, userId, txid, amountCents, java.util.List.copyOf(ids), DoacaoStatus.CONFIRMADA,
-			DoacaoStatus.Origem.CONTA, createdAt, confirmedAt != null ? confirmedAt : now, reviewerId);
+			DoacaoStatus.Origem.CONTA, createdAt, confirmedAt != null ? confirmedAt : now, reviewerId,
+			supportTicketId);
+	}
+
+	/** A aprovação do print pelo chamado de suporte confirma a doação e libera o selo. */
+	public Doacao confirmBySupport(String reviewerId, Instant now) {
+		if (status == DoacaoStatus.CONFIRMADA) {
+			return this;
+		}
+		if (status == DoacaoStatus.RECUSADA) {
+			throw new ApiException(409, "DONATION_ALREADY_DECIDED", "Esta doação já foi recusada.");
+		}
+		return new Doacao(id, userId, txid, amountCents, e2eIds, DoacaoStatus.CONFIRMADA,
+			DoacaoStatus.Origem.SUPORTE, createdAt, now, reviewerId, supportTicketId);
+	}
+
+	/** Liga a doação aberta ao chamado de suporte que vai conferir o print. */
+	public Doacao withSupportTicket(String ticketId) {
+		return new Doacao(id, userId, txid, amountCents, e2eIds, status, origem, createdAt, confirmedAt,
+			decidedBy, ticketId);
 	}
 
 	/**
@@ -118,7 +138,8 @@ public record Doacao(
 			throw new IllegalArgumentException("USER_ID_REQUIRED");
 		}
 		return new Doacao("dona_" + UUID.randomUUID().toString().replace("-", ""), userId, "MANUAL-" + newTxid(),
-			0L, java.util.List.of(), DoacaoStatus.CONFIRMADA, DoacaoStatus.Origem.MANUAL, now, now, adminId);
+			0L, java.util.List.of(), DoacaoStatus.CONFIRMADA, DoacaoStatus.Origem.MANUAL, now, now, adminId,
+			null);
 	}
 
 	/** O extrato da conta não mostrou o pix. Revisão humana, com o nome de quem decidiu. */
@@ -127,6 +148,6 @@ public record Doacao(
 			return this;
 		}
 		return new Doacao(id, userId, txid, amountCents, e2eIds, DoacaoStatus.RECUSADA,
-			DoacaoStatus.Origem.REVISAO, createdAt, confirmedAt, byUserId);
+			DoacaoStatus.Origem.REVISAO, createdAt, confirmedAt, byUserId, supportTicketId);
 	}
 }

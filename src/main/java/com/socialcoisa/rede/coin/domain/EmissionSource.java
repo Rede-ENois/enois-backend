@@ -25,7 +25,9 @@ public enum EmissionSource {
 	/** Programa de recompensas de atividades (RPA). */
 	RPA,
 	/** Estorno/reembolso devolvido ao dono. */
-	REFUND;
+	REFUND,
+	/** Faíscas compradas com Pix (saem do cofre, não são emissão nova). */
+	PURCHASE;
 
 	/** Fonte a partir do prefixo do ref de uma recompensa (para leituras antigas). */
 	public static EmissionSource ofRewardRef(String refId) {

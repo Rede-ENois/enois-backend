@@ -31,10 +31,22 @@ public final class BrCode {
 		this.pix = pix;
 	}
 
-	/** O copia e cola do doador, com o txid que a conta recebeu. */
+	/** O copia e cola do doador, com o txid que a conta recebeu (valor livre). */
 	public String copyAndPaste(String txid) {
+		return copyAndPaste(txid, null);
+	}
+
+	/** Copia e cola com valor fixo em centavos (campo EMV 54), para a compra de faíscas. */
+	public String copyAndPaste(String txid, long amountCents) {
+		return copyAndPaste(txid, Long.valueOf(amountCents));
+	}
+
+	private String copyAndPaste(String txid, Long amountCents) {
 		if (txid == null || txid.length() > TXID_MAX || !txid.matches("[A-Za-z0-9]+")) {
 			throw new IllegalArgumentException("txid fora do padrão do QR estático");
+		}
+		if (amountCents != null && (amountCents <= 0 || amountCents > 99_999_999_999L)) {
+			throw new IllegalArgumentException("valor fora do limite do QR estático");
 		}
 		String conta = tlv("26", tlv("00", "br.gov.bcb.pix") + tlv("01", pix.keyDigits()));
 		String base = tlv("00", "01")
@@ -42,6 +54,7 @@ public final class BrCode {
 			+ conta
 			+ tlv("52", "0000")
 			+ tlv("53", "986")
+			+ (amountCents == null ? "" : tlv("54", valorEmReais(amountCents)))
 			+ tlv("58", "BR")
 			+ tlv("59", limpar(pix.name(), 25))
 			+ tlv("60", limpar(pix.city(), 15))
@@ -49,6 +62,12 @@ public final class BrCode {
 		// O CRC cobre o payload inteiro, inclusive o próprio campo 63/04.
 		String comCrc = base + "6304";
 		return comCrc + crc16(comCrc);
+	}
+
+	private static String valorEmReais(long amountCents) {
+		return amountCents % 100 == 0
+			? (amountCents / 100) + ".00"
+			: String.format(java.util.Locale.ROOT, "%d.%02d", amountCents / 100, amountCents % 100);
 	}
 
 	private static String tlv(String id, String value) {

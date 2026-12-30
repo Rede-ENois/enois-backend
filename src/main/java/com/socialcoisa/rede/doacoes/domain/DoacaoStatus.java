@@ -18,6 +18,8 @@ public enum DoacaoStatus {
 		CONTA,
 		DOADOR,
 		REVISAO,
+		/** Comprovante em print conferido e aprovado pelo time pelo chamado de suporte. */
+		SUPORTE,
 		/**
 		 * Selo registrado à mão por um administrador: nenhum comprovante foi lido. A linha tem
 		 * valor zero e existe só para o selo — nunca entra como dinheiro recebido.

@@ -14,9 +14,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository;
 import com.socialcoisa.rede.doacoes.domain.BrCode;
@@ -26,8 +29,15 @@ import com.socialcoisa.rede.doacoes.domain.DoacaoStatus;
 import com.socialcoisa.rede.doacoes.domain.EndToEndId;
 import com.socialcoisa.rede.doacoes.domain.PixStatement;
 import com.socialcoisa.rede.moderation.domain.UserWarning;
+import com.socialcoisa.rede.notifications.application.NotificationService;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
+import com.socialcoisa.rede.profile.domain.UserProfile;
+import com.socialcoisa.rede.shared.audit.AuditTrail;
 import com.socialcoisa.rede.shared.web.ApiException;
+import com.socialcoisa.rede.support.application.SupportService;
+import com.socialcoisa.rede.support.application.port.out.SupportRequestRepository;
+import com.socialcoisa.rede.support.domain.SupportCategory;
+import com.socialcoisa.rede.support.domain.SupportRequest;
 
 /**
  * Doações via Pix pessoal: cada conta recebe um copia e cola com o próprio txid, e o selo de
@@ -44,18 +54,28 @@ public class DoacaoService {
 
 	/** Fuso do Brasil conta no extrato; o pod roda em UTC. */
 	private static final ZoneId BR = ZoneId.of("America/Sao_Paulo");
+	private static final Logger LOG = LoggerFactory.getLogger(DoacaoService.class);
 
 	private final DoacaoRepository doacoes;
 	private final UserProfileRepository profiles;
+	private final SupportService support;
+	private final SupportRequestRepository supportRequests;
+	private final NotificationService notifications;
+	private final AuditTrail audit;
 	private final BrCode brCode;
 	private final Clock clock;
 
-	public DoacaoService(DoacaoRepository doacoes, UserProfileRepository profiles, Clock clock,
+	public DoacaoService(DoacaoRepository doacoes, UserProfileRepository profiles, SupportService support,
+			SupportRequestRepository supportRequests, NotificationService notifications, AuditTrail audit, Clock clock,
 			@Value("${rede.doacoes.pix.key-digits}") String chave,
 			@Value("${rede.doacoes.pix.name:Apoie o Enois}") String nome,
 			@Value("${rede.doacoes.pix.city:SAO PAULO}") String cidade) {
 		this.doacoes = doacoes;
 		this.profiles = profiles;
+		this.support = support;
+		this.supportRequests = supportRequests;
+		this.notifications = notifications;
+		this.audit = audit;
 		this.clock = clock;
 		this.brCode = new BrCode(new BrCode.Pix(chave, nome, cidade));
 	}
@@ -80,7 +100,7 @@ public class DoacaoService {
 	private CopiaECola view(Doacao doacao) {
 		return new CopiaECola(doacao.id(), doacao.txid(), doacao.amountCents(),
 			brCode.copyAndPaste(doacao.txid()), doacao.createdAt(),
-			doacao.createdAt().plusSeconds(QR_WINDOW_HOURS * 3600L));
+			doacao.createdAt().plusSeconds(QR_WINDOW_HOURS * 3600L), doacao.supportTicketId());
 	}
 
 	/** Doações da pessoa, da mais nova para a mais velha — é o histórico do perfil e da tela. */
@@ -116,6 +136,96 @@ public class DoacaoService {
 			throw new ApiException(409, "DONATION_PROOF_REUSED", "Esse comprovante já foi usado em outra doação.");
 		}
 		return new Resultado(doacoes.save(doacao.confirmByDonor(lido.ids(), clock.instant())), "CONFIRMADA");
+	}
+
+	/**
+	 * Envia o print do comprovante ao suporte (categoria DONATION). O time confere e aprova no
+	 * painel; a aprovação é que confirma a doação e libera o selo. Um chamado por doação: repetir
+	 * devolve o mesmo chamado.
+	 */
+	@Transactional
+	public SupportTicketResult openSupportTicket(String userId, String donationId, String proof, String imageUrl) {
+		Doacao doacao = own(userId, donationId);
+		if (doacao.status() == DoacaoStatus.CONFIRMADA) {
+			throw new ApiException(409, "DONATION_ALREADY_CONFIRMED", "Esta doação já foi confirmada.");
+		}
+		if (doacao.status() != DoacaoStatus.ABERTA) {
+			throw new ApiException(409, "DONATION_NOT_PAYABLE", "Esta doação não está aguardando pagamento.");
+		}
+		if (doacao.supportTicketId() != null) {
+			return new SupportTicketResult(doacao.supportTicketId(), "OPEN", doacao.id(), true);
+		}
+		String cleanProof = proof == null ? "" : proof.trim();
+		if (cleanProof.length() > 2000) {
+			throw new ApiException(400, "DONATION_PROOF_TOO_LONG",
+				"Comprovante grande demais (máximo 2000 caracteres).");
+		}
+		String cleanImage = imageUrl == null ? "" : imageUrl.trim();
+		if (cleanImage.isEmpty()) {
+			throw new ApiException(400, "DONATION_PROOF_REQUIRED",
+				"Anexe um print do comprovante Pix para o suporte conferir.");
+		}
+		if (!cleanImage.startsWith("https://") || cleanImage.length() > 500) {
+			throw new ApiException(400, "DONATION_PROOF_IMAGE_INVALID", "Anexo deve ser um link https válido.");
+		}
+		UserProfile profile = profiles.findById(userId)
+			.orElseThrow(() -> new ApiException(404, "USER_NOT_FOUND", "Conta não encontrada."));
+		String email = profile.email();
+		if (!StringUtils.hasText(email) || !email.contains("@")) {
+			throw new ApiException(400, "DONATION_CONTACT_EMAIL_REQUIRED",
+				"A conta precisa de e-mail para o chamado.");
+		}
+		String subject = "Aprovar doação Pix " + doacao.id();
+		String message = "Doação Pix (selo de apoiador): " + doacao.id() + "\n"
+			+ "Valor: " + brl(doacao.amountCents()) + "\n"
+			+ "Txid: " + doacao.txid() + "\n"
+			+ "Print do comprovante anexado."
+			+ (cleanProof.isEmpty() ? "" : "\nObservação:\n" + cleanProof);
+		SupportRequest ticket = support.open(userId, subject, message, email, cleanImage, SupportCategory.DONATION);
+		doacoes.save(doacao.withSupportTicket(ticket.id()));
+		audit.record(userId, "DONATION_SUPPORT_TICKET", doacao.id(), "{\"ticketId\":\"" + ticket.id() + "\"}");
+		return new SupportTicketResult(ticket.id(), ticket.status().name(), doacao.id(), false);
+	}
+
+	/** Aprovação do chamado de doação: confirma a doação e libera o selo de apoiador (idempotente). */
+	@Transactional
+	public DonationApprovalResult confirmBySupportTicket(String ticketId, String actorId) {
+		SupportRequest ticket = supportRequests.findById(ticketId)
+			.orElseThrow(() -> new ApiException(404, "DONATION_TICKET_NOT_FOUND", "Chamado de doação não encontrado."));
+		if (ticket.category() != SupportCategory.DONATION) {
+			throw new ApiException(404, "DONATION_TICKET_NOT_FOUND", "Chamado de doação não encontrado.");
+		}
+		Doacao doacao = doacoes.findBySupportTicketId(ticketId)
+			.orElseThrow(() -> new ApiException(404, "DONATION_NOT_FOUND", "Doação do chamado não encontrada."));
+		if (doacao.status() == DoacaoStatus.RECUSADA) {
+			throw new ApiException(409, "DONATION_ALREADY_DECIDED", "Esta doação já foi recusada.");
+		}
+		boolean already = doacao.status() == DoacaoStatus.CONFIRMADA;
+		if (!already) {
+			final Doacao confirmada = doacoes.save(doacao.confirmBySupport(actorId, clock.instant()));
+			audit.record(actorId, "DONATION_APPROVED", confirmada.id(),
+				"{\"ticketId\":\"" + ticketId + "\",\"source\":\"SUPPORT_TICKET\"}");
+			String userId = confirmada.userId();
+			profiles.findById(userId).ifPresent(profile -> {
+				try {
+					notifications.create(userId, "SUPORTE", actorId, "Selo de apoiador liberado",
+						"Sua doação de " + brl(confirmada.amountCents())
+							+ " foi confirmada. O selo de apoiador já está no seu perfil.",
+						"/perfil/" + profile.username(), "Ver perfil");
+				}
+				catch (RuntimeException failure) {
+					LOG.warn("donation_notify_failed donation={} cause={}", confirmada.id(),
+						failure.getClass().getSimpleName());
+				}
+			});
+			doacao = confirmada;
+		}
+		return new DonationApprovalResult(already ? "ALREADY_APPROVED" : "APPROVED", doacao.id(), "CONFIRMADA",
+			doacao.amountCents(), true);
+	}
+
+	private static String brl(long cents) {
+		return String.format(Locale.ROOT, "R$ %d,%02d", cents / 100, Math.abs(cents % 100));
 	}
 
 	private Doacao own(String userId, String doacaoId) {
@@ -336,10 +446,17 @@ public class DoacaoService {
 	// ---- visões ----
 
 	public record CopiaECola(String id, String txid, long amountCents, String pixCopyAndPaste, Instant createdAt,
-			Instant expiresAt) {
+			Instant expiresAt, String supportTicketId) {
 	}
 
 	public record Resultado(Doacao doacao, String situacao) {
+	}
+
+	public record SupportTicketResult(String ticketId, String status, String donationId, boolean alreadyOpened) {
+	}
+
+	public record DonationApprovalResult(String status, String donationId, String donationStatus, long amountCents,
+			boolean supporter) {
 	}
 
 	public record Reconcile(int confirmed, List<String> doacaoIds, List<String> unmatchedLines, boolean dryRun) {

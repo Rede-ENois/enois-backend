@@ -65,6 +65,7 @@ public class PostInteractionService implements CommentOnPostUseCase, GetComments
 	private final com.socialcoisa.rede.shared.age.AgeGate agePolicy;
 	private final com.socialcoisa.rede.identity.application.port.out.IdentityVerificationRepository identityVerifications;
 	private final com.socialcoisa.rede.coin.application.CoinService coins;
+	private final com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes;
 	private final NewAccountCooldown newAccountCooldown;
 	private final com.socialcoisa.rede.shared.birthday.DiaDoNascimento aniversarios;
 	/**
@@ -94,6 +95,7 @@ public class PostInteractionService implements CommentOnPostUseCase, GetComments
 			com.socialcoisa.rede.shared.sanctions.SanctionGateReader sanctionGateReader,
 			com.socialcoisa.rede.shared.risk.RiskEngine riskEngine,
 			com.socialcoisa.rede.coin.application.CoinService coins,
+			com.socialcoisa.rede.doacoes.application.port.out.DoacaoRepository doacoes,
 			NewAccountCooldown newAccountCooldown,
 			UserRateLimiter userRateLimiter,
 			ContentDuplicationGuard duplicationGuard,
@@ -119,6 +121,7 @@ public class PostInteractionService implements CommentOnPostUseCase, GetComments
 		this.agePolicy = agePolicy;
 		this.identityVerifications = identityVerifications;
 		this.coins = coins;
+		this.doacoes = doacoes;
 		this.newAccountCooldown = newAccountCooldown;
 		this.aniversarios = new com.socialcoisa.rede.shared.birthday.DiaDoNascimento(userProfileRepository, clock);
 		this.userRateLimiter = userRateLimiter;
@@ -164,6 +167,8 @@ public class PostInteractionService implements CommentOnPostUseCase, GetComments
 			.withContributor(userSeals.hasActiveSeal(command.authorId().value())
 				? ContributorTagView.from(profile) : null)
 			.withAuthorHumanityVerified(identityVerifications.isVerified(command.authorId().value()))
+			.withAuthorApoiador(doacoes.confirmedUserIds(Set.of(command.authorId().value()))
+				.contains(command.authorId().value()))
 			.withAuthorBirthdayToday(aniversarios.fazAniversarioHoje(profile.id()));
 	}
 
@@ -220,6 +225,7 @@ public class PostInteractionService implements CommentOnPostUseCase, GetComments
 			.collect(java.util.stream.Collectors.toSet());
 		Set<String> contributorIds = userSeals.findActiveUserIds(commentAuthorIds);
 		Set<String> humanityVerified = identityVerifications.verifiedAmong(commentAuthorIds);
+		Set<String> apoiadores = doacoes.confirmedUserIds(commentAuthorIds);
 		// One query for the page's authors instead of one per comment.
 		var authors = userProfileRepository.findAllByIds(commentAuthorIds).stream()
 			.collect(java.util.stream.Collectors.toMap(UserProfile::id, java.util.function.Function.identity()));
@@ -242,6 +248,7 @@ public class PostInteractionService implements CommentOnPostUseCase, GetComments
 									.withContributor(!hiddenAuthor && contributorIds.contains(c.authorId().value())
 											? ContributorTagView.from(p) : null)
 									.withAuthorHumanityVerified(!hiddenAuthor && humanityVerified.contains(c.authorId().value()))
+									.withAuthorApoiador(!hiddenAuthor && apoiadores.contains(c.authorId().value()))
 									.withAuthorBirthdayToday(!hiddenAuthor && aniversariantes.contains(c.authorId().value()))
 					.withAccepted(c.id().equals(acceptedCommentId));
 			})

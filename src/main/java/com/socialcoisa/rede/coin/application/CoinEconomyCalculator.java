@@ -52,9 +52,17 @@ public final class CoinEconomyCalculator {
 	 *
 	 * @param treasuryInflow compras da loja + taxas de marketplace que VOLTARAM ao cofre
 	 * @param treasuryBalance o que ainda está no cofre hoje (escassez)
+	 * @param sparkPurchases faíscas vendidas pelo cofre via Pix (procura nova por utilidade)
+	 * @param storeSpending faíscas gastas na loja da plataforma (devolvidas ao cofre; utilidade)
 	 */
 	public record Metrics(long escrowUsage, long p2pUsage, long treasuryInflow, long issuance,
-			long circulation, long treasuryBalance) {
+			long circulation, long treasuryBalance, long sparkPurchases, long storeSpending) {
+
+		/** Compatibilidade com as métricas antigas (sem os fluxos de compra/gasto). */
+		public Metrics(long escrowUsage, long p2pUsage, long treasuryInflow, long issuance, long circulation,
+				long treasuryBalance) {
+			this(escrowUsage, p2pUsage, treasuryInflow, issuance, circulation, treasuryBalance, 0, 0);
+		}
 	}
 
 	public record Result(long usage, long effectiveUsage, double scarcity, double index,
@@ -108,12 +116,15 @@ public final class CoinEconomyCalculator {
 		long treasury = Math.max(0, metrics.treasuryBalance());
 		long escrow = Math.max(0, metrics.escrowUsage());
 		long p2p = Math.max(0, metrics.p2pUsage());
-		long inflow = Math.max(0, metrics.treasuryInflow());
 		long issuance = Math.max(0, metrics.issuance());
-		// Giro = uso (escrow + P2P bruto). O retorno ao cofre NÃO entra aqui: compra da loja e taxa
-		// já são o resultado desse mesmo uso, e a taxa P2P (FEE_IN) chegava a ser contada duas
-		// vezes — como giro e como retorno — quando veio a taxa de transferência.
-		long usage = saturatingAdd(escrow, p2p);
+		long purchases = Math.max(0, metrics.sparkPurchases());
+		long storeSpending = Math.max(0, metrics.storeSpending());
+		// Giro = uso real (escrow, P2P com peso menor) + utilidade econômica: faíscas compradas
+		// com dinheiro (nova procura) e faíscas gastas na loja (consumo que volta ao cofre).
+		// A taxa P2P (FEE_IN) fica de fora daqui para não ser contada duas vezes: ela já aparece
+		// como circulação no P2P bruto.
+		long utility = saturatingAdd(purchases, storeSpending);
+		long usage = saturatingAdd(saturatingAdd(escrow, p2p), utility);
 		if (circulation == 0) {
 			return new Core(usage, 0, 0, 1.0, 1.0);
 		}
@@ -125,7 +136,7 @@ public final class CoinEconomyCalculator {
 
 		// P2P é circulação, não consumo — entra com peso menor. O giro total é limitado a uma volta
 		// do estoque por janela: ping-pong entre contas não pode inflar a cotação sozinho.
-		double weighted = escrow + p2p * params.p2pWeight();
+		double weighted = escrow + p2p * params.p2pWeight() + utility;
 		double effective = Math.min(weighted, circulation * params.maxUsageRatio());
 		double target = circulation * params.targetTurnover();
 		double ratio = target <= 0 ? scarcity : (effective / target) * scarcity;

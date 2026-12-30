@@ -7,7 +7,9 @@ public record CoinEntry(String id, String accountId, long amount, Kind kind, Str
 		String idempotencyKey, String prevHash, String hash, Instant createdAt, EmissionSource source) {
 
 	public enum Kind {
-		AIRDROP, GENESIS_TREASURY, TRANSFER_OUT, TRANSFER_IN, REWARD, PURCHASE, SALE, REFUND, ADJUSTMENT, ESCROW_OUT, ESCROW_HOLD, ESCROW_RELEASE, ESCROW_IN, REFUND_IN, FEE_IN, REVERSAL_OUT, REVERSAL_IN, RESERVE_IN, RESERVE_OUT, FEE_OUT
+		AIRDROP, GENESIS_TREASURY, TRANSFER_OUT, TRANSFER_IN, REWARD, PURCHASE, SALE, REFUND, ADJUSTMENT, ESCROW_OUT, ESCROW_HOLD, ESCROW_RELEASE, ESCROW_IN, REFUND_IN, FEE_IN, REVERSAL_OUT, REVERSAL_IN, RESERVE_IN, RESERVE_OUT, FEE_OUT,
+		/** Faíscas compradas com Pix: o crédito na conta da pessoa (o débito espelho sai do cofre). */
+		SPARK_PURCHASE
 	}
 
 	public static CoinEntry create(String id, String accountId, long amount, Kind kind, String refId, String message,

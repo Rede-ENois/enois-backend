@@ -14,6 +14,9 @@ public interface DoacaoRepository {
 
 	Optional<Doacao> findById(String id);
 
+	/** Doação aberta ligada a um chamado de suporte (o lock fica no adaptador para a aprovação ser única). */
+	Optional<Doacao> findBySupportTicketId(String supportTicketId);
+
 	/** A doação aberta da pessoa, se existir (uma por vez: o QR novo aposenta o anterior). */
 	Optional<Doacao> findOpenByUser(String userId);
 

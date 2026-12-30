@@ -5,20 +5,44 @@ disso: os ganhos saem da tesouraria e as transferências apenas movem saldo entr
 documento descreve o cálculo automático da **cotação de referência** (BRL) e a conversão da
 **emissão automática** por essa cotação.
 
-> A cotação é uma referência interna para remunerar criadores e exibir a mini bolsa. **Não é
-> câmbio**: comprar faísca com dinheiro não existe, e não há promessa de valor nem mercado
-> secundário (Termos, item 13).
+> A cotação é uma referência interna para remunerar criadores, exibir a mini bolsa e precificar a
+> **compra de faíscas com Pix**. **Não é câmbio**: a plataforma não recompra faíscas nem mantém
+> mercado secundário, e não há promessa de valor (Termos, item 13).
+
+## Compra de faíscas com Pix
+
+A única porta de entrada de dinheiro real na economia: a pessoa escolhe um valor fixo
+(R$ 5, R$ 10, R$ 25, R$ 50 ou R$ 100), paga um BR Code próprio e recebe faíscas na carteira. A
+compra sai do **cofre** (`GENESIS_TREASURY`), nunca de emissão nova — o supply de 2.000.000
+continua fechado.
+
+- **Taxa:** 5% do valor pago (`rede.coin.purchase.fee-bps`, padrão `500`) sai antes da conversão;
+  o líquido vira faíscas pela cotação vigente.
+- **Impacto por volume:** quanto maior a fatia do cofre comprada, maior o preço efetivo por
+  faísca (`impact-full-bps`, padrão `15000` = 15.000 bps no limite de 100% do cofre). Há um teto
+  de fatia por compra (`max-share-bps`, padrão `2000` = 20% do cofre) para não esvaziar o cofre
+  de uma vez.
+- **Preço efetivo:** a compra confirmada publica a cotação de referência quando o preço efetivo
+  pago é maior que a vigente; a próxima compra já parte desse patamar.
+- **Aprovação:** o Pix pode ser confirmado por webhook HMAC (`/webhooks/coin/purchases/payments`)
+  ou por chamado de suporte (categoria `SPARKS`) com **print do comprovante** anexado. Admins e
+  moderadores recebem notificação no app que abre o chamado direto no painel para aprovar.
+- **Sem venda de volta:** a plataforma não recompra faíscas; o gasto dentro do site (loja,
+  marketplace) devolve faíscas ao cofre. Faísca é token de utilidade, não investimento.
 
 ## Como o cálculo roda
 
 `CoinEconomyService` executa a cada 3 horas (`rede.coin.economy.cron`, padrão `0 10 */3 * * *`):
 
-1. Mede, na janela (`window-days`, padrão 30 dias), quatro coisas no ledger:
+1. Mede, na janela (`window-days`, padrão 30 dias), os fluxos do ledger:
    - **Uso em escrow** (`ESCROW_HOLD`): compras no marketplace e contratos de serviço pagos em
      faíscas.
    - **Transferências P2P** (`TRANSFER_IN`): o giro entre pessoas.
    - **Retorno ao cofre** (`PURCHASE` + `FEE_IN`): faíscas que voltam para a tesouraria em compras
      da loja e taxas de marketplace.
+   - **Compra de faíscas com Pix** (`SPARK_PURCHASE`): nova procura por utilidade; entra no giro
+     com o valor efetivamente comprado do cofre.
+   - **Gasto na loja** (`PURCHASE`): utilidade de consumo, somada à compra de faíscas.
    - **Emissão automática** (`REWARD`): presença, sequência, jogos diários, bônus de
      microprojeto e prêmios.
 2. Compara o giro com a **meta** (`target-turnover`, padrão 5% do estoque em circulação no
@@ -57,7 +81,7 @@ para a economia não secar.
 ### Fórmula
 
 ```
-giro          = escrow + p2p × p2p-weight + retornoAoCofre   (p2p-weight padrão 0,5)
+giro          = escrow + p2p × p2p-weight + comprasPix + gastoLoja   (p2p-weight padrão 0,5)
 giroEfetivo   = min(giro, circulação × max-usage-ratio)
 escassez      = 1 + scarcity-weight × (1 − cofre / (cofre + circulação))
 razão         = (giroEfetivo / (circulação × target-turnover)) × escassez
@@ -184,8 +208,17 @@ permitir passos de 1%. A API expõe:
 | `rede.coin.economy.max-step` | `COIN_ECONOMY_MAX_STEP` | `0.01` |
 | `rede.coin.economy.min-micros` | `COIN_ECONOMY_MIN_MICROS` | `1000` (0,1 centavo) |
 | `rede.coin.economy.max-micros` | `COIN_ECONOMY_MAX_MICROS` | `1000000` (R$ 1,00) |
+| `rede.coin.purchase.enabled` | `COIN_PURCHASE_ENABLED` | `true` |
+| `rede.coin.purchase.fee-bps` | `COIN_PURCHASE_FEE_BPS` | `500` (5%) |
+| `rede.coin.purchase.impact-full-bps` | `COIN_PURCHASE_IMPACT_FULL_BPS` | `15000` |
+| `rede.coin.purchase.max-share-bps` | `COIN_PURCHASE_MAX_SHARE_BPS` | `2000` (20% do cofre) |
+| `rede.coin.purchase.payment-expiry-hours` | `COIN_PURCHASE_PAYMENT_EXPIRY_HOURS` | `24` |
+| `rede.coin.purchase.expire-cron` | `COIN_PURCHASE_EXPIRE_CRON` | `0 */15 * * * *` |
+| `rede.coin.purchase.webhook-secret` | `COIN_PURCHASE_WEBHOOK_SECRET` | vazio (cai para `EDRAW_WEBHOOK_SECRET`) |
 
 Desligar `enabled` congela a cotação automática (a publicação manual continua funcionando).
+Desligar `rede.coin.purchase.enabled` recusa a geração de novas compras Pix; as ordens já criadas
+continuam podendo ser aprovadas ou expiram pelo worker.
 
 ## Observabilidade
 

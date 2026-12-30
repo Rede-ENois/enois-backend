@@ -70,10 +70,11 @@ conta da pessoa:
   `POST /webhooks/edraw/payments` exige `X-Edraw-Signature` (HMAC-SHA256 do corpo cru com
   `rede.edraw.webhook-secret`), valida valor/txid e usa `e2eId` único para impedir pagamento
   duplicado. Replay idempotente devolve `ALREADY_APPROVED` sem novo crédito.
-- **Chamado de suporte:** o comprador pode abrir um chamado da categoria `BOOSTER` com o
-  comprovante Pix (`POST /edraw/boosters/{id}/support`). O chamado guarda txid, valor, pixels e
-  comprovante; o time aprova em `POST /admin/support/{ticketId}/approve-booster` e o crédito
-  acontece uma única vez.
+- **Chamado de suporte:** o comprador anexa o **print do comprovante Pix** e abre um chamado da
+  categoria `BOOSTER` (`POST /edraw/boosters/{id}/support`); o anexo é obrigatório. O chamado
+  guarda txid, valor, pixels, print e observação opcional. Admins e moderadores recebem uma
+  notificação no app que abre o chamado direto no painel; o time aprova em
+  `POST /admin/support/{ticketId}/approve-booster` e o crédito acontece uma única vez.
 - **Faíscas:** compra proporcional na mesma cotação de reais (`R$ 100 = 2.500 pixels`), usando a
   cotação vigente da faísca (`CoinRateService`). O débito usa o ledger idempotente
   (`CoinService.purchase`) e o crédito de pixels entra na mesma transação. Ex.: na cotação

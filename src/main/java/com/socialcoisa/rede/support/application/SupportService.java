@@ -4,10 +4,14 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -15,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import com.socialcoisa.rede.identity.application.EmailService;
+import com.socialcoisa.rede.moderation.application.port.out.ModeratorApplicationRepository;
+import com.socialcoisa.rede.moderation.domain.ModeratorApplicationStatus;
 import com.socialcoisa.rede.notifications.application.NotificationService;
 import com.socialcoisa.rede.profile.application.port.out.AccountIdentity;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
@@ -32,6 +38,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
 @Service
 public class SupportService {
 
+	private static final Logger LOG = LoggerFactory.getLogger(SupportService.class);
 	private static final int MAX_SUBJECT = 160;
 	private static final int MAX_MESSAGE = 4000;
 	private static final int MIN_MESSAGE = 10;
@@ -44,6 +51,7 @@ public class SupportService {
 	private final SupportStatusNotifier statusNotifier;
 	private final SupportThreadService thread;
 	private final UserProfileRepository profiles;
+	private final ModeratorApplicationRepository moderatorApplications;
 	private final ApplicationEventPublisher events;
 	private final Clock clock;
 	private final String supportEmail;
@@ -51,7 +59,8 @@ public class SupportService {
 	public SupportService(SupportRequestRepository repository, EmailService emailService,
 			NotificationService notifications, com.socialcoisa.rede.shared.security.OutboundUrlGuard outboundUrlGuard,
 			SupportStatusNotifier statusNotifier, SupportThreadService thread, UserProfileRepository profiles,
-			ApplicationEventPublisher events, Clock clock, @Value("${rede.support.email:}") String supportEmail) {
+			ModeratorApplicationRepository moderatorApplications, ApplicationEventPublisher events, Clock clock,
+			@Value("${rede.support.email:}") String supportEmail) {
 		this.repository = repository;
 		this.emailService = emailService;
 		this.notifications = notifications;
@@ -59,6 +68,7 @@ public class SupportService {
 		this.statusNotifier = statusNotifier;
 		this.thread = thread;
 		this.profiles = profiles;
+		this.moderatorApplications = moderatorApplications;
 		this.events = events;
 		this.clock = clock;
 		this.supportEmail = supportEmail;
@@ -103,12 +113,70 @@ public class SupportService {
 		SupportRequest request = repository.save(SupportRequest.create(
 			"support_" + UUID.randomUUID().toString().replace("-", ""), userId, cleanSubject, cleanMessage, cleanEmail,
 			cleanImage, category, clock.instant()));
+		notifyApprovers(request);
 
 		// O aviso por e-mail e o espelho no GitHub nascem DEPOIS do commit (ver SupportEmailNotifier e
 		// SupportGithubSync): o envio e SMTP sincrono e nao pode segurar a conexao do banco.
 		events.publishEvent(new SupportRequestOpenedEvent(request.id(), request.subject(), request.message(),
 			cleanEmail));
 		return request;
+	}
+
+	/**
+	 * Pix de Booster, faíscas e doação só são liberados por aprovação humana: além do e-mail do
+	 * suporte, admins e moderadores recebem um aviso no app que abre direto o chamado (e o print)
+	 * no painel de suporte, já com o botão de aprovar.
+	 */
+	private void notifyApprovers(SupportRequest request) {
+		SupportCategory category = request.category();
+		if (category != SupportCategory.BOOSTER && category != SupportCategory.SPARKS
+				&& category != SupportCategory.DONATION) {
+			return;
+		}
+		Set<String> recipients = new LinkedHashSet<>();
+		profiles.findAdmins().forEach(admin -> recipients.add(admin.id()));
+		moderatorApplications.findByStatus(ModeratorApplicationStatus.APPROVED, 200)
+			.forEach(moderator -> recipients.add(moderator.userId()));
+		recipients.remove(request.userId());
+		if (recipients.isEmpty()) {
+			return;
+		}
+		String buyer = profiles.findById(request.userId())
+			.map(UserProfile::username)
+			.filter(StringUtils::hasText)
+			.map(username -> "@" + username)
+			.orElse("Uma conta");
+		String title;
+		String cta;
+		switch (category) {
+			case BOOSTER -> {
+				title = "Pix do Booster aguardando aprovação";
+				cta = "Aprovar Booster";
+			}
+			case SPARKS -> {
+				title = "Pix de faíscas aguardando aprovação";
+				cta = "Aprovar faíscas";
+			}
+			case DONATION -> {
+				title = "Pix de doação aguardando aprovação";
+				cta = "Aprovar doação";
+			}
+			default -> {
+				return;
+			}
+		}
+		String body = buyer + " enviou um print de comprovante Pix no suporte. Confira o print e aprove: "
+			+ request.subject() + ".";
+		String href = "/moderador?tab=support&ticket=" + request.id();
+		for (String recipient : recipients) {
+			try {
+				notifications.create(recipient, "SUPORTE", request.userId(), title, body, href, cta);
+			}
+			catch (RuntimeException failure) {
+				LOG.warn("support_approval_notify_failed ticket={} recipient={} cause={}", request.id(), recipient,
+					failure.getClass().getSimpleName());
+			}
+		}
 	}
 
 	@Transactional(readOnly = true)
