@@ -76,7 +76,7 @@ public class ThemeService {
 			existing == null ? null : existing.nightRestDismissedOn(),
 			existing != null && existing.liteMode(), existing != null && existing.batataMode(),
 			existing != null && existing.hideReposts(),
-			existing == null || existing.whatsNewEnabled(),
+			existing != null && existing.whatsNewEnabled(),
 			existing == null ? null : existing.whatsNewLastSeen(),
 			clock.instant()));
 	}

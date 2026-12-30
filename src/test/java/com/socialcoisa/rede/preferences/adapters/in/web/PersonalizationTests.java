@@ -331,36 +331,54 @@ class PersonalizationTests {
 	}
 
 	@Test
-	void whatsNewPreferencesCanBeDismissedAndToggled() throws Exception {
+	void whatsNewStartsDisabledAndCanBeEnabledInSettings() throws Exception {
 		var session = auth.authenticate("pers_whats_new");
 
-		// Defaults: whatsNewEnabled = true, whatsNewLastSeen = null
+		// Padrão opt-in: desligado para todo mundo, sem versão vista.
 		mockMvc.perform(get("/me/preferences").header("X-Session-Token", session.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.whatsNewEnabled").value(true))
+			.andExpect(jsonPath("$.whatsNewEnabled").value(false))
 			.andExpect(jsonPath("$.whatsNewLastSeen").doesNotExist());
 
-		// Usuario fecha a modal de uma versao especifica
+		// Alterar outra preferência não liga o changelog automático.
+		mockMvc.perform(put("/me/preferences")
+				.header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(java.util.Map.of(
+					"likedTopics", java.util.List.of("TECNOLOGIA")))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.whatsNewEnabled").value(false));
+
+		// Fechar uma versão registra a versão sem religar o aviso automático.
 		mockMvc.perform(post("/me/preferences/whats-new/dismissed")
 				.header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content("{\"version\":\"2026.11.05\"}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.whatsNewLastSeen").value("2026.11.05"))
-			.andExpect(jsonPath("$.whatsNewEnabled").value(true));
+			.andExpect(jsonPath("$.whatsNewEnabled").value(false));
 
-		// Desativar avisos automaticos nas configuracoes do perfil
+		// Ativar nas configurações persiste na conta.
+		mockMvc.perform(put("/me/preferences")
+				.header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(java.util.Map.of(
+					"whatsNewEnabled", true))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.whatsNewEnabled").value(true))
+			.andExpect(jsonPath("$.whatsNewLastSeen").value("2026.11.05"));
+
+		mockMvc.perform(get("/me/preferences").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.whatsNewEnabled").value(true))
+			.andExpect(jsonPath("$.whatsNewLastSeen").value("2026.11.05"));
+
+		// Desligar de novo também fica gravado.
 		mockMvc.perform(put("/me/preferences")
 				.header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(java.util.Map.of(
 					"whatsNewEnabled", false))))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.whatsNewEnabled").value(false))
-			.andExpect(jsonPath("$.whatsNewLastSeen").value("2026.11.05"));
-
-		// Uma nova leitura preserva tudo na conta
-		mockMvc.perform(get("/me/preferences").header("X-Session-Token", session.token()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.whatsNewEnabled").value(false))
 			.andExpect(jsonPath("$.whatsNewLastSeen").value("2026.11.05"));

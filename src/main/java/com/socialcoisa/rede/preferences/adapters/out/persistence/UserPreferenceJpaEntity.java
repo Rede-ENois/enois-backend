@@ -48,9 +48,9 @@ class UserPreferenceJpaEntity {
 	@Column(name = "hide_reposts", nullable = false)
 	private boolean hideReposts;
 
-	/** Se as notificacoes de novas features e design system devem aparecer (true = ativo, false = ignorado). */
+	/** "O que há de novo" automático: desligado por padrão; a pessoa ativa nas configurações. */
 	@Column(name = "whats_new_enabled", nullable = false)
-	private boolean whatsNewEnabled = true;
+	private boolean whatsNewEnabled;
 
 	/** Versao da ultima novidade vista pelo usuario na conta. */
 	@Column(name = "whats_new_last_seen", length = 64)

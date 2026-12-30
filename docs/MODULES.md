@@ -1738,7 +1738,7 @@ Preferências do usuário: tema, modo de exibição, notificações e toggles de
 
 | Rota | Descrição |
 |---|---|
-| `GET /me/preferences` / `PUT /me/preferences` | Ler / salvar preferências |
+| `GET /me/preferences` / `PUT /me/preferences` | Ler / salvar preferências (`whatsNewEnabled` padrão `false`: changelog automático opt-in) |
 | `PUT /me/theme` | Salvar tema selecionado |
 
 ## 32. Stats (Estatísticas públicas)
