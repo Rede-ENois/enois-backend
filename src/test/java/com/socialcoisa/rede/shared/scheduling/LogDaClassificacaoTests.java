@@ -13,7 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
  * <p>Difere do teste de contagem: ali se prova que nenhuma tarefa saiu do ar; aqui, que a
  * classificação percorre o contexto e atribui cada tarefa a um pool do catálogo (nenhuma sobra por
  * nome não reconhecido). O número de decisão é o da fonte ({@code CatalogoDeAgendamentoTests}: 15 +
- * 10 + 51); este só exige que as três casas existam de verdade no contexto de teste.</p>
+ * 10 + 58); este só exige que as três casas existam de verdade no contexto de teste.</p>
  */
 @Tag("critico")
 @SpringBootTest

@@ -64,7 +64,7 @@ public final class PoolDeAgendamento {
 
 	/** As classes de manutenção (o restante do catálogo de hoje). */
 	public static final List<String> MANUTENCAO_CLASSES = List.of("OriginAbuseGuard", "CoinEconomyService", "CoinService",
-		"GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EdrawMaintenanceWorker", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
+		"CoinPurchaseMaintenanceWorker", "GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EdrawMaintenanceWorker", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
 		"SessionTokenHashMigration", "AuthSessionRetentionWorker", "IdentityPendingCleanupWorker", "IdentityReleaseWorker",
 		"PendingSignupCleanupWorker", "LinkedinContactInviteWorker", "ExternalJobRefreshScheduler",
 		"TalentPoolRetentionWorker", "MarketplaceGalleryImportWorker", "MarketplaceSanitizeWorker", "MarketplaceService",

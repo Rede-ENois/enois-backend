@@ -22,9 +22,9 @@ O manifesto está em
 [`PoolDeAgendamento`](../src/main/java/com/socialcoisa/rede/shared/scheduling/PoolDeAgendamento.java);
 a classificação de uma tarefa pronta (cron, delay, rate) em
 [`ClassificacaoDeAgendamento`](../src/main/java/com/socialcoisa/rede/shared/scheduling/ClassificacaoDeAgendamento.java).
-A tabela abaixo é o catálogo de **decisão**: **79 anotações `@Scheduled` em 70 classes** no
-código-fonte, contadas por método — **15 na entrega, 10 na moderação e 54 na manutenção**. O
-contexto de teste registra **75 tarefas**: as 4 que faltam são de classe que a suíte desliga
+A tabela abaixo é o catálogo de **decisão**: **83 anotações `@Scheduled` em 73 classes** no
+código-fonte, contadas por método — **15 na entrega, 10 na moderação e 58 na manutenção**. O
+contexto de teste registra **79 tarefas**: as 4 que faltam são de classe que a suíte desliga
 (2 com `rede.media.migration.enabled=false`, 1 com `rede.media.dimensions.backfill.enabled=false`,
 1 com `study-pairs.reminder-cron=-` e 1 pela configuração de executor). A contagem de decisão é provada por
 [`CatalogoDeAgendamentoTests`](../src/test/java/com/socialcoisa/rede/shared/scheduling/CatalogoDeAgendamentoTests.java),
@@ -39,6 +39,7 @@ que lê a fonte; a de contexto, por `ScheduledPoolsTests`.
 | CalendarReminderWorker | deliverDue | entrega |
 | CallExpiryWorker | sweep | entrega |
 | CoinEconomyService | scheduledRecalculate, scheduledMonthlyRecalculate | manutenção |
+| CoinPurchaseMaintenanceWorker | expireOrders | manutenção |
 | CoinService | reconcile | manutenção |
 | RbuScheduler | closeDays | manutenção |
 | RpaScheduler | settleCycle | manutenção |
@@ -117,9 +118,9 @@ que lê a fonte; a de contexto, por `ScheduledPoolsTests`.
 
 ## Leitura em produção
 
-- O log de boot mostra `agendamento por criticidade: {entrega=15, moderacao=10, manutencao=54}` no
-  contexto completo (as três casas do catálogo de decisão). No contexto de teste, com 75 tarefas
-  registradas, a soma cai para 75 — o log mostra o que o contexto ligou, não o catálogo inteiro.
+- O log de boot mostra `agendamento por criticidade: {entrega=15, moderacao=10, manutencao=58}` no
+  contexto completo (as três casas do catálogo de decisão). No contexto de teste, com 79 tarefas
+  registradas, a soma cai para 79 — o log mostra o que o contexto ligou, não o catálogo inteiro.
 - A thread de um job lento aparece no log estruturado com o prefixo do agendador. Enquanto a divisão
   não está ligada, o prefixo é sempre `rede-sched-`; depois, `rede-sched-entrega-*`,
   `rede-sched-moderacao-*` e `rede-sched-manutencao-*`.
