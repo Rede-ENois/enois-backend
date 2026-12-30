@@ -20,10 +20,16 @@ pintados retornados — o navegador nunca baixa a matriz inteira de 8,3 milhões
 
 ### Energia
 
-- Cada conta começa com 1 pixel e recebe **1 pixel por hora**, acumulando até **50**.
+- Cada conta começa com 1 pixel e recebe **1 pixel por hora**, acumulando até **50**, inclusive
+  **offline**: a regeneração é calculada pelo relógio do servidor na próxima leitura/pintura.
 - Ao chegar a 50 a regeneração pausa; ao gastar, a contagem recomeça daquele instante.
 - `GET /edraw/energy` e `POST /edraw/paint` calculam e persistem a regeneração com o relógio do
   servidor. O frontend nunca informa saldo nem quantidade de pixels.
+- **Desfazer (5 min):** `POST /edraw/undo` desfaz a última pintura da conta feita nos últimos 5
+  minutos, restaura o estado anterior de cada pixel (cor/autor/horário) e devolve os pixels
+  gastos (comuns e Booster). Se outra pessoa alterou o pixel depois, responde `409
+  EDRAW_UNDO_CONFLICT` sem mexer em nada. A UI mostra o total `comuns + Booster`, aceita clique
+  duplo/toque duplo para pintar e mantém o botão de desfazer no modo normal e em tela cheia.
 
 ### API principal
 
@@ -41,6 +47,7 @@ pintados retornados — o navegador nunca baixa a matriz inteira de 8,3 milhões
 | GET | `/edraw/energy` | Energia horária e pixels extras de Booster (autenticado) |
 | GET | `/edraw/me/stats` | Estatísticas completas da própria conta |
 | POST | `/edraw/paint` | Pinta 1..64 pixels com `requestId` idempotente (autenticado) |
+| POST | `/edraw/undo` | Desfaz a última pintura nos últimos 5 min e devolve a energia (autenticado) |
 | POST | `/edraw/boosters` | Gera Pix de R$ 100 do Booster (2.500 pixels) |
 | GET | `/edraw/boosters/quote?pixels=` | Cotação proporcional em faíscas na cotação vigente |
 | POST | `/edraw/boosters/sparks` | Compra pixels proporcionais com faíscas da carteira |
