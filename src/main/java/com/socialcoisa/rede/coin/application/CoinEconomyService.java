@@ -67,7 +67,7 @@ public class CoinEconomyService {
 			@Value("${rede.coin.economy.scarcity-weight:0.5}") double scarcityWeight,
 			@Value("${rede.coin.economy.sensitivity:0.25}") double sensitivity,
 			@Value("${rede.coin.economy.max-step:0.01}") double maxStep,
-			@Value("${rede.coin.economy.min-micros:1000}") long minMicros,
+			@Value("${rede.coin.economy.min-micros:10000}") long minMicros,
 			@Value("${rede.coin.economy.max-micros:1000000}") long maxMicros) {
 		this.ledger = ledger;
 		this.rates = rates;

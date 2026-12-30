@@ -36,7 +36,7 @@ class CoinEconomyServiceTests {
 	private static final Instant START = Instant.parse("2026-10-01T03:10:00Z");
 
 	private final AtomicReference<CoinRate> latest =
-		new AtomicReference<>(new CoinRate("rate_1", 1, 10_000, null, START.minus(Duration.ofDays(2))));
+		new AtomicReference<>(new CoinRate("rate_1", 1, 20_000, null, START.minus(Duration.ofDays(2))));
 
 	private final AtomicReference<Instant> now = new AtomicReference<>(START);
 
@@ -68,7 +68,7 @@ class CoinEconomyServiceTests {
 
 		var first = service.recalculate();
 		assertThat(first.published()).isTrue();
-		assertThat(first.currentMicros()).isEqualTo(9_900);
+		assertThat(first.currentMicros()).isEqualTo(19_800);
 		assertThat(first.due()).isFalse();
 
 		// O caso do histórico da QA: uma publicação por segundo, cada clique mexendo no mercado.
@@ -76,7 +76,7 @@ class CoinEconomyServiceTests {
 			now.set(now.get().plus(Duration.ofSeconds(1)));
 			var again = service.recalculate();
 			assertThat(again.published()).isFalse();
-			assertThat(again.currentMicros()).isEqualTo(9_900);
+			assertThat(again.currentMicros()).isEqualTo(19_800);
 			assertThat(again.due()).isFalse();
 		}
 		verify(rates, times(1)).publish(anyLong(), anyString());
@@ -93,7 +93,7 @@ class CoinEconomyServiceTests {
 
 		assertThat(next.elapsedFraction()).isEqualTo(1.0);
 		assertThat(next.published()).isTrue();
-		assertThat(next.currentMicros()).isEqualTo(9_801);
+		assertThat(next.currentMicros()).isEqualTo(19_602);
 		assertThat(next.due()).isFalse();
 	}
 
@@ -121,9 +121,9 @@ class CoinEconomyServiceTests {
 		var snapshot = service.snapshot();
 
 		assertThat(snapshot.published()).isFalse();
-		assertThat(snapshot.currentMicros()).isEqualTo(9_900);
+		assertThat(snapshot.currentMicros()).isEqualTo(19_800);
 		assertThat(snapshot.elapsedFraction()).isEqualTo(0.5);
-		assertThat(snapshot.result().suggestedMicros()).isEqualTo(9_801);
+		assertThat(snapshot.result().suggestedMicros()).isEqualTo(19_602);
 		assertThat(snapshot.due()).isFalse();
 		assertThat(snapshot.nextEvaluationAt()).isEqualTo(now.get().plus(Duration.ofHours(12)));
 	}
@@ -153,7 +153,7 @@ class CoinEconomyServiceTests {
 		var monthly = service.monthlyRecalculate();
 
 		assertThat(monthly.published()).isTrue();
-		// 9.900 → 20.000 não é o passo de 1% do controle suave: é o preço completo recalculado.
+		// 20.200 → 20.000 não é o passo de 1% do controle suave: é o preço completo recalculado.
 		assertThat(monthly.result().suggestedMicros()).isEqualTo(20_000);
 		verify(rates, times(2)).publish(anyLong(), anyString());
 	}
@@ -223,7 +223,7 @@ class CoinEconomyServiceTests {
 				1_000_000_000, true));
 
 		return new CoinEconomyService(ledger, rates, coins, clock, true, 24, 10_000, 30, 0.05, 0.5, 1.0,
-			0.5, 0.25, 0.01, 1_000, 1_000_000);
+			0.5, 0.25, 0.01, 10_000, 1_000_000);
 	}
 
 }
