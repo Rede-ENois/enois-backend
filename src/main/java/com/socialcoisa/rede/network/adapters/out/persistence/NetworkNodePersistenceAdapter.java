@@ -119,6 +119,14 @@ class NetworkNodePersistenceAdapter implements NetworkNodeRepository {
 	}
 
 	@Override
+	public List<NetworkNode> findCandidatesForUpdate(Instant seenAfter, int limit) {
+		return repository.findCandidatesForUpdate(seenAfter, PageRequest.ofSize(limit))
+			.stream()
+			.map(NetworkNodeJpaEntity::toDomain)
+			.toList();
+	}
+
+	@Override
 	public List<NetworkNode> listBrowser(int limit) {
 		return repository.listBrowser(PageRequest.ofSize(limit))
 			.stream()
