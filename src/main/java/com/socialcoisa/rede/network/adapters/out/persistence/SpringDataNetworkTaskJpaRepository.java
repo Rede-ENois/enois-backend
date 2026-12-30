@@ -34,6 +34,10 @@ interface SpringDataNetworkTaskJpaRepository extends JpaRepository<NetworkTaskJp
 	List<NetworkTaskJpaEntity> findAssignedTo(@Param("nodeId") String nodeId, @Param("now") Instant now,
 			PageRequest page);
 
+	@Query("select t.assignedNodeId, t.dispatchedAt from NetworkTaskJpaEntity t where t.status = 'DISPATCHED' "
+			+ "and t.claimExpiresAt > :now and t.assignedNodeId in :nodeIds")
+	List<Object[]> listInFlightClaims(@Param("nodeIds") Collection<String> nodeIds, @Param("now") Instant now);
+
 	/**
 	 * Pedidos em aberto para este nó. "Aberta" é PENDING ou DISPATCHED com claim vigente: as duas
 	 * significam que ainda há trabalho por fazer ali. O índice {@code idx_network_tasks_target}
