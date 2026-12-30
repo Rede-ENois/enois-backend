@@ -39,8 +39,9 @@ public final class NodeLoadScorer {
 
 	/**
 	 * Nota entre 0 e 1: quanto maior, mais folga o nó tem para esta tarefa. {@code reserved} é o
-	 * que a rodada corrente já designou ao nó — precisa entrar para a fila não empilhar no mesmo
-	 * candidato antes do próximo heartbeat.
+	 * que a rodada corrente já designou ao nó mais os claims ainda não observados pelo último
+	 * heartbeat — precisa entrar para a fila não empilhar no mesmo candidato antes do próximo
+	 * contato.
 	 */
 	public static double score(NetworkTask task, NetworkNode node, Map<String, Integer> reserved) {
 		Weights weights = weightsFor(task.taskType());

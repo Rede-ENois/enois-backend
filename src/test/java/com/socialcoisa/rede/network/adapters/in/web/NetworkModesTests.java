@@ -303,8 +303,10 @@ class NetworkModesTests {
 		var admin = adminSession();
 		// Capacidade escolhida para o tema deste teste ser o freio do modo, e não a vaga do nó: com
 		// quatro núcleos a fila esbarraria no limite de concorrência (quatro por rodada) e nunca se
-		// mediria a metade do teto. Sessenta e quatro vagas ficam acima do teto de varredura, então
-		// quem limita cada rodada é o modo.
+		// mediria a metade do teto. Sessenta e quatro vagas ficam acima do teto de varredura e
+		// mantêm a fila (35) acima do limiar de saída depois da primeira rodada de 25; os claims ainda
+		// não observados pelo heartbeat descontam vaga, então a rodada NORMAL ganha um segundo nó para
+		// medir o teto cheio de 50 sem esbarrar na capacidade do primeiro.
 		activeNode(admin.token(), "no-local-1", List.of("NODE_LOCAL"), 64);
 		enqueue("rec", 60);
 
@@ -321,7 +323,9 @@ class NetworkModesTests {
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT / 2);
 		assertThat(modes.evaluate()).isEqualTo(NetworkMode.NORMAL);
 
-		// Em NORMAL a varredura volta ao teto cheio.
+		// Em NORMAL a varredura volta ao teto cheio; o segundo nó nasce com as 64 vagas livres para
+		// esta rodada não ser limitada pelos claims das rodadas anteriores no primeiro.
+		activeNode(admin.token(), "no-local-2", List.of("NODE_LOCAL"), 64);
 		enqueue("nrm", NetworkTaskService.SCAN_LIMIT);
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT);
 	}
