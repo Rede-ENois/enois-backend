@@ -92,7 +92,7 @@ public class CoinPurchaseService {
 			@Value("${rede.coin.purchase.impact-full-bps:15000}") int impactFullBps,
 			@Value("${rede.coin.purchase.max-share-bps:2000}") int maxShareBps,
 			@Value("${rede.coin.purchase.payment-expiry-hours:24}") int paymentExpiryHours,
-			@Value("${rede.coin.economy.min-micros:1000}") long minRateMicros,
+			@Value("${rede.coin.economy.min-micros:10000}") long minRateMicros,
 			@Value("${rede.coin.economy.max-micros:1000000}") long maxRateMicros,
 			@Value("${rede.coin.purchase.webhook-secret:}") String webhookSecret) {
 		this.jdbc = jdbc;

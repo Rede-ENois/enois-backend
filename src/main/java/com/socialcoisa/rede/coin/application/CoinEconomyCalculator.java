@@ -28,9 +28,10 @@ public final class CoinEconomyCalculator {
 			double scarcityWeight, double sensitivity, double maxStep, long minMicros, long maxMicros) {
 
 		public static Params defaults() {
-			// Piso de 0,1 centavo por faísca: permite o preço cair quando a economia trava.
+			// Piso de R$ 0,01 (1 centavo) por faísca: o preço pode cair quando a economia trava,
+			// mas não abaixo de um centavo.
 			return new Params(30, 0.05, 0.5, 1.0, 0.5, 0.25, 0.01,
-				CoinRate.MICROS_PER_CENT / 10, CoinRate.MICROS_PER_CENT * 100);
+				CoinRate.MICROS_PER_CENT, CoinRate.MICROS_PER_CENT * 100);
 		}
 
 		public Params {
