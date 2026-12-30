@@ -1,4 +1,4 @@
-# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–E
+# 23 — Rede cooperativa híbrida com navegadores: auditoria e Etapas B–F
 
 Esta entrega responde ao pedido de evoluir a rede cooperativa do Énóis para uma **rede P2P híbrida
 cooperativa**, em que os navegadores das pessoas também podem ser nós voluntários, sem reescrever o
@@ -7,8 +7,10 @@ monólito Java e sem criar uma segunda infraestrutura concorrente.
 O trabalho foi dividido em etapas pequenas e reversíveis (A–I, §10). Este documento consolida a
 **Etapa A (auditoria)** e registra o que foi de fato entregue nas **Etapas B (contratos + identidade
 Browser Node)**, **C (runtime sem P2P, executor local em worker isolado)**, **D (Security Plane e
-permissões temporárias)** e **E (Registro e diretório)** — backend, frontend, migração, testes e
-limites. As etapas F–I estão descritas como plano verificável, não como funcionalidade existente.
+permissões temporárias)**, **E (Registro e diretório)** e **F (sinalização P2P no backend)** —
+backend, frontend, migração, testes e limites (o transporte WebRTC do frontend da etapa F vive no
+PR próprio do frontend). As etapas G–I estão descritas como plano verificável, não como
+funcionalidade existente.
 
 > Regra que vale para o documento inteiro: só aparece como **entregue** o que existe no código e tem
 > teste executado; tudo o mais está marcado como **proposto** ou **fora do escopo desta etapa**.
@@ -352,10 +354,12 @@ lastErrorCode }`.
 **CSP**: `worker-src 'self'` (sem `blob:`), mantendo `script-src` por nonce e sem
 `wasm-unsafe-eval`/`unsafe-eval`.
 
-### 7.3 Contratos propostos para as etapas seguintes (não existem no código)
+### 7.3 Contratos das etapas seguintes (entregues até F onde indicado)
 
-- **Sinalização** (`E/I`): oferta/resposta/ICE entre dois Browser Nodes via Control Plane, com
-  identidade de nó e autorização explícita; nunca transporta dados de aplicação.
+- **Sinalização** (`F`, entregue): oferta/resposta/ICE entre dois Browser Nodes via Control Plane
+  (`GET /network/browser-nodes/me/peers`, `GET /me/peers/{id}`, `POST/GET /me/signals`,
+  `DELETE /me/signals/{id}`), com credencial bearer curta, pares `ACTIVE`/`webRtc` e caixa curta
+  de TTL 120 s; nunca transporta dados de aplicação.
 - **Handshake P2P** (`F`): desafio-assinatura mútuo com a chave do dispositivo + credencial curta,
   derivação de chaves de sessão, detecção de replay e de nó revogado; IDs imutáveis e versão de
   protocolo.
@@ -659,7 +663,64 @@ Decisões da Etapa D:
   o executor só roda um job por vez por aba, e uma segunda aba que tentar o mesmo
   job devolve-o à fila sem gastar tentativa.
 
-## 9. Limitações declaradas das Etapas B, C e D
+### 8.7 Etapa F — Sinalização P2P entre navegadores (backend entregue)
+
+O Control Plane passou a hospedar a **sinalização WebRTC** entre dois Browser Nodes sem carregar
+dados de aplicação. Reusa identidade, credenciais e rate limit das etapas anteriores; não há novo
+tipo de nó, scheduler ou autorização paralela.
+
+- Migração aditiva `V417__network_browser_signals.sql`: tabela `network_browser_signals`
+  (`id`, `from_node_id`, `to_node_id`, `session_id`, `signal_kind`, `payload text`, `created_at`,
+  `expires_at`; PK e índices inbox/sessão/expiração; utf8mb4/uca1400_ai_ci).
+- `BrowserSignalKind` (`OFFER`, `ANSWER`, `ICE`) e `BrowserSignalRepository` (porta de saída com
+  `SignalRecord`); adaptador JPA `BrowserSignalPersistenceAdapter` + `SpringDataBrowserSignalJpaRepository`.
+- `BrowserSignalingService`:
+  - autoriza sempre pelo **nó dono da credencial** (`Bearer bnc_...`); a credencial inválida é 401;
+  - descoberta (`listPeers`/`getPeer`) só devolve BROWSER `ACTIVE` com heartbeat recente dentro de
+    `node-stale-seconds` (default 180 s) e capability `webRtc=true`, sem segredo (chave pública P-256,
+    `keyThumbprint`, capabilities e runtime);
+  - alvo de sinal precisa ser BROWSER `ACTIVE` + `webRtc`, vivo, diferente do remetente; self →
+    `BROWSER_SIGNAL_SELF`, desconhecido → 404 `BROWSER_PEER_UNKNOWN`, não autorizado → 403
+    `BROWSER_PEER_NOT_AUTHORIZED`, sem capability → 409 `BROWSER_PEER_UNSUPPORTED`;
+  - sessão `sess_...` validada, `kind` fechado em `OFFER|ANSWER|ICE`, `payload` texto JSON de
+    objeto com até 32 KiB (JSON inválido/tipo errado → 400 `BROWSER_SIGNAL_INVALID`);
+  - caixa por destinatário com teto de **100 sinais** pendentes (429 `BROWSER_SIGNAL_QUEUE_FULL`),
+    TTL **120 s** e poda oportunista de expirados;
+  - consumo por `GET /me/signals?sessionId=...` (só sinais do próprio destinatário, filtra sessão se
+    informada) e ack por `DELETE /me/signals/{id}` (404 `BROWSER_SIGNAL_UNKNOWN` para id alheio).
+- `BrowserSignalingController` (pacote web, sem sessão de navegador): rotas públicas `Bearer` sob
+  `/network/browser-nodes/me/peers` e `/me/signals`, declaradas em `WriteRouteInterceptor.PUBLIC_WRITES`
+  e na lista de `AutomatedWritePathsTests`.
+- Rate limit: balde dedicado `browser-signal` em `BrowserNodeRateLimitFilter` (default 600/5min por
+  IP; `POST/GET/DELETE` nas rotas de sinais/peers, `OPTIONS` fora; prefixo normalizado para barra
+  final); `IpRateLimiter` ganhou os parâmetros de sinal e os testes que o constroem foram ajustados.
+- `NetworkNodeRepository` ganhou `listAvailableBrowsers(seenAfter, limit)` para o diretório de pares.
+
+Testes reais executados (backend, worktree `feat/coop-etapa-f-p2p-sinalizacao`):
+
+- `BrowserSignalingTests` (6/6): descoberta só de BROWSER vivo/ativo/webRtc com chave pública e
+  thumbprint; peer desconhecido/não autorizado/stale/sem webRtc/self; envio e recebimento de
+  OFFER/ANSWER/ICE com filtro por sessão; ack remove da caixa; TTL de 120 s (expiração forçada no
+  banco some da leitura); fila de 100 → 429 `BROWSER_SIGNAL_QUEUE_FULL`; payload inválido/limite de
+  32 KiB; isolamento entre destinatários; credencial revogada → 401; nó revogado/suspenso.
+- `BrowserNodeRateLimitTests` (4/4): balde `browser-signal` isola rota, IP e não conta OPTIONS.
+- Regressão relacionada: `BrowserNodesTests` (7/7), `BrowserPermissionsTests` (4/4),
+  `AdminNetworkBrowserControllerTests` (7/7), `BrowserDirectoryServiceTests` verdes. A suíte
+  `AutomatedWritePathsTests` falha apenas no caso pré-existente `POST /daily-games/words -> 200`
+  (confirmado também na `qa` limpa, sem relação com F).
+
+Limitações da etapa F (backend + transporte):
+
+- A sinalização é por **polling** da caixa de entrada; não há push/WebSocket. O TTL curto e a poda
+  limitam a caixa, mas o atraso de entrega é o intervalo de polling do cliente.
+- O Control Plane autoriza **quem** pode trocar sinais e entrega a chave pública cadastrada; a
+  autenticidade do Data Channel é provada no handshake mútuo assinado do lado do navegador. Um
+  Control Plane comprometido pode negar serviço ou trocar a lista de pares, mas não forjar o
+  handshake sem a chave privada do dispositivo.
+- A sinalização não conhece o estado do Data Channel; quedas e reconexões geram nova `sessionId` e
+  novos sinais, sem estado persistente de sessão.
+
+## 9. Limitações declaradas das Etapas B, C, D e F
 
 
 - O navegador **não fala P2P, não recebe tarefas de terceiros, não armazena fragmentos e não
@@ -713,7 +774,7 @@ Decisões da Etapa D:
 | **C — Runtime sem P2P** | executar com isolamento e limites no navegador | Web Worker dedicado (avaliar WASM), protocolo de mensagens, fila local, cancelamento, timeout, limites de memória/CPU/banda, recuperação; ajustar CSP | worker executa apenas contrato tipado, nunca JS arbitrário; limite/cancelamento/timeout testados; app continua funcionando sem Web Worker | **entregue** (frontend, sem mudança backend; WASM adiado; banda só em F) |
 | **D — Security Plane e permissões** | transformar identidade em autorização verificável | capabilities como declaração × permissão temporária, escopos por operação, validação de capacidades/resultados, rate limit das rotas públicas, proteção replay/rollback, coordenação entre abas | permissão temporária expira; capability não vira permissão; replay e rollback bloqueados; limites de taxa testados; Web Locks/lease na fila local | **entregue** (backend + frontend + testes verdes; sem Data Channel ainda) |
 | **E — Registro e diretório** | Control Plane reconhece e cataloga BROWSER com política própria | estados e moderação admin de BROWSER, disponibilidade separada de capacidade, diretório/sinalização, listagem de dispositivos para descoberta | painel admin lista/atua em BROWSER sem misturar com SERVER; disponibilidade classificada; endpoints de descoberta autorizados | **entregue** (backend + testes verdes; frontend depende do merge do D em qa) |
-| **F — P2P entre dois navegadores** | primeiro dado direto sem backend no caminho | WebRTC Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay | teste de integração com dois navegadores transfere dado direto; fallback relay medido; peer não autorizado e desconexão/reconexão cobertos | planejado |
+| **F — P2P entre dois navegadores** | primeiro dado direto sem backend no caminho | WebRTC Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay | teste de integração com dois navegadores transfere dado direto; fallback relay medido; peer não autorizado e desconexão/reconexão cobertos | **entregue** (backend F + frontend F em PR próprio) |
 | **G — Processamento cooperativo** | tarefa assíncrona validada entre pares | envelope de tarefa, idempotência, duplicidade, resultado inválido, timeout/cancelamento em worker, validação independente, ausência de JS arbitrário | tarefa executada em worker, duplicada não duplica efeito, resultado inválido rejeitado, limites respeitados, isolamento testado | planejado |
 | **H — Storage cooperativo** | fragmentos cifrados com integridade e expiração | IndexedDB/OPFS conforme capability, fragmentos cifrados, SHA-256, manifesto, expiração/liberação, corrupção detectada, storage indisponível, reconciliação | fragmento criptografado armazenado/recuperado entre participantes; corrupção e indisponibilidade tratadas sem perda silenciosa | planejado |
 | **I — Descoberta distribuída e descentralização progressiva** | reduzir dependência do Control Plane sem consenso desnecessário | anúncio/descoberta entre pares, logs replicados, IDs imutáveis, assinaturas, versionamento, reconciliação determinística; sem blockchain sem necessidade demonstrada | peer descobre outro sem backend no caminho de dados; divergências reconciliadas de forma determinística; critérios de testes obrigatórios cobertos | planejado |
@@ -731,7 +792,9 @@ Decisões da Etapa D:
 
 ## 11. Próximo passo sugerido
 
-Etapa **F — P2P entre dois navegadores**: primeiro dado direto sem backend no caminho — WebRTC
-Data Channels com abstração substituível, sinalização via Control Plane, ICE/STUN/TURN, handshake
-mútuo, reconexão, multiplexação, fallback relay com métrica direto × relay — ainda sem Data
-Channel no próprio navegador (isso só acontece em F).
+Etapa **G — Processamento cooperativo remoto**: envelope de tarefa/resultado assinado sobre o canal
+P2P da etapa F (`execution`), com idempotência, rejeição de resultado inválido, timeout/cancelamento
+em worker, validação independente e ausência de execução de JS arbitrário. Depois **H** (fragmentos
+cifrados em IndexedDB/OPFS com manifesto, expiração e reconciliação) e **I** (descoberta entre pares
+e logs replicados com IDs imutáveis e reconciliação determinística). Pendências de produto fora do
+backend: frontend da etapa E (moderação admin BROWSER), UI de rede P2P e cache offline PWA/TWA.

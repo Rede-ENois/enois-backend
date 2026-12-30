@@ -42,6 +42,14 @@ class BrowserNodePersistenceAdapter implements BrowserNodeRepository {
 	}
 
 	@Override
+	public List<BrowserNodeRecord> listAvailableBrowsers(Instant seenAfter, int limit) {
+		return repository.listAvailableBrowsers(seenAfter, PageRequest.ofSize(limit))
+			.stream()
+			.map(BrowserNodePersistenceAdapter::toRecord)
+			.toList();
+	}
+
+	@Override
 	public void create(BrowserNodeRecord record, Instant now) {
 		repository.saveAndFlush(new NetworkNodeJpaEntity(record.nodeId(), record.displayName(), record.ownerUserId(),
 			NodeStatus.ACTIVE.name(), "", null, null, now, NodeKind.BROWSER.name(), record.publicKeyX(),

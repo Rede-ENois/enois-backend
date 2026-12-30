@@ -19,6 +19,12 @@ public interface BrowserNodeRepository {
 
 	List<BrowserNodeRecord> listByOwner(String ownerUserId, int limit);
 
+	/**
+	 * Dispositivos {@code BROWSER} ativos e com heartbeat depois do corte, mais recentes primeiro:
+	 * os pares que podem ser descobertos e sinalizados agora.
+	 */
+	List<BrowserNodeRecord> listAvailableBrowsers(Instant seenAfter, int limit);
+
 	void create(BrowserNodeRecord record, Instant now);
 
 	/** Heartbeat do navegador: versão do runtime e último contato, nada de permissão. */

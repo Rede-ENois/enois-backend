@@ -32,6 +32,10 @@ class BrowserNodeRateLimitFilter extends OncePerRequestFilter {
 		"/network/browser-nodes/me/permissions/consume", IpRateLimiter.BROWSER_PERMISSION);
 	private static final Map<String, String> GET_RULES = Map.of(
 		"/network/browser-nodes/me/permissions", IpRateLimiter.BROWSER_PERMISSION);
+	/** Rotas com id no caminho (sinais e pares): qualquer método conta no balde de sinalização. */
+	private static final Map<String, String> PREFIX_RULES = Map.of(
+		"/network/browser-nodes/me/signals", IpRateLimiter.BROWSER_SIGNAL,
+		"/network/browser-nodes/me/peers", IpRateLimiter.BROWSER_SIGNAL);
 
 	private final IpRateLimiter limiter;
 	private final ClientIpResolver ipResolver;
@@ -54,24 +58,45 @@ class BrowserNodeRateLimitFilter extends OncePerRequestFilter {
 	}
 
 	private static String actionFor(HttpServletRequest request) {
+		String normalized = normalizedPath(request);
 		String method = request.getMethod();
 		if ("POST".equalsIgnoreCase(method)) {
-			return pathRule(request, POST_RULES);
+			String exact = POST_RULES.get(normalized);
+			if (exact != null) {
+				return exact;
+			}
 		}
 		if ("GET".equalsIgnoreCase(method)) {
-			return pathRule(request, GET_RULES);
+			String exact = GET_RULES.get(normalized);
+			if (exact != null) {
+				return exact;
+			}
+		}
+		// Preflight CORS (OPTIONS) nunca entra no balde; demais métodos das rotas prefixadas, sim.
+		if (!"POST".equalsIgnoreCase(method) && !"GET".equalsIgnoreCase(method)
+				&& !"DELETE".equalsIgnoreCase(method)) {
+			return null;
+		}
+		for (Map.Entry<String, String> rule : PREFIX_RULES.entrySet()) {
+			String prefix = rule.getKey();
+			if (normalized.equals(prefix) || normalized.startsWith(prefix + "/")) {
+				return rule.getValue();
+			}
 		}
 		return null;
 	}
 
-	/** A rota da regra, já sem o prefixo de contexto (`/api` em produção, vazio nos testes). */
-	private static String pathRule(HttpServletRequest request, Map<String, String> rules) {
+	private static String normalizedPath(HttpServletRequest request) {
 		String path = request.getRequestURI();
 		String context = request.getContextPath();
 		if (context != null && !context.isEmpty() && path.startsWith(context)) {
 			path = path.substring(context.length());
 		}
-		String normalized = path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
-		return rules.get(normalized);
+		return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+	}
+
+	/** A rota da regra, já sem o prefixo de contexto (`/api` em produção, vazio nos testes). */
+	private static String pathRule(HttpServletRequest request, Map<String, String> rules) {
+		return rules.get(normalizedPath(request));
 	}
 }

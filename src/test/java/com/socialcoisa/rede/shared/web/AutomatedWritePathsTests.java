@@ -80,6 +80,10 @@ class AutomatedWritePathsTests {
 		"/network/browser-nodes/me/heartbeat",
 		// Etapa D: consumo de uso único da permissão temporária do nó BROWSER, com bearer curto.
 		"/network/browser-nodes/me/permissions/consume",
+		// Etapa F: sinalização WebRTC entre dispositivos BROWSER, com a mesma credencial bearer curta
+		// conferida no BrowserSignalingService (só oferta/resposta/ICE, nada de dado de aplicação).
+		"/network/browser-nodes/me/signals",
+		"/network/browser-nodes/me/signals/*",
 		// Nó da rede cooperativa não tem sessão: o enroll usa o token de provisionamento e o
 		// heartbeat a API key do nó, ambos conferidos no controller (fase 1 da rede distribuída).
 		"/network/nodes/enroll",

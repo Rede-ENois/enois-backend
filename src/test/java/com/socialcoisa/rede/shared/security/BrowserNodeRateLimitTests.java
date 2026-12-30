@@ -31,9 +31,14 @@ class BrowserNodeRateLimitTests {
 
 	private BrowserNodeRateLimitFilter filter(int challengeLimit, int credentialLimit, int heartbeatLimit,
 			int permissionLimit) {
+		return filter(challengeLimit, credentialLimit, heartbeatLimit, permissionLimit, 600);
+	}
+
+	private BrowserNodeRateLimitFilter filter(int challengeLimit, int credentialLimit, int heartbeatLimit,
+			int permissionLimit, int signalLimit) {
 		IpRateLimiter limiter = new IpRateLimiter(clock, 5, 60, 20, 15, 5, 15, 5, 15, 10, 15, 20, 15, 5, 60,
 			120, 15, 30, 60, 3, 60, 10, 15, 10, 5, 20, 5, 600, 1,
-			challengeLimit, 15, credentialLimit, 5, heartbeatLimit, 5, permissionLimit, 5);
+			challengeLimit, 15, credentialLimit, 5, heartbeatLimit, 5, permissionLimit, 5, signalLimit, 5);
 		return new BrowserNodeRateLimitFilter(limiter, resolver);
 	}
 
@@ -148,5 +153,30 @@ class BrowserNodeRateLimitTests {
 		assertThat(call(filter, withContext).getStatus()).isEqualTo(200);
 		assertThat(call(filter, withContext).getStatus()).isEqualTo(200);
 		assertThat(call(filter, withContext).getStatus()).isEqualTo(429);
+	}
+
+	@Test
+	void sinalizacao_e_descoberta_de_pares_dividem_o_balde_de_sinal() throws Exception {
+		BrowserNodeRateLimitFilter filter = filter(10, 10, 10, 10, 2);
+
+		// GET de pares, POST de sinal, GET da caixa e DELETE de confirmação dividem o mesmo balde.
+		assertThat(call(filter, request("GET", "/network/browser-nodes/me/peers", "203.0.113.80", true))
+			.getStatus()).isEqualTo(200);
+		assertThat(call(filter, request("POST", "/network/browser-nodes/me/signals", "203.0.113.80", true))
+			.getStatus()).isEqualTo(200);
+		assertThat(call(filter, request("GET", "/network/browser-nodes/me/signals", "203.0.113.80", true))
+			.getStatus()).isEqualTo(429);
+		assertThat(call(filter, request("DELETE", "/network/browser-nodes/me/signals/nbs_1", "203.0.113.80",
+			true)).getStatus()).isEqualTo(429);
+
+		// Outro IP tem o próprio orçamento, e OPTIONS não é contado como sinal.
+		assertThat(call(filter, request("GET", "/network/browser-nodes/me/peers", "203.0.113.81", true))
+			.getStatus()).isEqualTo(200);
+		for (int i = 0; i < 5; i++) {
+			assertThat(call(filter, request("OPTIONS", "/network/browser-nodes/me/signals", "203.0.113.82",
+				true)).getStatus()).isEqualTo(200);
+		}
+		assertThat(call(filter, request("POST", "/network/browser-nodes/me/signals", "203.0.113.82", true))
+			.getStatus()).isEqualTo(200);
 	}
 }
