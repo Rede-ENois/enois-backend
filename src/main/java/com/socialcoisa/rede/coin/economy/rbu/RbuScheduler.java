@@ -29,7 +29,7 @@ class RbuScheduler {
 		this.clock = clock;
 	}
 
-	@Scheduled(cron = "${rede.coin.rbu.cron:0 5 0 * * *}", zone = "America/Sao_Paulo")
+	@Scheduled(cron = "${rede.coin.rbu.cron:0 5 0 * * *}", zone = "America/Sao_Paulo", scheduler = "agendadorManutencao")
 	void closeDays() {
 		try {
 			RbuDistributor.RunSummary summary = distributor.runRecovery();
@@ -48,7 +48,7 @@ class RbuScheduler {
 	 * lançamentos do ledger? Ela não corrige nada — registra a conferência no painel e grita no log
 	 * quando diverge (o ledger só se corrige com lançamento novo, nunca apagando).
 	 */
-	@Scheduled(cron = "${rede.coin.rbu.reconciliation-cron:0 0 4 * * SUN}", zone = "America/Sao_Paulo")
+	@Scheduled(cron = "${rede.coin.rbu.reconciliation-cron:0 0 4 * * SUN}", zone = "America/Sao_Paulo", scheduler = "agendadorManutencao")
 	void reconcile() {
 		try {
 			RbuReconciler.Result result = reconciler.reconcileMonth(clock.now());

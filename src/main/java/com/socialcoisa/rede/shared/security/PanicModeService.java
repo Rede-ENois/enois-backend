@@ -115,7 +115,8 @@ public class PanicModeService {
 	}
 
 	@Scheduled(initialDelayString = "${rede.panic.refresh-initial-delay-ms:5000}",
-			fixedDelayString = "${rede.panic.refresh-ms:2000}")
+			fixedDelayString = "${rede.panic.refresh-ms:2000}",
+			scheduler = "agendadorManutencao")
 	public void refresh() {
 		refreshLock.lock();
 		try {

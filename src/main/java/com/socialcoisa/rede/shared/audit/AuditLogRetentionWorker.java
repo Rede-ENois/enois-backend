@@ -56,7 +56,8 @@ public class AuditLogRetentionWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.audit.retention.initial-delay-ms:600000}",
-			fixedDelayString = "${rede.audit.retention.interval-ms:3600000}")
+			fixedDelayString = "${rede.audit.retention.interval-ms:3600000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

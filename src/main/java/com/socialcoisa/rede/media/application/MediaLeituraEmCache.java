@@ -45,9 +45,15 @@ public class MediaLeituraEmCache {
 	private final ObjectProvider<MediaObjectStore> storeProvider;
 	private final com.socialcoisa.rede.media.application.port.out.MediaAssetRepository assetRepository;
 	private final ObjectProvider<com.socialcoisa.rede.media.application.port.out.PublicImageFallback> fallbackProvider;
+	/** Tempo em que um objeto ausente fica marcado para não repetir a espera do storage. */
+	private static final long FALHA_TTL_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+
 	/** Prefixo do bucket: trocar de bucket não devolve arquivo guardado do anterior. */
 	private final String namespace;
 	private final Lru<Arquivo> guardados = new Lru<>(MAX_ENTRADAS, MAX_MEMORIA_BYTES);
+	/** Leituras que falharam há pouco (objeto inexistente ou timeout): evita repetir o custo. */
+	private final java.util.concurrent.ConcurrentHashMap<String, Long> falhas =
+		new java.util.concurrent.ConcurrentHashMap<>();
 
 	public MediaLeituraEmCache(ObjectProvider<MediaObjectStore> storeProvider,
 			com.socialcoisa.rede.media.application.port.out.MediaAssetRepository assetRepository,
@@ -62,50 +68,101 @@ public class MediaLeituraEmCache {
 
 	/** O objeto inteiro, da memória quando ele está lá; `Range` (player de vídeo) vai direto. */
 	public MediaObjectStore.StoredObject read(String key, String range) {
-		// Objeto no fallback publico (GITHUB): o cdnUrl do asset aponta para o jsDelivr imutavel.
-		// Ler pelo CDN entrega o mesmo arquivo e evita dizer "404" para quem so tem o id do asset.
-		if (key != null && assetRepository != null && fallbackProvider != null) {
-			java.util.Optional<com.socialcoisa.rede.media.domain.MediaAsset> asset = assetRepository
-				.findByObjectKey(key);
-			if (asset.isPresent() && asset.get().storageProvider() == com.socialcoisa.rede.media.domain.MediaStorageProvider.GITHUB) {
-				com.socialcoisa.rede.media.application.port.out.PublicImageFallback fallback = fallbackProvider.getIfAvailable();
-				if (fallback != null) {
+		boolean podeCachear = range == null || range.isBlank();
+		String cacheKey = namespace + key;
+		// A memória vem antes do banco: imagem já vista sai sem consulta a media_assets.
+		if (podeCachear) {
+			Arquivo guardado = guardados.get(cacheKey);
+			if (guardado != null) {
+				return guardado.abrir();
+			}
+			if (emFalhaRecente(cacheKey)) {
+				throw new com.socialcoisa.rede.shared.web.ApiException(404, "MEDIA_NOT_FOUND",
+					"Midia nao encontrada.");
+			}
+		}
+		try {
+			// Objeto no fallback publico (GITHUB): o cdnUrl do asset aponta para o jsDelivr imutavel.
+			// Ler pelo CDN entrega o mesmo arquivo e evita dizer "404" para quem so tem o id do asset.
+			if (key != null && assetRepository != null && fallbackProvider != null) {
+				java.util.Optional<com.socialcoisa.rede.media.domain.MediaAsset> asset = assetRepository
+					.findByObjectKey(key);
+				if (asset.isPresent() && asset.get().storageProvider()
+						== com.socialcoisa.rede.media.domain.MediaStorageProvider.GITHUB) {
+					com.socialcoisa.rede.media.application.port.out.PublicImageFallback fallback =
+						fallbackProvider.getIfAvailable();
+					if (fallback == null) {
+						throw new com.socialcoisa.rede.shared.web.ApiException(404, "MEDIA_NOT_FOUND",
+							"Midia nao encontrada.");
+					}
 					com.socialcoisa.rede.media.application.port.out.PublicImageFallback.StoredObject remote =
 						fallback.read(asset.get().cdnUrl());
-					if (remote != null) {
+					if (remote == null) {
+						throw new com.socialcoisa.rede.shared.web.ApiException(404, "MEDIA_NOT_FOUND",
+							"Midia nao encontrada.");
+					}
+					if (!podeCachear) {
 						return new MediaObjectStore.StoredObject(new ByteArrayInputStream(remote.bytes()),
 							remote.bytes().length, remote.contentType(), null, null);
 					}
+					if (podeGuardar(key, remote.bytes().length, remote.contentType())) {
+						guardados.put(cacheKey, new Arquivo(remote.bytes(), remote.contentType()));
+					}
+					return new MediaObjectStore.StoredObject(new ByteArrayInputStream(remote.bytes()),
+						remote.bytes().length, remote.contentType(), null, null);
 				}
 			}
+			if (!podeCachear) {
+				return store().read(key, range);
+			}
+			MediaObjectStore.StoredObject original = store().read(key, null);
+			if (!podeGuardar(key, original.length(), original.contentType())) {
+				return original;
+			}
+			byte[] bytes;
+			try (var corpo = original.body()) {
+				bytes = corpo.readNBytes((int) MAX_BYTES + 1);
+			}
+			catch (java.io.IOException falha) {
+				// O corpo já foi consumido pela leitura do cache: quem serve é uma leitura nova.
+				LOG.warn("media_cache_read_failed key={} cause={}", key, falha.toString());
+				return store().read(key, null);
+			}
+			if (bytes.length > MAX_BYTES) {
+				// Guarda-se o que fica abaixo do teto; o resto o storage serve do começo.
+				return store().read(key, null);
+			}
+			Arquivo arquivo = new Arquivo(bytes, original.contentType());
+			guardados.put(cacheKey, arquivo);
+			return arquivo.abrir();
 		}
-		if (range != null && !range.isBlank()) {
-			return store().read(key, range);
+		catch (RuntimeException failure) {
+			if (podeCachear && !(failure instanceof com.socialcoisa.rede.shared.web.ApiException api
+					&& api.status() == 503)) {
+				registrarFalha(cacheKey);
+			}
+			throw failure;
 		}
-		Arquivo guardado = guardados.get(namespace + key);
-		if (guardado != null) {
-			return guardado.abrir();
+	}
+
+	private boolean emFalhaRecente(String cacheKey) {
+		Long quando = falhas.get(cacheKey);
+		if (quando == null) {
+			return false;
 		}
-		MediaObjectStore.StoredObject original = store().read(key, null);
-		if (!podeGuardar(key, original)) {
-			return original;
+		if (System.nanoTime() - quando < FALHA_TTL_NANOS) {
+			return true;
 		}
-		byte[] bytes;
-		try (var corpo = original.body()) {
-			bytes = corpo.readNBytes((int) MAX_BYTES + 1);
+		falhas.remove(cacheKey, quando);
+		return false;
+	}
+
+	private void registrarFalha(String cacheKey) {
+		long agora = System.nanoTime();
+		if (falhas.size() > 1024) {
+			falhas.entrySet().removeIf(entrada -> agora - entrada.getValue() >= FALHA_TTL_NANOS);
 		}
-		catch (java.io.IOException falha) {
-			// O corpo já foi consumido pela leitura do cache: quem serve é uma leitura nova.
-			LOG.warn("media_cache_read_failed key={} cause={}", key, falha.toString());
-			return store().read(key, null);
-		}
-		if (bytes.length > MAX_BYTES) {
-			// Guarda-se o que fica abaixo do teto; o resto o storage serve do começo.
-			return store().read(key, null);
-		}
-		Arquivo arquivo = new Arquivo(bytes, original.contentType());
-		guardados.put(namespace + key, arquivo);
-		return arquivo.abrir();
+		falhas.put(cacheKey, agora);
 	}
 
 	private MediaObjectStore store() {
@@ -117,9 +174,9 @@ public class MediaLeituraEmCache {
 		return store;
 	}
 
-	private static boolean podeGuardar(String key, MediaObjectStore.StoredObject objeto) {
-		return CHAVE_GUARDAVEL.matcher(key).matches() && objeto.length() > 0 && objeto.length() <= MAX_BYTES
-			&& tipoEmCache(objeto.contentType());
+	private static boolean podeGuardar(String key, long length, String contentType) {
+		return key != null && CHAVE_GUARDAVEL.matcher(key).matches() && length > 0 && length <= MAX_BYTES
+			&& tipoEmCache(contentType);
 	}
 
 	/**

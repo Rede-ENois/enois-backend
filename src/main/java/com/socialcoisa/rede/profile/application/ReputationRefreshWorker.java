@@ -32,7 +32,8 @@ class ReputationRefreshWorker {
 	}
 
 	@Scheduled(fixedDelayString = "${rede.reputation.refresh-delay-ms:1800000}",
-		initialDelayString = "${rede.reputation.refresh-initial-delay-ms:60000}")
+		initialDelayString = "${rede.reputation.refresh-initial-delay-ms:60000}",
+			scheduler = "agendadorManutencao")
 	void refreshRankingColumn() {
 		refreshRankingNow();
 	}

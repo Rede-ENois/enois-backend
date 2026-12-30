@@ -57,7 +57,8 @@ public class CommunityApologyWorker {
 	}
 
 	@Scheduled(fixedDelayString = "${rede.communications.apology-delay-ms:1800000}",
-		initialDelayString = "${rede.communications.apology-initial-delay-ms:90000}")
+		initialDelayString = "${rede.communications.apology-initial-delay-ms:90000}",
+			scheduler = "agendadorManutencao")
 	public void announce() {
 		if (announcements.isSent(ANNOUNCEMENT_KEY)) {
 			return;

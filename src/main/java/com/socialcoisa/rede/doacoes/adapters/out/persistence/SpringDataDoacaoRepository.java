@@ -16,6 +16,9 @@ interface SpringDataDoacaoRepository extends JpaRepository<DoacaoJpaEntity, Stri
 
 	Optional<DoacaoJpaEntity> findByUserIdAndStatus(String userId, DoacaoStatus status);
 
+	@org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+	Optional<DoacaoJpaEntity> findBySupportTicketId(String supportTicketId);
+
 	List<DoacaoJpaEntity> findByUserIdOrderByCreatedAtDesc(String userId);
 
 	List<DoacaoJpaEntity> findByStatusOrderByCreatedAtAsc(DoacaoStatus status, Pageable page);

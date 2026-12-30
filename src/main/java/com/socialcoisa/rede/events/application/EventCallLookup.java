@@ -52,11 +52,14 @@ public class EventCallLookup implements EventLookup {
 	 */
 	@Override
 	public List<String> interestedIn(String eventId) {
-		Event event = repository.findById(eventId)
-			.orElseThrow(() -> new com.socialcoisa.rede.shared.web.ApiException(404, "EVENT_NOT_FOUND",
-				"Evento nao encontrado."));
+		var event = repository.findById(eventId);
+		// Um evento apagado não tem interessados. Lançar 404 aqui quebrava o encerramento de
+		// chamadas antigas: o worker de expiração repetia a mesma falha a cada 5 s para sempre.
+		if (event.isEmpty()) {
+			return List.of();
+		}
 		Set<String> people = new LinkedHashSet<>();
-		people.add(event.createdBy());
+		people.add(event.get().createdBy());
 		people.addAll(repository.findAttendeeIds(eventId));
 		return new ArrayList<>(people);
 	}

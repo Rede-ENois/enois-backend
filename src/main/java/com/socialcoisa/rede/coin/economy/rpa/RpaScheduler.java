@@ -24,7 +24,7 @@ class RpaScheduler {
 		this.distributor = distributor;
 	}
 
-	@Scheduled(cron = "${rede.coin.rpa.cron:0 10 0 * * SUN}", zone = "America/Sao_Paulo")
+	@Scheduled(cron = "${rede.coin.rpa.cron:0 10 0 * * SUN}", zone = "America/Sao_Paulo", scheduler = "agendadorManutencao")
 	void settleCycle() {
 		try {
 			RpaDistributor.CycleOutcome outcome = distributor.runOnce();

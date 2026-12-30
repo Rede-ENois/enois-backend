@@ -57,7 +57,8 @@ class CoinController {
 
 	/**
 	 * A MINI BOLSA (monitor público): a cotação de referência da faísca em BRL e o
-	 * histórico que alimenta o gráfico. NÃO é câmbio — não compra faísca com dinheiro.
+	 * histórico que alimenta o gráfico. NÃO é câmbio: a plataforma não recompra faíscas; a
+	 * compra com Pix é uma porta de entrada separada.
 	 *
 	 * `brlCents` continua existindo para compatibilidade; `brlMicros` (micro-reais por faísca)
 	 * é a precisão real — 1 centavo = 10.000 µ.

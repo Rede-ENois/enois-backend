@@ -91,7 +91,9 @@ class S3StorageConfig {
 	@Bean
 	com.socialcoisa.rede.media.application.port.out.MediaObjectStore s3MediaObjectStore(
 			software.amazon.awssdk.services.s3.S3Client s3Client, S3Properties props) {
-		return new S3MediaObjectStore(s3Client, props.getBucket());
+		return new S3MediaObjectStore(s3Client, props.getBucket(),
+			java.time.Duration.ofMillis(Math.max(500, props.getReadTimeoutMs())),
+			java.time.Duration.ofMillis(Math.max(250, props.getReadAttemptTimeoutMs())));
 	}
 
 	@Bean
@@ -130,6 +132,9 @@ class S3StorageConfig {
 		private String endpoint = "";
 		private boolean forcePathStyle = false;
 		private String publicBaseUrl = "";
+		/** Teto de uma leitura GET no bucket; evita request preso ~30s em objeto ausente. */
+		private long readTimeoutMs = 4000;
+		private long readAttemptTimeoutMs = 2500;
 		/** null = padrao SEGURO: toda subida passa pelo app (onde os metadados sao limpos). */
 		private Boolean uploadThroughApi;
 
@@ -147,6 +152,11 @@ class S3StorageConfig {
 
 		Boolean getUploadThroughApi() { return uploadThroughApi; }
 		void setUploadThroughApi(Boolean uploadThroughApi) { this.uploadThroughApi = uploadThroughApi; }
+
+		long getReadTimeoutMs() { return readTimeoutMs; }
+		void setReadTimeoutMs(long readTimeoutMs) { this.readTimeoutMs = readTimeoutMs; }
+		long getReadAttemptTimeoutMs() { return readAttemptTimeoutMs; }
+		void setReadAttemptTimeoutMs(long readAttemptTimeoutMs) { this.readAttemptTimeoutMs = readAttemptTimeoutMs; }
 
 		String getBucket() { return bucket; }
 		void setBucket(String bucket) { this.bucket = bucket; }

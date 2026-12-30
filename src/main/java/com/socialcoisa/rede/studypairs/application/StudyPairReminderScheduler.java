@@ -21,7 +21,7 @@ class StudyPairReminderScheduler {
 	}
 
 	/** Propostas vencidas viram ENDED e quem não recusou volta para a fila. Hora cheia, leve. */
-	@Scheduled(cron = "${rede.study-pairs.expiry-cron:0 17 * * * *}", zone = "America/Sao_Paulo")
+	@Scheduled(cron = "${rede.study-pairs.expiry-cron:0 17 * * * *}", zone = "America/Sao_Paulo", scheduler = "agendadorManutencao")
 	public void expireProposals() {
 		try {
 			service.expireOverdueProposals();
@@ -31,7 +31,7 @@ class StudyPairReminderScheduler {
 		}
 	}
 
-	@Scheduled(cron = "${rede.study-pairs.reminder-cron:0 0 18 * * THU}", zone = "America/Sao_Paulo")
+	@Scheduled(cron = "${rede.study-pairs.reminder-cron:0 0 18 * * THU}", zone = "America/Sao_Paulo", scheduler = "agendadorManutencao")
 	public void remind() {
 		try {
 			int sent = service.sendWeeklyReminders();

@@ -119,6 +119,14 @@ class NetworkNodePersistenceAdapter implements NetworkNodeRepository {
 	}
 
 	@Override
+	public List<NetworkNode> listBrowser(int limit) {
+		return repository.listBrowser(PageRequest.ofSize(limit))
+			.stream()
+			.map(NetworkNodeJpaEntity::toDomain)
+			.toList();
+	}
+
+	@Override
 	public void recordOutcome(String id, boolean success, Long latencyMs) {
 		repository.recordOutcome(id, success, latencyMs);
 	}

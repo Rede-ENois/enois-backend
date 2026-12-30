@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 
 import org.springframework.util.StringUtils;
 
@@ -18,17 +19,37 @@ import com.socialcoisa.rede.media.application.port.out.MediaObjectStore;
 /** Leitura/escrita do objeto no bucket — usada pelo proxy `/storage` do proprio app. */
 class S3MediaObjectStore implements MediaObjectStore {
 
+	private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofMillis(4000);
+	private static final Duration DEFAULT_READ_ATTEMPT_TIMEOUT = Duration.ofMillis(2500);
+
 	private final S3Client client;
 	private final String bucket;
+	private final Duration readTimeout;
+	private final Duration readAttemptTimeout;
 
 	S3MediaObjectStore(S3Client client, String bucket) {
+		this(client, bucket, DEFAULT_READ_TIMEOUT, DEFAULT_READ_ATTEMPT_TIMEOUT);
+	}
+
+	S3MediaObjectStore(S3Client client, String bucket, Duration readTimeout, Duration readAttemptTimeout) {
 		this.client = client;
 		this.bucket = bucket;
+		// Um objeto inexistente no gateway da B7 pode segurar a resposta ate o timeout padrao do
+		// cliente (~30s), com retentativas. A leitura publica nao pode prender a pagina do app:
+		// corta cedo e deixa o cache de leitura negativo evitar repetir a espera a cada request.
+		this.readTimeout = positive(readTimeout, DEFAULT_READ_TIMEOUT);
+		this.readAttemptTimeout = positive(readAttemptTimeout, DEFAULT_READ_ATTEMPT_TIMEOUT);
+	}
+
+	private static Duration positive(Duration value, Duration fallback) {
+		return value == null || value.isZero() || value.isNegative() ? fallback : value;
 	}
 
 	@Override
 	public StoredObject read(String key, String range) {
-		GetObjectRequest.Builder request = GetObjectRequest.builder().bucket(bucket).key(key);
+		GetObjectRequest.Builder request = GetObjectRequest.builder().bucket(bucket).key(key)
+			.overrideConfiguration(override -> override.apiCallTimeout(readTimeout)
+				.apiCallAttemptTimeout(readAttemptTimeout));
 		if (StringUtils.hasText(range)) {
 			request.range(range);
 		}

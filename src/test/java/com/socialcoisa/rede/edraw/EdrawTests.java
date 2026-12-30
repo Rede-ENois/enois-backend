@@ -197,6 +197,83 @@ class EdrawTests {
 	}
 
 	@Test
+	void energiaAcumulaOfflineAteOTetoDe50() throws Exception {
+		var offline = user("edraw_energy_offline");
+		mockMvc.perform(get("/edraw/energy").header("X-Session-Token", offline.token()))
+			.andExpect(status().isOk());
+		jdbc.update("update edraw_energy set available=3,last_regen_at=? where user_id=?",
+			Timestamp.from(Instant.now().minusSeconds(200 * 3600)), offline.userId());
+		mockMvc.perform(get("/edraw/energy").header("X-Session-Token", offline.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.available").value(50))
+			.andExpect(jsonPath("$.nextRegenAt").doesNotExist());
+	}
+
+	@Test
+	void desfazUltimaPinturaDevolveEnergiaERestauraEstadoAnterior() throws Exception {
+		var anterior = user("edraw_undo_anterior");
+		paint(anterior.token(), "undo-anterior-0001",
+			List.of(Map.of("x", 40, "y", 41, "colorHex", "#00FF00")));
+
+		var autor = user("edraw_undo_autor");
+		mockMvc.perform(get("/edraw/energy").header("X-Session-Token", autor.token()))
+			.andExpect(status().isOk());
+		jdbc.update("update edraw_energy set available=2,booster_pixels=1,last_regen_at=? where user_id=?",
+			Timestamp.from(Instant.now()), autor.userId());
+
+		String requestId = "undo-autor-0001";
+		paint(autor.token(), requestId, List.of(
+			Map.of("x", 40, "y", 41, "colorHex", "#FF0000"),
+			Map.of("x", 42, "y", 43, "colorHex", "#FF0000")));
+
+		mockMvc.perform(post("/edraw/undo").header("X-Session-Token", autor.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.energy.available").value(2))
+			.andExpect(jsonPath("$.energy.boosterPixels").value(1))
+			.andExpect(jsonPath("$.pixels[?(@.x == 40 && @.y == 41)].colorHex").value("#00FF00"))
+			.andExpect(jsonPath("$.pixels[?(@.x == 42 && @.y == 43)].colorHex").value("#FFFFFF"));
+
+		mockMvc.perform(get("/edraw/pixels/40/41"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.colorHex").value("#00FF00"))
+			.andExpect(jsonPath("$.userId").value(anterior.userId()));
+		mockMvc.perform(get("/edraw/pixels/42/43"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.colorHex").value("#FFFFFF"))
+			.andExpect(jsonPath("$.userId").doesNotExist());
+
+		// A mesma pintura não pode ser desfeita duas vezes.
+		mockMvc.perform(post("/edraw/undo").header("X-Session-Token", autor.token()))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EDRAW_UNDO_UNAVAILABLE"));
+	}
+
+	@Test
+	void desfazerRecusaConflitoEForaDosCincoMinutos() throws Exception {
+		var pintor = user("edraw_undo_conflito");
+		paint(pintor.token(), "undo-conflito-0001",
+			List.of(Map.of("x", 60, "y", 61, "colorHex", "#0000FF")));
+		var outro = user("edraw_undo_outro");
+		paint(outro.token(), "undo-conflito-0002",
+			List.of(Map.of("x", 60, "y", 61, "colorHex", "#FFFF00")));
+
+		mockMvc.perform(post("/edraw/undo").header("X-Session-Token", pintor.token()))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EDRAW_UNDO_CONFLICT"));
+		mockMvc.perform(get("/edraw/pixels/60/61"))
+			.andExpect(jsonPath("$.colorHex").value("#FFFF00"));
+
+		var antigo = user("edraw_undo_antigo");
+		paint(antigo.token(), "undo-antigo-0001",
+			List.of(Map.of("x", 70, "y", 71, "colorHex", "#112233")));
+		jdbc.update("update edraw_paint_requests set created_at=? where user_id=? and request_id=?",
+			Timestamp.from(Instant.now().minusSeconds(6 * 60)), antigo.userId(), "undo-antigo-0001");
+		mockMvc.perform(post("/edraw/undo").header("X-Session-Token", antigo.token()))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EDRAW_UNDO_UNAVAILABLE"));
+	}
+
+	@Test
 	void concorrenciaDePinturaNaoGastaEnergiaDuasVezes() throws Exception {
 		var session = user("edraw_concurrent");
 		var pool = Executors.newFixedThreadPool(2);
@@ -288,14 +365,21 @@ class EdrawTests {
 		String reuseBody = objectMapper.writeValueAsString(Map.of("txid", secondTxid, "e2eId", e2e, "amountCents", 10000));
 		assertThat(webhook(reuseBody).getResponse().getStatus()).isEqualTo(409);
 
-		// Caminho alternativo: chamado de suporte com comprovante + aprovação do time.
+		// Caminho alternativo: chamado de suporte com print do comprovante + aprovação do time.
 		MvcResult third = mockMvc.perform(post("/edraw/boosters").header("X-Session-Token", otherBuyer.token()))
 			.andExpect(status().isOk()).andReturn();
 		String supportBoosterId = objectMapper.readTree(third.getResponse().getContentAsString()).get("id").asString();
-		MvcResult ticket = mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
+		mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
 				.header("X-Session-Token", otherBuyer.token())
 				.contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("proof", REASON))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("BOOSTER_PROOF_REQUIRED"));
+		MvcResult ticket = mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
+				.header("X-Session-Token", otherBuyer.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("proof", REASON,
+					"imageUrl", "https://cdn.enois.ia.br/print-booster.png"))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.alreadyOpened").value(false))
 			.andReturn();
@@ -303,13 +387,16 @@ class EdrawTests {
 		assertThat(jdbc.queryForObject("select category from support_requests where id=?", String.class, ticketId))
 			.isEqualTo("BOOSTER");
 		assertThat(jdbc.queryForObject("select message from support_requests where id=?", String.class, ticketId))
-			.contains(supportBoosterId).contains(REASON);
+			.contains(supportBoosterId).contains("Print do comprovante").contains(REASON);
+		assertThat(jdbc.queryForObject("select image_url from support_requests where id=?", String.class, ticketId))
+			.isEqualTo("https://cdn.enois.ia.br/print-booster.png");
 
 		// Repetir o chamado devolve o mesmo ticket.
 		mockMvc.perform(post("/edraw/boosters/" + supportBoosterId + "/support")
 				.header("X-Session-Token", otherBuyer.token())
 				.contentType(MediaType.APPLICATION_JSON)
-				.content(objectMapper.writeValueAsString(Map.of("proof", REASON))))
+				.content(objectMapper.writeValueAsString(Map.of("proof", REASON,
+					"imageUrl", "https://cdn.enois.ia.br/print-booster.png"))))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.ticketId").value(ticketId))
 			.andExpect(jsonPath("$.alreadyOpened").value(true));

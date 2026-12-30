@@ -59,6 +59,9 @@ class DoacaoJpaEntity {
 	@Column(name = "decided_by")
 	private String decidedBy;
 
+	@Column(name = "support_ticket_id", length = 64)
+	private String supportTicketId;
+
 	static DoacaoJpaEntity from(Doacao d) {
 		DoacaoJpaEntity e = new DoacaoJpaEntity();
 		e.id = d.id();
@@ -71,11 +74,12 @@ class DoacaoJpaEntity {
 		e.createdAt = d.createdAt();
 		e.confirmedAt = d.confirmedAt();
 		e.decidedBy = d.decidedBy();
+		e.supportTicketId = d.supportTicketId();
 		return e;
 	}
 
 	Doacao toDomain() {
 		return new Doacao(id, userId, txid, amountCents, pixIds == null ? List.of() : List.copyOf(pixIds), status,
-			origem, createdAt, confirmedAt, decidedBy);
+			origem, createdAt, confirmedAt, decidedBy, supportTicketId);
 	}
 }

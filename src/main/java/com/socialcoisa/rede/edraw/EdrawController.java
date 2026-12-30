@@ -23,6 +23,7 @@ import com.socialcoisa.rede.edraw.EdrawCanvasService.PixelInfo;
 import com.socialcoisa.rede.edraw.EdrawCanvasService.RankingEntry;
 import com.socialcoisa.rede.edraw.EdrawCanvasService.StateView;
 import com.socialcoisa.rede.edraw.EdrawCanvasService.TimelinePoint;
+import com.socialcoisa.rede.edraw.EdrawCanvasService.UndoResult;
 import com.socialcoisa.rede.edraw.EdrawCanvasService.UserStats;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.domain.UserProfile;
@@ -140,6 +141,13 @@ public class EdrawController {
 			throw new ApiException(400, "EDRAW_INVALID_PIXELS", "Envie os pixels para pintar.");
 		}
 		return canvas.paint(user.id().value(), request.requestId(), request.pixels());
+	}
+
+	/** Desfaz a última pintura da conta feita nos últimos 5 minutos e devolve a energia gasta. */
+	@PostMapping("/undo")
+	public UndoResult undo(@RequestHeader(value = "X-Session-Token", required = false) String token) {
+		CurrentUser user = users.resolve(token);
+		return canvas.undoLastPaint(user.id().value());
 	}
 
 	@PostMapping("/boosters")

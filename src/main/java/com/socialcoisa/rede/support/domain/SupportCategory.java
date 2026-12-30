@@ -14,5 +14,8 @@ public enum SupportCategory {
 	IDEA,
 	API_ACCESS,
 	BOOSTER,
+	SPARKS,
+	/** Comprovante Pix de doação para o time conferir e liberar o selo de apoiador. */
+	DONATION,
 	OTHER
 }

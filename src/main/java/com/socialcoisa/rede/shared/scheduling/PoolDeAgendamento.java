@@ -2,6 +2,7 @@ package com.socialcoisa.rede.shared.scheduling;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * O critério de divisão dos {@code @Scheduled} por pool, num lugar só.
@@ -24,16 +25,24 @@ import java.util.Map;
  * usuário notar.</li>
  * </ul>
  *
- * <p>A tabela abaixo é o catálogo do que existe hoje: 81 anotações em 71 classes — 15 na entrega, 10
- * na moderação e 56 na manutenção (a conferência semanal do RBU é o job mais novo). O executor por pool é a etapa seguinte: o critério, a classificação
- * da tarefa pronta ({@link ClassificacaoDeAgendamento}) e o executor de manutenção já existem; a troca
- * dos {@code @Scheduled} de pool não está ligada nesta entrega e está registrada em
- * {@code docs/SCHEDULING.md}.</p>
+ * <p>As classes listadas abaixo são o catálogo do que existe hoje; cada {@code @Scheduled} declara
+ * o bean do seu pool ({@link #AGENDADOR_ENTREGA}, {@link #AGENDADOR_MODERACAO} ou
+ * {@link #AGENDADOR_MANUTENCAO}), e {@link ClassificacaoDeAgendamento} confere a anotação contra
+ * este manifesto. O critério e a divisão estão descritos em {@code docs/SCHEDULING.md}.</p>
  */
 public final class PoolDeAgendamento {
 
 	/** O que o usuário percebe em segundos (mensagem, push, chamada, agenda). */
 	public static final String ENTREGA = "entrega";
+
+	/** Nome do bean do pool de entrega, usado em {@code @Scheduled(scheduler = ...)}. */
+	public static final String AGENDADOR_ENTREGA = "agendadorEntrega";
+
+	/** Nome do bean do pool de moderação. */
+	public static final String AGENDADOR_MODERACAO = "agendadorModeracao";
+
+	/** Nome do bean do pool de manutenção. */
+	public static final String AGENDADOR_MANUTENCAO = "agendadorManutencao";
 
 	/** O que protege a comunidade (denúncia, conteúdo, sanção). */
 	public static final String MODERACAO = "moderacao";
@@ -55,7 +64,7 @@ public final class PoolDeAgendamento {
 
 	/** As classes de manutenção (o restante do catálogo de hoje). */
 	public static final List<String> MANUTENCAO_CLASSES = List.of("OriginAbuseGuard", "CoinEconomyService", "CoinService",
-		"GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EdrawMaintenanceWorker", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
+		"CoinPurchaseMaintenanceWorker", "GitHubContributionSyncWorker", "DailyGameRewardsScheduler", "EdrawMaintenanceWorker", "EmoteCatalogScheduler", "IdempotencyRetentionWorker",
 		"SessionTokenHashMigration", "AuthSessionRetentionWorker", "IdentityPendingCleanupWorker", "IdentityReleaseWorker",
 		"PendingSignupCleanupWorker", "LinkedinContactInviteWorker", "ExternalJobRefreshScheduler",
 		"TalentPoolRetentionWorker", "MarketplaceGalleryImportWorker", "MarketplaceSanitizeWorker", "MarketplaceService",
@@ -123,5 +132,28 @@ public final class PoolDeAgendamento {
 	/** Os três pools, na ordem de leitura do documento. */
 	public static List<String> pools() {
 		return List.of(ENTREGA, MODERACAO, MANUTENCAO);
+	}
+
+	/** O nome do bean do agendador de um pool, como declarado em {@code @Scheduled}. */
+	public static String nomeDoAgendador(String pool) {
+		return switch (pool) {
+			case ENTREGA -> AGENDADOR_ENTREGA;
+			case MODERACAO -> AGENDADOR_MODERACAO;
+			case MANUTENCAO -> AGENDADOR_MANUTENCAO;
+			default -> throw new IllegalArgumentException("pool de agendamento desconhecido: " + pool);
+		};
+	}
+
+	/** O pool declarado por um nome de bean de agendador; vazio se não for um dos três. */
+	public static Optional<String> poolDoAgendador(String nomeDoBean) {
+		if (nomeDoBean == null) {
+			return Optional.empty();
+		}
+		for (String pool : pools()) {
+			if (nomeDoAgendador(pool).equals(nomeDoBean)) {
+				return Optional.of(pool);
+			}
+		}
+		return Optional.empty();
 	}
 }

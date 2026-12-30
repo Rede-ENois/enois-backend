@@ -70,7 +70,8 @@ public class StorageReplicationWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.storage.replication.initial-delay-ms:300000}",
-		fixedDelayString = "${rede.storage.replication.delay-ms:900000}")
+		fixedDelayString = "${rede.storage.replication.delay-ms:900000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

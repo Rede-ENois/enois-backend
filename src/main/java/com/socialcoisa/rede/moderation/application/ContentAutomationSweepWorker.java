@@ -44,7 +44,8 @@ public class ContentAutomationSweepWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.moderation.automation.initial-delay-ms:90000}",
-			fixedDelayString = "${rede.moderation.automation.interval-ms:600000}")
+			fixedDelayString = "${rede.moderation.automation.interval-ms:600000}",
+			scheduler = "agendadorModeracao")
 	public void run() {
 		if (!automation.enabled() || !rodando.compareAndSet(false, true)) {
 			return;

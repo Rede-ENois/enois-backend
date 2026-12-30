@@ -2,6 +2,8 @@ package com.socialcoisa.rede.feed.application;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,8 +53,13 @@ public class GetPublicPostsService implements ListPublicPostsUseCase {
 		// Uma linha a mais que a página: a que sobra diz que existe continuação, sem um COUNT. O
 		// cursor é EXCLUSIVO em (createdAt, id), então a continuação sai da última linha entregue.
 		List<Post> raw = postRepository.findPubliclyReadable(cursor, after, pageSize + 1);
+		// Em lote: antes cada post da página disparava uma consulta própria de sanção (até 501
+		// leituras para uma página do sitemap) e a rota passava de 1s.
+		Set<String> bannedAuthors = raw.isEmpty() ? Set.of()
+			: sanctionGate.bannedAmong(
+				raw.stream().map(post -> post.authorId().value()).collect(Collectors.toSet()));
 		List<Post> visible = raw.stream()
-			.filter(post -> !sanctionGate.banned(post.authorId().value()))
+			.filter(post -> !bannedAuthors.contains(post.authorId().value()))
 			.toList();
 		List<Post> page = visible.stream().limit(pageSize).toList();
 		List<PublicPostLink> items = page.stream()

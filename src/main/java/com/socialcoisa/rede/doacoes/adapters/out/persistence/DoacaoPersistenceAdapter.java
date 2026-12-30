@@ -32,6 +32,14 @@ class DoacaoPersistenceAdapter implements DoacaoRepository {
 	}
 
 	@Override
+	public Optional<Doacao> findBySupportTicketId(String supportTicketId) {
+		if (supportTicketId == null || supportTicketId.isBlank()) {
+			return Optional.empty();
+		}
+		return repository.findBySupportTicketId(supportTicketId).map(DoacaoJpaEntity::toDomain);
+	}
+
+	@Override
 	public Optional<Doacao> findOpenByUser(String userId) {
 		return repository.findByUserIdAndStatus(userId, DoacaoStatus.ABERTA).map(DoacaoJpaEntity::toDomain);
 	}

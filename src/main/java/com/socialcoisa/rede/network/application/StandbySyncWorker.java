@@ -42,7 +42,8 @@ class StandbySyncWorker {
 
 	/** O refresh curto do dia: só age quando nenhum nó tem cópia completa dentro da janela. */
 	@Scheduled(initialDelayString = "${rede.network.standby.refresh-initial-delay-ms:300000}",
-		fixedDelayString = "${rede.network.standby.refresh-delay-ms:21600000}")
+		fixedDelayString = "${rede.network.standby.refresh-delay-ms:21600000}",
+			scheduler = "agendadorManutencao")
 	public void refreshDuringTheDay() {
 		if (!enabled) {
 			return;
@@ -61,7 +62,7 @@ class StandbySyncWorker {
 	}
 
 	/** A sincronização completa da madrugada. Mesma operação da cópia hoje — ver {@link StandbySyncService#fullSync}. */
-	@Scheduled(cron = "${rede.network.standby.full-sync-cron:0 0 3 * * *}")
+	@Scheduled(cron = "${rede.network.standby.full-sync-cron:0 0 3 * * *}", scheduler = "agendadorManutencao")
 	public void fullSyncBeforeDawn() {
 		if (!enabled) {
 			return;

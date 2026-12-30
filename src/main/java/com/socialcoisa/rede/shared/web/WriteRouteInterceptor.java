@@ -55,6 +55,8 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		// GitHub não tem sessão no app: a autenticação é o HMAC X-Hub-Signature-256 do webhook.
 		"/webhooks/github",
 		"/webhooks/edraw/payments",
+		// Pix da compra de faíscas: HMAC X-Coin-Signature/X-Signature sobre o corpo cru.
+		"/webhooks/coin/purchases/payments",
 		// Didit idem: sem sessão, autenticação por HMAC X-Signature sobre o corpo cru. O webhook
 		// não aprova ninguém — só sinaliza para o backend reler o desfecho no provedor.
 		"/webhooks/didit",
@@ -82,6 +84,13 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/network/browser-nodes/challenge",
 		"/network/browser-nodes/me/credential",
 		"/network/browser-nodes/me/heartbeat",
+		// Etapa D: consumo de uso único de permissão temporária. O dispositivo prova a posse pela
+		// credencial bearer curta + geração da permissão; conceder/revogar continuam com sessão.
+		"/network/browser-nodes/me/permissions/consume",
+		// Etapa F: sinalização WebRTC (envio e confirmação do recebido) usa a credencial bearer curta
+		// do dispositivo, conferida no BrowserSignalingService; só passa oferta/resposta/ICE.
+		"/network/browser-nodes/me/signals",
+		"/network/browser-nodes/me/signals/*",
 		// Renovação do certificado mTLS do nó (brief §10): mesmo credencial de nó, e o nó não tem
 		// sessão de navegador. O controller confere X-Node-Id + X-Node-Key antes de assinar.
 		"/network/nodes/me/certificate",

@@ -66,6 +66,7 @@ class AutomatedWritePathsTests {
 		"/games/tokens/validate",
 		"/webhooks/github",
 		"/webhooks/edraw/payments",
+		"/webhooks/coin/purchases/payments",
 		"/webhooks/didit",
 		"/blogs/descadastrar",
 		"/notifications/digest/unsubscribe",
@@ -78,6 +79,12 @@ class AutomatedWritePathsTests {
 		"/network/browser-nodes/challenge",
 		"/network/browser-nodes/me/credential",
 		"/network/browser-nodes/me/heartbeat",
+		// Etapa D: consumo de uso único da permissão temporária do nó BROWSER, com bearer curto.
+		"/network/browser-nodes/me/permissions/consume",
+		// Etapa F: sinalização WebRTC entre dispositivos BROWSER, com a mesma credencial bearer curta
+		// conferida no BrowserSignalingService (só oferta/resposta/ICE, nada de dado de aplicação).
+		"/network/browser-nodes/me/signals",
+		"/network/browser-nodes/me/signals/*",
 		// Nó da rede cooperativa não tem sessão: o enroll usa o token de provisionamento e o
 		// heartbeat a API key do nó, ambos conferidos no controller (fase 1 da rede distribuída).
 		"/network/nodes/enroll",
@@ -120,8 +127,11 @@ class AutomatedWritePathsTests {
 		"/network/join/applications",
 		"/network/join/reveal");
 
-	private static final Pattern MAPPING = Pattern
-		.compile("@(Get|Post|Put|Patch|Delete)Mapping(?:\\(\\s*(?:value\\s*=\\s*)?\"([^\"]*)\"[^)]*\\))?");
+	private static final Pattern MAPPING_START = Pattern
+		.compile("@(Get|Post|Put|Patch|Delete)Mapping");
+	private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"");
+	private static final Pattern NAMED_PATH = Pattern
+		.compile("(?:value|path)\\s*=\\s*(\\{[^}]*\\}|\"[^\"]*\")");
 	private static final Pattern BASE = Pattern.compile("@RequestMapping\\(\"([^\"]*)\"\\)");
 
 	@Autowired
@@ -230,22 +240,95 @@ class AutomatedWritePathsTests {
 				String texto = Files.readString(arquivo);
 				Matcher base = BASE.matcher(texto);
 				String prefixo = base.find() ? base.group(1) : "";
-				Matcher mapping = MAPPING.matcher(texto);
+				Matcher mapping = MAPPING_START.matcher(texto);
 				while (mapping.find()) {
 					String verb = mapping.group(1).toUpperCase(Locale.ROOT);
 					if (verb.equals("GET")) {
 						continue;
 					}
-					String sub = mapping.group(2) == null ? "" : mapping.group(2);
-					String caminho = ((prefixo + "/" + sub).replace("//", "/")).replaceAll("/+$", "");
-					if (caminho.isEmpty()) {
-						caminho = "/";
+					String args = annotationArgs(texto, mapping.end());
+					for (String sub : annotationPaths(args)) {
+						String caminho = ((prefixo + "/" + sub).replace("//", "/")).replaceAll("/+$", "");
+						if (caminho.isEmpty()) {
+							caminho = "/";
+						}
+						rotas.add(new Rota(verb, caminho, texto.contains("MULTIPART_FORM_DATA_VALUE")));
 					}
-					rotas.add(new Rota(verb, caminho, texto.contains("MULTIPART_FORM_DATA_VALUE")));
 				}
 			}
 		}
 		return rotas.stream().distinct().toList();
+	}
+
+	/** Texto entre os parênteses da anotação (ou vazio quando ela não tem argumentos). */
+	private static String annotationArgs(String texto, int afterName) {
+		int i = afterName;
+		while (i < texto.length() && Character.isWhitespace(texto.charAt(i))) {
+			i++;
+		}
+		if (i >= texto.length() || texto.charAt(i) != '(') {
+			return "";
+		}
+		int depth = 0;
+		boolean inString = false;
+		boolean escape = false;
+		int start = i + 1;
+		for (int j = i; j < texto.length(); j++) {
+			char c = texto.charAt(j);
+			if (inString) {
+				if (escape) {
+					escape = false;
+				}
+				else if (c == '\\') {
+					escape = true;
+				}
+				else if (c == '"') {
+					inString = false;
+				}
+				continue;
+			}
+			if (c == '"') {
+				inString = true;
+			}
+			else if (c == '(') {
+				depth++;
+			}
+			else if (c == ')') {
+				depth--;
+				if (depth == 0) {
+					return texto.substring(start, j);
+				}
+			}
+		}
+		return "";
+	}
+
+	/**
+	 * Caminhos de uma anotação: aceita string única, array {@code {"/a", "/b"}} e atributos
+	 * nomeados ({@code value = ...}, {@code path = ...}). Atributos como consumes/produces não
+	 * viram rota; sem caminho, a rota é a do {@code @RequestMapping} da classe.
+	 */
+	private static List<String> annotationPaths(String args) {
+		if (args == null || args.isBlank()) {
+			return List.of("");
+		}
+		Matcher named = NAMED_PATH.matcher(args);
+		if (named.find()) {
+			return quoted(named.group(1));
+		}
+		if (args.contains("=")) {
+			return List.of("");
+		}
+		return quoted(args);
+	}
+
+	private static List<String> quoted(String raw) {
+		List<String> values = new ArrayList<>();
+		Matcher quoted = QUOTED.matcher(raw);
+		while (quoted.find()) {
+			values.add(quoted.group(1));
+		}
+		return values.isEmpty() ? List.of("") : values;
 	}
 
 	/**

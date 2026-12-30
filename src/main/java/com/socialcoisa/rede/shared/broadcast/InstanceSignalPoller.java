@@ -59,7 +59,8 @@ class InstanceSignalPoller {
 	}
 
 	@Scheduled(fixedDelayString = "${rede.instance.broadcast.delay-ms:1000}",
-			initialDelayString = "${rede.instance.broadcast.initial-delay-ms:2000}")
+			initialDelayString = "${rede.instance.broadcast.initial-delay-ms:2000}",
+			scheduler = "agendadorEntrega")
 	void sweep() {
 		if (!enabled || !scheduled) {
 			return;
@@ -115,7 +116,8 @@ class InstanceSignalPoller {
 	 * registra de instância há muito tempo sem heartbeat.
 	 */
 	@Scheduled(fixedDelayString = "${rede.instance.broadcast.retention-delay-ms:60000}",
-			initialDelayString = "${rede.instance.broadcast.retention-initial-delay-ms:60000}")
+			initialDelayString = "${rede.instance.broadcast.retention-initial-delay-ms:60000}",
+			scheduler = "agendadorEntrega")
 	void purge() {
 		if (!enabled || !scheduled) {
 			return;

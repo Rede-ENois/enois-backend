@@ -142,7 +142,8 @@ public class LazyUrlMigrationService {
 	 * não foram acessadas por ninguém (cobre todas as entidades do registro).
 	 */
 	@Scheduled(fixedDelayString = "${rede.media.migration.delay-ms:30000}",
-		initialDelayString = "${rede.media.migration.initial-delay-ms:45000}")
+		initialDelayString = "${rede.media.migration.initial-delay-ms:45000}",
+			scheduler = "agendadorManutencao")
 	void flipAndSweep() {
 		try {
 			for (MediaUrlMigrationRepository.Row row : migrations.findForFlip(SWEEP_LIMIT)) {

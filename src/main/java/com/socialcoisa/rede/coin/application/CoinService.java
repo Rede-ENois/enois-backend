@@ -862,6 +862,40 @@ public class CoinService {
 		}
 	}
 
+	/** Garante que o cofre do gênese existe antes de uma cotação/compra (idempotente). */
+	@Transactional
+	public void ensureTreasuryReady() {
+		ensureTreasury();
+	}
+
+	/**
+	 * Venda de faíscas do cofre para uma pessoa (compra com Pix confirmada): o cofre perde e a
+	 * pessoa recebe, sem emitir faísca nova. Idempotente pelo ref (a mesma compra nunca credita
+	 * duas vezes). Não existe operação inversa de compra pela plataforma: gasto interno devolve
+	 * faíscas ao cofre via {@link #purchase}, mas não devolve dinheiro.
+	 */
+	@Transactional
+	public void sellSparks(String accountId, long amount, String ref, String message) {
+		if (amount <= 0) {
+			throw new ApiException(400, "INVALID_AMOUNT", "O valor precisa ser positivo.");
+		}
+		if (ledger.existsByKindAndRefId(CoinEntry.Kind.SPARK_PURCHASE, ref)) {
+			return;
+		}
+		ensureTreasury();
+		CoinAccount treasury = ledger.lockAccount(TREASURY_ACCOUNT)
+			.orElseThrow(() -> new ApiException(500, "COIN_TREASURY_MISSING", "Cofre da moeda não encontrado."));
+		if (treasury.balance() < amount) {
+			throw new ApiException(409, "COIN_TREASURY_INSUFFICIENT",
+				"O cofre não tem faíscas suficientes para esta compra agora.");
+		}
+		Instant now = Instant.now(clock);
+		grant(TREASURY_ACCOUNT, -amount, CoinEntry.Kind.GENESIS_TREASURY, "compra-faisca-tesouraria:" + ref,
+			"Venda de faíscas", now);
+		grant(accountId, amount, CoinEntry.Kind.SPARK_PURCHASE, ref, message, now,
+			com.socialcoisa.rede.coin.domain.EmissionSource.PURCHASE);
+	}
+
 	/** Visão de supply: total fixo do gênese, o que ficou no cofre e o que circula. */
 	public record SupplyView(long total, long cofre, long circulacao, long somaSaldos, boolean coerente) {
 	}
@@ -887,7 +921,7 @@ public class CoinService {
 	 * somando os lançamentos e compara com o snapshot. Divergência LOGA ALERTA (nada de
 	 * auto-correção silenciosa: a investigação vem primeiro). Roda de madrugada.
 	 */
-	@Scheduled(cron = "0 17 4 * * *")
+	@Scheduled(cron = "0 17 4 * * *", scheduler = "agendadorManutencao")
 	@Transactional(readOnly = true)
 	public void reconcile() {
 		// Um SUM agrupado reconstrói o ledger INTEIRO em uma consulta; o laço antigo dava uma

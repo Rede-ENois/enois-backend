@@ -35,7 +35,8 @@ public class PendingSignupCleanupWorker {
 	}
 
 	@Scheduled(initialDelayString = "${rede.auth.pending-signup-cleanup-initial-delay-ms:15000}",
-			fixedDelayString = "${rede.auth.pending-signup-cleanup-interval-ms:180000}")
+			fixedDelayString = "${rede.auth.pending-signup-cleanup-interval-ms:180000}",
+			scheduler = "agendadorManutencao")
 	public void run() {
 		if (!enabled) {
 			return;

@@ -323,7 +323,7 @@ public class CalendarRecurrenceService {
 	 * O worker de extensão: a cada 5 minutos, cada ponta de série viva ganha ocorrências até o
 	 * horizonte. A falha de uma não derruba as outras — é o próximo ciclo que recomeça por ela.
 	 */
-	@Scheduled(fixedDelayString = "${rede.calendar.recurrence-delay-ms:300000}")
+	@Scheduled(fixedDelayString = "${rede.calendar.recurrence-delay-ms:300000}", scheduler = "agendadorEntrega")
 	public void extendDue() {
 		if (!workerEnabled) {
 			return;

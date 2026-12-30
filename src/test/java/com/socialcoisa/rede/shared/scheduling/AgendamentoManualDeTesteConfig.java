@@ -22,4 +22,20 @@ class AgendamentoManualDeTesteConfig {
 	TaskScheduler taskScheduler() {
 		return new NoOpTaskScheduler();
 	}
+
+	/** Os três pools também viram NoOp no contexto de teste, pelo nome que os @Scheduled pedem. */
+	@Bean(name = PoolDeAgendamento.AGENDADOR_ENTREGA)
+	TaskScheduler agendadorEntrega() {
+		return new NoOpTaskScheduler();
+	}
+
+	@Bean(name = PoolDeAgendamento.AGENDADOR_MODERACAO)
+	TaskScheduler agendadorModeracao() {
+		return new NoOpTaskScheduler();
+	}
+
+	@Bean(name = PoolDeAgendamento.AGENDADOR_MANUTENCAO)
+	TaskScheduler agendadorManutencao() {
+		return new NoOpTaskScheduler();
+	}
 }

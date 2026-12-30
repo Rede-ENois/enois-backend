@@ -59,7 +59,8 @@ public class EventRecurrenceService {
 	}
 
 	@Scheduled(cron = "${rede.events.recurrence.cron:0 20 * * * *}",
-		zone = "${rede.events.recurrence.zone:America/Sao_Paulo}")
+		zone = "${rede.events.recurrence.zone:America/Sao_Paulo}",
+			scheduler = "agendadorEntrega")
 	public void scheduledSpawn() {
 		if (!enabled) {
 			return;

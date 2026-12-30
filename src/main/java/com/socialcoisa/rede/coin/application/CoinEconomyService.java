@@ -82,7 +82,8 @@ public class CoinEconomyService {
 
 	/** Execução periódica (a cada 3 horas por padrão): publica a nova cotação quando mudou. */
 	@Scheduled(cron = "${rede.coin.economy.cron:0 10 */3 * * *}",
-		zone = "${rede.coin.economy.zone:America/Sao_Paulo}")
+		zone = "${rede.coin.economy.zone:America/Sao_Paulo}",
+			scheduler = "agendadorManutencao")
 	public void scheduledRecalculate() {
 		if (!enabled) {
 			return;
@@ -110,7 +111,8 @@ public class CoinEconomyService {
 	 * período é do controle suave, não da validação mensal.
 	 */
 	@Scheduled(cron = "${rede.coin.economy.monthly-cron:0 40 3 1 * *}",
-		zone = "${rede.coin.economy.zone:America/Sao_Paulo}")
+		zone = "${rede.coin.economy.zone:America/Sao_Paulo}",
+			scheduler = "agendadorManutencao")
 	public void scheduledMonthlyRecalculate() {
 		if (!enabled) {
 			return;
@@ -254,9 +256,11 @@ public class CoinEconomyService {
 		long store = Math.max(0, -ledger.sumAmountByKindBetween(CoinEntry.Kind.PURCHASE, from, to));
 		long fees = Math.max(0, ledger.sumAmountByKindBetween(CoinEntry.Kind.FEE_IN, from, to));
 		long inflow = saturatingAdd(store, fees);
+		// Compras com Pix: cada compra tira faíscas do cofre e vira procura por utilidade.
+		long purchases = Math.max(0, ledger.sumAmountByKindBetween(CoinEntry.Kind.SPARK_PURCHASE, from, to));
 		var supply = coins.supply();
 		return new CoinEconomyCalculator.Metrics(escrow, p2p, inflow, issuance, supply.circulacao(),
-			supply.cofre());
+			supply.cofre(), purchases, store);
 	}
 
 	private String note(CoinEconomyCalculator.Metrics metrics, CoinEconomyCalculator.Result result) {

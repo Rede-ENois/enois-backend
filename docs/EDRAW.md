@@ -20,10 +20,16 @@ pintados retornados — o navegador nunca baixa a matriz inteira de 8,3 milhões
 
 ### Energia
 
-- Cada conta começa com 1 pixel e recebe **1 pixel por hora**, acumulando até **50**.
+- Cada conta começa com 1 pixel e recebe **1 pixel por hora**, acumulando até **50**, inclusive
+  **offline**: a regeneração é calculada pelo relógio do servidor na próxima leitura/pintura.
 - Ao chegar a 50 a regeneração pausa; ao gastar, a contagem recomeça daquele instante.
 - `GET /edraw/energy` e `POST /edraw/paint` calculam e persistem a regeneração com o relógio do
   servidor. O frontend nunca informa saldo nem quantidade de pixels.
+- **Desfazer (5 min):** `POST /edraw/undo` desfaz a última pintura da conta feita nos últimos 5
+  minutos, restaura o estado anterior de cada pixel (cor/autor/horário) e devolve os pixels
+  gastos (comuns e Booster). Se outra pessoa alterou o pixel depois, responde `409
+  EDRAW_UNDO_CONFLICT` sem mexer em nada. A UI mostra o total `comuns + Booster`, aceita clique
+  duplo/toque duplo para pintar e mantém o botão de desfazer no modo normal e em tela cheia.
 
 ### API principal
 
@@ -41,6 +47,7 @@ pintados retornados — o navegador nunca baixa a matriz inteira de 8,3 milhões
 | GET | `/edraw/energy` | Energia horária e pixels extras de Booster (autenticado) |
 | GET | `/edraw/me/stats` | Estatísticas completas da própria conta |
 | POST | `/edraw/paint` | Pinta 1..64 pixels com `requestId` idempotente (autenticado) |
+| POST | `/edraw/undo` | Desfaz a última pintura nos últimos 5 min e devolve a energia (autenticado) |
 | POST | `/edraw/boosters` | Gera Pix de R$ 100 do Booster (2.500 pixels) |
 | GET | `/edraw/boosters/quote?pixels=` | Cotação proporcional em faíscas na cotação vigente |
 | POST | `/edraw/boosters/sparks` | Compra pixels proporcionais com faíscas da carteira |
@@ -63,10 +70,11 @@ conta da pessoa:
   `POST /webhooks/edraw/payments` exige `X-Edraw-Signature` (HMAC-SHA256 do corpo cru com
   `rede.edraw.webhook-secret`), valida valor/txid e usa `e2eId` único para impedir pagamento
   duplicado. Replay idempotente devolve `ALREADY_APPROVED` sem novo crédito.
-- **Chamado de suporte:** o comprador pode abrir um chamado da categoria `BOOSTER` com o
-  comprovante Pix (`POST /edraw/boosters/{id}/support`). O chamado guarda txid, valor, pixels e
-  comprovante; o time aprova em `POST /admin/support/{ticketId}/approve-booster` e o crédito
-  acontece uma única vez.
+- **Chamado de suporte:** o comprador anexa o **print do comprovante Pix** e abre um chamado da
+  categoria `BOOSTER` (`POST /edraw/boosters/{id}/support`); o anexo é obrigatório. O chamado
+  guarda txid, valor, pixels, print e observação opcional. Admins e moderadores recebem uma
+  notificação no app que abre o chamado direto no painel; o time aprova em
+  `POST /admin/support/{ticketId}/approve-booster` e o crédito acontece uma única vez.
 - **Faíscas:** compra proporcional na mesma cotação de reais (`R$ 100 = 2.500 pixels`), usando a
   cotação vigente da faísca (`CoinRateService`). O débito usa o ledger idempotente
   (`CoinService.purchase`) e o crédito de pixels entra na mesma transação. Ex.: na cotação

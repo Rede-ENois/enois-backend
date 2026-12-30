@@ -94,6 +94,36 @@ class ExternalJobsListingTests {
 	}
 
 	@Test
+	void listagemResumeDescricaoLongaMasDetalheMantemInteira() throws Exception {
+		String sufixo = Long.toString(System.nanoTime());
+		String id = "ext_resumo_" + sufixo;
+		String titulo = "VagaResumo" + sufixo;
+		String descricao = ("Descrição completa da vaga com muitos detalhes. ").repeat(20);
+		externalJobs.save(new ExternalJob(id, "Plataforma Teste", id + "-ext", titulo, "Empresa Resumo",
+			"Remoto", null, null, "https://exemplo.test/vaga/resumo-" + sufixo, Instant.now(), Instant.now(),
+			ExternalJob.FOUND, null, null, null, descricao, null, null, null, false));
+
+		MvcResult listado = mockMvc.perform(get("/jobs").param("source", "EXTERNAL").param("query", titulo)
+				.param("limit", "50"))
+			.andExpect(status().isOk()).andReturn();
+		JsonNode items = objectMapper.readTree(listado.getResponse().getContentAsString()).get("items");
+		JsonNode item = null;
+		for (int i = 0; i < items.size(); i++) {
+			if (id.equals(items.get(i).path("id").asString())) {
+				item = items.get(i);
+			}
+		}
+		assertThat(item).isNotNull();
+		String resumo = item.path("description").asString();
+		assertThat(resumo.length()).isLessThanOrEqualTo(JobController.LIMITE_DESCRICAO_LISTA + 1);
+		assertThat(resumo).endsWith("…");
+
+		MvcResult detalhe = mockMvc.perform(get("/jobs/{id}", id)).andExpect(status().isOk()).andReturn();
+		assertThat(objectMapper.readTree(detalhe.getResponse().getContentAsString()).path("description").asString())
+			.isEqualTo(descricao);
+	}
+
+	@Test
 	void searchFiltersExternalJobsByTitle() throws Exception {
 		externalJobs.save(new ExternalJob("ext_search_java", "BuscaExterna", "java-1", "Desenvolvedor Java Senior",
 			null, null, null, null, "https://exemplo.test/vaga/java", Instant.now(), Instant.now(),
