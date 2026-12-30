@@ -80,6 +80,18 @@ public enum TaskType {
 	}
 
 	/**
+	 * A tarefa grava arquivo no volume do nó? Esses tipos não vão para nó que reportou disco livre
+	 * zero (ou negativo) no último heartbeat; {@code null} continua elegível porque "não mediu" não
+	 * é "sem espaço".
+	 */
+	public boolean needsDisk() {
+		return switch (this) {
+			case EDGE_CACHE, EDGE_DELIVER, MEDIA_TRANSCODE, MEDIA_THUMBNAIL, OBJECT_PUT -> true;
+			case ASYNC_JOB, READ_QUERY, API_REQUEST, OBJECT_GET -> false;
+		};
+	}
+
+	/**
 	 * Os tipos que um conjunto de perfis permite, em ordem estável (a da declaração do enum). É a
 	 * lista que vai na config assinada do nó: mesma regra do predicado {@link #allowedFor(Set)},
 	 * para que a config não possa dizer uma coisa e o despacho fazer outra.

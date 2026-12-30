@@ -26,6 +26,7 @@ import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NetworkMode;
 import com.socialcoisa.rede.network.domain.NetworkRegions;
 import com.socialcoisa.rede.network.domain.NetworkTask;
+import com.socialcoisa.rede.network.domain.NodeLoadScorer;
 import com.socialcoisa.rede.network.domain.NodeProfile;
 import com.socialcoisa.rede.network.domain.TaskStatus;
 import com.socialcoisa.rede.network.domain.TaskType;
@@ -577,13 +578,15 @@ public class NetworkTaskService {
 	 * Escolhe o nó para a tarefa.
 	 *
 	 * <p>Filtro primeiro (vivo, fora da janela de remoção, perfil cobre o tipo, classe de dado pode
-	 * ir para este nó, tem vaga, não está saturado, não esgotou a memória declarada), depois ordenação
-	 * por saúde, origem, região e folga: nó degradado (lento ou errando recentemente) perde prioridade
-	 * para todos os saudáveis; entre os saudáveis, o nó da infraestrutura do Énóis ({@code NODE_LOCAL})
-	 * vem antes dos demais; dentro do mesmo grupo de origem, o nó da região do pedido vem antes de nós
-	 * de outras regiões; e dentro do mesmo grupo de região quem tem mais vaga proporcional recebe.
-	 * Empate é resolvido por jitter — sem ele, todos os nós empatados receberiam sempre na mesma ordem
-	 * e o primeiro da lista viraria gargalo.</p>
+	 * ir para este nó, tem vaga, não está saturado, não esgotou a memória declarada e, para tarefa
+	 * que grava disco, não reportou disco livre zero), depois ordenação por saúde, origem, região e
+	 * nota de carga: nó degradado (lento ou errando recentemente) perde prioridade para todos os
+	 * saudáveis; entre os saudáveis, o nó da infraestrutura do Énóis ({@code NODE_LOCAL}) vem antes
+	 * dos demais; dentro do mesmo grupo de origem, o nó da região do pedido vem antes de nós de
+	 * outras regiões; e dentro do mesmo grupo de região quem tem a maior nota de carga
+	 * ({@link NodeLoadScorer}) recebe — a nota combina vagas, CPU, memória, disco e saúde com pesos
+	 * do tipo de tarefa. Empate é resolvido por jitter — sem ele, todos os nós empatados receberiam
+	 * sempre na mesma ordem e o primeiro da lista viraria gargalo.</p>
 	 *
 	 * <p>A remoção temporária é filtro, não penalidade: um nó que falhou
 	 * {@link NetworkNode#FAILURE_STREAK_LIMIT} vezes seguidas fica fora da lista até a janela vencer.
@@ -617,10 +620,14 @@ public class NetworkTaskService {
 			.filter(node -> hasRoom(node, reserved))
 			.filter(node -> !node.saturated())
 			.filter(node -> !node.memoryExhausted())
+			// Disco cheio (medido como zero) só barra quem grava no volume; tarefa que só consome
+			// rede/CPU continua elegível no mesmo nó.
+			.filter(node -> !task.taskType().needsDisk() || !node.diskExhausted())
 			.sorted(Comparator.comparing(NetworkTaskService::degraded)
 				.thenComparing(NetworkTaskService::localPriority)
 				.thenComparing(Comparator.comparingInt(node -> regionPenalty(task.region(), node)))
-				.thenComparing(Comparator.<NetworkNode>comparingDouble(node -> slack(node, reserved)).reversed())
+				.thenComparing(Comparator
+					.<NetworkNode>comparingDouble(node -> NodeLoadScorer.score(task, node, reserved)).reversed())
 				.thenComparingDouble(node -> ThreadLocalRandom.current().nextDouble()))
 			.toList();
 		return eligible.stream().findFirst();
@@ -683,16 +690,6 @@ public class NetworkTaskService {
 			return 0;
 		}
 		return taskRegion.equalsIgnoreCase(node.region()) ? 0 : 1;
-	}
-
-	/**
-	 * Folga do nó: vagas livres sobre o limite, descontando o que esta rodada já entregou. Quem tem
-	 * mais folga recebe a próxima tarefa — e quem recebeu nesta rodada vai perdendo a preferência,
-	 * que é o que espalha a fila em vez de empilhar tudo no primeiro nó da ordem.
-	 */
-	private static double slack(NetworkNode node, Map<String, Integer> reserved) {
-		int free = node.concurrencyLimit() - node.runningTasks() - reserved.getOrDefault(node.id(), 0);
-		return (double) Math.max(0, free) / node.concurrencyLimit();
 	}
 
 	/**
