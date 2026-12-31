@@ -11,7 +11,7 @@ import java.util.Optional;
  */
 public enum Experiencia {
 
-	NA_MOSCA("na_mosca", 50_000, 1_000, 3_000L, 1_800_000L, 5, 0, 0),
+	NA_MOSCA("na_mosca", 50_000, 1_000, 3_000L, 86_400_000L, 5, 0, 0),
 	ECO("eco", 10_000, 600, 2_000L, 600_000L, 5, 2, 3);
 
 	private final String id;
