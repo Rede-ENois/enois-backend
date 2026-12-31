@@ -895,7 +895,7 @@ disk_make_room() {
     done
     [[ -n "$oldest" ]] || return 1
     used=$((used - $(stat -c %s "$oldest")))
-    rm -f "$oldest" "${oldest%.json}.version"
+    rm -f "$oldest" "${oldest%.json}.version" "${oldest%.json}.confirmed"
     DISK_EVICTED=$((DISK_EVICTED + 1))
   done
   return 0
@@ -959,7 +959,7 @@ exec_edge_cache() {
       # e responder "nada mudou" o deixaria servindo conteúdo velho para sempre.
       # Descartar o cache é barato — é cache — e recomeçar do zero é cursor 0, que o
       # Control Plane trata como carga normal (0 nunca é reset).
-      rm -f "$cursor_dir"/*/*.json "$cursor_dir"/*/*.version
+      rm -f "$cursor_dir"/*/*.json "$cursor_dir"/*/*.version "$cursor_dir"/*/*.confirmed
       cursor=0
       printf '0\n' > "$cursor_dir/cursor"
       printf '[executor] borda: feed podado — cache descartado, recomecando do zero\n' >&2
@@ -992,7 +992,8 @@ exec_edge_cache() {
       if [[ "$code" == 404 ]]; then
         # Remoção não vira linha no feed: o nó descobre revalidando. Manter o corpo
         # faria a borda servir o que a vitrine esconde.
-        rm -f "$cursor_dir/$kind/$safe_id.json" "$cursor_dir/$kind/$safe_id.version"
+        rm -f "$cursor_dir/$kind/$safe_id.json" "$cursor_dir/$kind/$safe_id.version" \
+          "$cursor_dir/$kind/$safe_id.confirmed"
         removed=$((removed + 1)); cursor=$seq
         printf '%s\n' "$cursor" > "$cursor_dir/cursor"
         continue
@@ -1033,6 +1034,8 @@ exec_edge_cache() {
       if curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
           "${auth[@]}" -d "{\"sourceVersion\":$version,\"contentHash\":\"$hash\"}" \
           "$CONTROL_PLANE/network/content/$kind/$safe_id/synced" >/dev/null; then
+        # Marca de confirmação: o gateway HTTP só serve o que o Control Plane confirmou.
+        printf '%s\n' "$version" > "$cursor_dir/$kind/$safe_id.confirmed"
         stored=$((stored + 1))
       else
         failed=$((failed + 1))
@@ -1118,7 +1121,7 @@ exec_edge_deliver() {
     # O agregado sumiu da origem: entregar é impossível e manter o corpo guardado
     # faria a borda servir o que a vitrine esconde. Veredicto negativo por remoção
     # alheia é verdade de capacidade, não falha do nó — o nó não é punido por ele.
-    rm -f "$entry_dir/$safe_id.json" "$entry_dir/$safe_id.version"
+    rm -f "$entry_dir/$safe_id.json" "$entry_dir/$safe_id.version" "$entry_dir/$safe_id.confirmed"
     verdict="{\"kind\":\"$kind\",\"contentId\":\"$content_id\",\"deliverable\":false,\"reason\":\"CONTENT_GONE\"}"
     result "$task_id" "$attempt" DONE "$verdict" ''
     return 0
@@ -1167,6 +1170,7 @@ exec_edge_deliver() {
     result "$task_id" "$attempt" DONE "$verdict" ''
     return 0
   fi
+  printf '%s\n' "$version" > "$entry_dir/$safe_id.confirmed"
   verdict="{\"kind\":\"$kind\",\"contentId\":\"$content_id\",\"version\":$version,\"contentHash\":\"$hash\",\"deliverable\":true,\"source\":\"$source\"}"
   result "$task_id" "$attempt" DONE "$verdict" ''
   printf '[executor] entrega %s/%s v%s verificada (%s)\n' "$kind" "$content_id" "$version" "$source"

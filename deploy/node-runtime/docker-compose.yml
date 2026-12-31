@@ -7,8 +7,10 @@
 #   - limites de CPU/memória — o nó não pode consumir mais do que declarou;
 #   - credenciais do nó (nodeId + API key) ficam num volume próprio, permissão 600.
 #
-# O nó NÃO expõe porta: o modelo é pull (GET /network/tasks/next). Um participante
-# atrás de NAT funciona — ninguém abre conexão para ele.
+# O nó de tarefas NÃO expõe porta: o modelo é pull (GET /network/tasks/next). Um
+# participante atrás de NAT funciona — ninguém abre conexão para ele. O gateway
+# HTTP opcional (serviço `gateway`, profile `gateway`) é outro processo, só lê o
+# cache público confirmado com TLS do nó, e só sobe com --enable-gateway + --start.
 services:
   node:
     # A imagem é construída LOCALMENTE pelo bootstrap a partir do código verificado
@@ -46,6 +48,45 @@ services:
     mem_limit: ${NODE_MEMORY_MB:-512m}
     cpus: ${NODE_CPU_LIMIT:-1.0}
     pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Gateway HTTP opcional (ADR-022): expõe só conteúdo público já confirmado no
+  # cache de borda, sobre TLS com o certificado do nó. Profile `gateway`: sem
+  # `--profile gateway` no `up` ele não sobe. Volume somente leitura, sem socket,
+  # sem porta além da mapeada explicitamente; bind padrão é loopback do host.
+  gateway:
+    image: enois-node-runtime:${NODE_RUNTIME_TAG:-qa}
+    container_name: enois-node-gateway
+    restart: unless-stopped
+    profiles:
+      - gateway
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec
+    environment:
+      NODE_HOME: /var/lib/enois-node
+      NODE_GATEWAY_BIND: 0.0.0.0
+      NODE_GATEWAY_PORT: 8443
+      NODE_GATEWAY_TLS_CERT: /var/lib/enois-node/node.crt
+      NODE_GATEWAY_TLS_KEY: /var/lib/enois-node/node.key
+    volumes:
+      - ${NODE_HOME:? rode o install.sh, que exporta NODE_HOME}:/var/lib/enois-node:ro
+      - ./node-gateway.py:/node-gateway.py:ro
+    ports:
+      - "${NODE_GATEWAY_BIND:-127.0.0.1}:${NODE_GATEWAY_PORT:-8443}:8443"
+    entrypoint: ["python3", "/node-gateway.py"]
+    mem_limit: ${NODE_GATEWAY_MEMORY_MB:-128m}
+    cpus: ${NODE_GATEWAY_CPU_LIMIT:-0.5}
+    pids_limit: 64
     logging:
       driver: json-file
       options:
