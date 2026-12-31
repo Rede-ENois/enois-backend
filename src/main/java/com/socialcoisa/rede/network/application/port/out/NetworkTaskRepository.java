@@ -162,6 +162,17 @@ public interface NetworkTaskRepository {
 	record QueueCount(TaskType taskType, TaskStatus status, long tasks) {
 	}
 
+	/**
+	 * Pendentes agrupadas por tipo e classe de dado: o insumo da capacidade efetiva. Tipo e classe
+	 * juntos porque um nó pode executar o tipo e não aceitar a classe (dado sensível só fica em nó
+	 * próprio), e a fila presa nessa combinação precisa aparecer como sem vaga.
+	 */
+	List<TypeClassCount> countPendingByTypeAndClass();
+
+	/** Uma célula da fila pendente: tipo, classe de dado e quantas tarefas esperam. */
+	record TypeClassCount(TaskType taskType, DataClass dataClass, long tasks) {
+	}
+
 	/** Tarefas terminais recentes, para o painel mostrar a DLQ e o histórico. */
 	List<NetworkTask> listRecent(int limit);
 }

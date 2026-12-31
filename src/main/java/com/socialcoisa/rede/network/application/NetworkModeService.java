@@ -2,6 +2,8 @@ package com.socialcoisa.rede.network.application;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,11 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
 import com.socialcoisa.rede.network.application.port.out.NetworkNodeRepository;
 import com.socialcoisa.rede.network.application.port.out.NetworkStateRepository;
 import com.socialcoisa.rede.network.application.port.out.NetworkTaskRepository;
+import com.socialcoisa.rede.network.domain.DataClass;
 import com.socialcoisa.rede.network.domain.NetworkHealth;
 import com.socialcoisa.rede.network.domain.NetworkMode;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NetworkRegions;
-import com.socialcoisa.rede.network.domain.TaskStatus;
+import com.socialcoisa.rede.network.domain.NodeProfile;
 import com.socialcoisa.rede.network.domain.TaskType;
 import com.socialcoisa.rede.shared.audit.AuditTrail;
 import com.socialcoisa.rede.shared.web.ApiException;
@@ -119,9 +122,10 @@ public class NetworkModeService {
 			// Modo de incidente humano: a automação não desfaz decisão.
 			return current;
 		}
-		long pending = tasks.countByStatus(TaskStatus.PENDING);
-		long capacity = availableCapacity(now, pendingByType());
-		double ratio = capacity == 0 ? (pending == 0 ? 0 : Double.MAX_VALUE) : (double) pending / capacity;
+		Capacity capacity = computeCapacity(now, pendingDemand());
+		long pending = capacity.pending();
+		long slots = capacity.effective();
+		double ratio = slots == 0 ? (pending == 0 ? 0 : Double.MAX_VALUE) : (double) pending / slots;
 		NetworkMode next = current;
 		if (current == NetworkMode.NORMAL && ratio >= enterRatio) {
 			next = NetworkMode.HIGH_LOAD;
@@ -138,11 +142,11 @@ public class NetworkModeService {
 			// Sem capacidade a razão é infinita, e formatar Double.MAX_VALUE com duas casas gera mais
 			// de 300 caracteres — a coluna reason é varchar(200) e a transição falharia exatamente no
 			// caso de rede sem vaga. O texto diz o que importa sem inventar número.
-			String reason = "fila=" + pending + " vagas=" + capacity + " razao="
-				+ (capacity == 0 ? "sem-vagas" : String.format("%.2f", ratio));
+			String reason = "fila=" + pending + " vagas=" + slots + " razao="
+				+ (slots == 0 ? "sem-vagas" : String.format("%.2f", ratio));
 			state.setMode(next, reason, now);
 			audit.record("system", "NETWORK_MODE_" + next.name(), "global",
-				"{\"pending\":" + pending + ",\"capacity\":" + capacity + "}");
+				"{\"pending\":" + pending + ",\"capacity\":" + slots + "}");
 			LOG.info("Modo da rede {} -> {} ({})", current, next, reason);
 		}
 		// O que a rede MEDE de si mesma e que a deixa degradada. DEGRADED não é um modo que a
@@ -200,34 +204,40 @@ public class NetworkModeService {
 	}
 
 	/**
-	 * Vagas livres somadas dos nós vivos. Nó saturado não conta vaga, nó no teto de memória
-	 * declarado também não, e nó fora do balanceamento também não: contar a vaga de quem não vai
-	 * receber a próxima tarefa faria a razão fila/vagas parecer folgada e a rede nunca entrar em
-	 * {@code HIGH_LOAD} justamente quando está com menos capacidade do que aparenta.
+	 * A capacidade que o modo usa e o painel mostra: vagas livres por classe de dado e a parcela
+	 * efetivamente utilizável pela fila pendente. A mesma conta alimenta {@link #evaluate()} e
+	 * {@code GET /admin/network/mode/capacity} — duas contas seriam duas respostas para a mesma
+	 * pergunta.
 	 */
-	private Map<TaskType, Long> pendingByType() {
-		List<NetworkTaskRepository.QueueCount> cells = tasks.countByQueueAndStatus();
+	@Transactional(readOnly = true)
+	public Capacity capacity() {
+		return computeCapacity(clock.instant(), pendingDemand());
+	}
+
+	/** Demanda pendente por (tipo, classe de dado), em ordem estável para o painel e os testes. */
+	private List<NetworkTaskRepository.TypeClassCount> pendingDemand() {
+		List<NetworkTaskRepository.TypeClassCount> cells = tasks.countPendingByTypeAndClass();
 		if (cells == null || cells.isEmpty()) {
-			return Map.of();
+			return List.of();
 		}
-		Map<TaskType, Long> byType = new HashMap<>();
-		for (NetworkTaskRepository.QueueCount cell : cells) {
-			if (cell.status() == TaskStatus.PENDING && cell.tasks() > 0) {
-				byType.merge(cell.taskType(), cell.tasks(), Long::sum);
-			}
-		}
-		return byType;
+		return cells.stream()
+			.filter(cell -> cell.tasks() > 0)
+			.sorted(Comparator.comparingInt((NetworkTaskRepository.TypeClassCount cell) -> cell.dataClass().ordinal())
+				.thenComparingInt(cell -> cell.taskType().ordinal()))
+			.toList();
 	}
 
 	/**
-	 * Capacidade que consegue atender a fila atual. Quando há tarefa pendente, só contam as vagas de
-	 * nós que aceitam algum tipo pendente (perfil + capacidade do executor + disco para quem grava);
-	 * e se algum tipo pendente não tem nenhum nó capaz com vaga, a capacidade é zero — a fila está
-	 * presa e a rede precisa entrar em {@code HIGH_LOAD} em vez de parecer folgada com vagas de um
-	 * perfil que não serve para nada naquela fila. Sem fila (ou sem quadro por tipo), conta todas as
-	 * vagas como antes.
+	 * Capacidade efetiva da rede agora.
+	 *
+	 * <p>Vagas livres somadas dos nós vivos (ACTIVE, SERVER) sem saturação, sem teto de memória, sem
+	 * quarentena e fora de região evacuada, descontando os claims ainda não reportados no heartbeat.
+	 * A classe de dado entra no filtro como entra no despacho ({@link NetworkNode#accepts}): dado que
+	 * não pode sair da infraestrutura autorizada só usa vaga de nó {@code NODE_LOCAL}. Com fila, um
+	 * tipo (tipo, classe) sem nenhum nó capaz com vaga zera a capacidade efetiva — a fila está presa
+	 * e o modo precisa entrar em {@code HIGH_LOAD}; sem fila, a efetiva é a soma de todas as vagas.</p>
 	 */
-	private long availableCapacity(Instant now, Map<TaskType, Long> pendingByType) {
+	private Capacity computeCapacity(Instant now, List<NetworkTaskRepository.TypeClassCount> demand) {
 		List<NetworkNode> candidates = nodes.findCandidates(now.minusSeconds(180), 200);
 		// Região evacuada não promete vaga: o nó dela está ACTIVE e manda heartbeat, mas não executa
 		// enquanto a região estiver fora. Contá-lo faria a razão fila/vagas parecer folgada justamente
@@ -235,6 +245,7 @@ public class NetworkModeService {
 		List<String> evacuated = regions.outOfService();
 		Map<String, Integer> unreported = unreportedClaims(candidates, now);
 		Map<String, Integer> freeByNode = new HashMap<>();
+		List<NetworkNode> healthy = new ArrayList<>();
 		for (NetworkNode node : candidates) {
 			if (node.saturated() || node.memoryExhausted() || node.quarantined(now)
 					|| NetworkRegions.outOfService(evacuated, node.region())) {
@@ -243,41 +254,66 @@ public class NetworkModeService {
 			int free = node.concurrencyLimit() - node.runningTasks() - unreported.getOrDefault(node.id(), 0);
 			if (free > 0) {
 				freeByNode.put(node.id(), free);
+				healthy.add(node);
 			}
 		}
-		if (pendingByType.isEmpty()) {
-			return freeByNode.values().stream().mapToLong(Integer::longValue).sum();
+		long freeSlots = freeByNode.values().stream().mapToLong(Integer::longValue).sum();
+		long pendingTotal = demand.stream().mapToLong(NetworkTaskRepository.TypeClassCount::tasks).sum();
+		List<PendingDemand> pendingDemand = demand.stream()
+			.map(cell -> new PendingDemand(cell.taskType(), cell.dataClass(), cell.tasks()))
+			.toList();
+		long effective;
+		if (demand.isEmpty()) {
+			effective = freeSlots;
 		}
-		for (Map.Entry<TaskType, Long> entry : pendingByType.entrySet()) {
-			if (entry.getValue() <= 0) {
-				continue;
-			}
-			boolean someNodeCanServe = candidates.stream()
-				.anyMatch(node -> canServe(node, entry.getKey())
-					&& freeByNode.getOrDefault(node.id(), 0) > 0);
-			if (!someNodeCanServe) {
-				return 0;
-			}
+		else {
+			boolean someDemandStranded = demand.stream()
+				.anyMatch(cell -> healthy.stream()
+					.noneMatch(node -> canServe(node, cell.taskType(), cell.dataClass())));
+			effective = someDemandStranded ? 0
+				: healthy.stream()
+					.filter(node -> demand.stream()
+						.anyMatch(cell -> canServe(node, cell.taskType(), cell.dataClass())))
+					.mapToLong(node -> freeByNode.get(node.id()))
+					.sum();
 		}
-		long total = 0;
-		for (NetworkNode node : candidates) {
-			int free = freeByNode.getOrDefault(node.id(), 0);
-			if (free <= 0) {
-				continue;
+		List<DataClassCapacity> byClass = new ArrayList<>();
+		for (DataClass dataClass : DataClass.values()) {
+			List<NetworkTaskRepository.TypeClassCount> classDemand = demand.stream()
+				.filter(cell -> cell.dataClass() == dataClass)
+				.toList();
+			long classPending = classDemand.stream().mapToLong(NetworkTaskRepository.TypeClassCount::tasks).sum();
+			List<NetworkNode> classNodes = healthy.stream()
+				.filter(node -> acceptsClass(node, dataClass))
+				.toList();
+			long classFree = classNodes.stream().mapToLong(node -> freeByNode.get(node.id())).sum();
+			long classEffective;
+			if (classDemand.isEmpty()) {
+				classEffective = classFree;
 			}
-			TaskType pendingType = pendingByType.keySet().stream()
-				.filter(type -> pendingByType.getOrDefault(type, 0L) > 0 && canServe(node, type))
-				.findFirst()
-				.orElse(null);
-			if (pendingType != null) {
-				total += free;
+			else {
+				boolean stranded = classDemand.stream()
+					.anyMatch(cell -> healthy.stream()
+						.noneMatch(node -> canServe(node, cell.taskType(), cell.dataClass())));
+				classEffective = stranded ? 0
+					: healthy.stream()
+						.filter(node -> classDemand.stream()
+							.anyMatch(cell -> canServe(node, cell.taskType(), cell.dataClass())))
+						.mapToLong(node -> freeByNode.get(node.id()))
+						.sum();
 			}
+			byClass.add(new DataClassCapacity(dataClass, classNodes.size(), classFree, classPending, classEffective));
 		}
-		return total;
+		return new Capacity(freeSlots, effective, pendingTotal, List.copyOf(byClass), pendingDemand);
 	}
 
-	private static boolean canServe(NetworkNode node, TaskType type) {
-		if (!type.allowedFor(node.profiles()) || !node.able(type.name())) {
+	private static boolean acceptsClass(NetworkNode node, DataClass dataClass) {
+		return node.canOperate()
+			&& (dataClass.mayLeaveAuthorizedInfra() || node.profiles().contains(NodeProfile.NODE_LOCAL));
+	}
+
+	private static boolean canServe(NetworkNode node, TaskType type, DataClass dataClass) {
+		if (dataClass == null || !node.accepts(type, dataClass) || !node.able(type.name())) {
 			return false;
 		}
 		return !type.needsDisk() || !node.diskExhausted();
@@ -309,5 +345,33 @@ public class NetworkModeService {
 			}
 		}
 		return reserved;
+	}
+
+	/**
+	 * Capacidade efetiva da rede, com o recorte que a decisão do modo usa.
+	 *
+	 * @param freeSlots vagas livres de todos os nós saudáveis, sem olhar a fila
+	 * @param effective vagas que conseguem atender a fila pendente agora; zero quando algum
+	 *                  par (tipo, classe) pendente não tem nó capaz com vaga
+	 * @param pending   total de tarefas pendentes
+	 * @param byDataClass recorte por classe: vagas aceitas pela classe, pendentes, efetivas e nós
+	 *                  saudáveis com vaga que aceitam a classe
+	 * @param demand    demanda pendente por (tipo, classe), em ordem estável
+	 */
+	public record Capacity(long freeSlots, long effective, long pending, List<DataClassCapacity> byDataClass,
+			List<PendingDemand> demand) {
+	}
+
+	/**
+	 * Capacidade de uma classe de dado. {@code effective} é {@code freeSlots} quando não há fila
+	 * daquela classe; com fila, só as vagas de nós que aceitam a classe e servem algum tipo
+	 * pendente dela, e zero se algum tipo pendente da classe ficou sem nó capaz.
+	 */
+	public record DataClassCapacity(DataClass dataClass, int capableNodes, long freeSlots, long pending,
+			long effective) {
+	}
+
+	/** Demanda pendente de um par tipo × classe de dado. */
+	public record PendingDemand(TaskType type, DataClass dataClass, long pending) {
 	}
 }
