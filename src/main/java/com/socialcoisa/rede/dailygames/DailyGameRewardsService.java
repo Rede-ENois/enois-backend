@@ -17,7 +17,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.socialcoisa.rede.coin.application.CoinRateService;
 import com.socialcoisa.rede.coin.application.CoinService;
+import com.socialcoisa.rede.coin.domain.CoinRate;
 import com.socialcoisa.rede.coin.domain.RewardEligibility;
 import com.socialcoisa.rede.notifications.application.NotificationService;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
@@ -41,36 +43,74 @@ public class DailyGameRewardsService {
 
 	private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 
-	// Prêmios FIXOS em faíscas (sem conversão pela cotação); teto de 1 faísca: jogo é
-	// diversão, não fonte de renda.
-	public static final long PRIZE_TOP1 = CoinService.FAIS(1L);
-	public static final long PRIZE_PODIUM = CoinService.FAIS(1L);
-	public static final long PRIZE_TOP10 = CoinService.FAIS(1L);
-	public static final long PRIZE_COMPLETION = CoinService.FAIS(1L);
+	/**
+	 * Prêmios em REAIS (centavos): R$ 5, R$ 3 e R$ 1 no pódio e R$ 0,50 para o resto que
+	 * completou. O valor em faíscas sai da cotação vigente, arredondado para a faísca inteira.
+	 * Quando a faísca passa de R$ 0,50, todos os prêmios em reais são multiplicados pela
+	 * diferença (cotação / R$ 0,50): a R$ 0,60/faísca o multiplicador é 1,2, então R$ 0,50
+	 * vira R$ 0,60, R$ 1 vira R$ 1,20 e R$ 5 viram R$ 6,00 — pagos em faíscas pela cotação.
+	 */
+	public static final long PRIZE_TOP1_BRL_CENTS = 500L;
+	public static final long PRIZE_SECOND_BRL_CENTS = 300L;
+	public static final long PRIZE_THIRD_BRL_CENTS = 100L;
+	public static final long PRIZE_PARTICIPATION_BRL_CENTS = 50L;
+	/** Teto da cotação usada no prêmio: R$ 0,50 por faísca (500.000 micro-reais). */
+	public static final long PRIZE_RATE_CAP_MICROS = 50L * CoinRate.MICROS_PER_CENT;
 
 	public record PrizeTier(String label, long amount) {
 	}
 
-	/** Faixa do placar (1º em diante) → faíscas. Quem não completou não entra na fila. */
-	public static long prizeFor(int rank) {
-		if (rank == 1) {
-			return PRIZE_TOP1;
-		}
-		if (rank <= 3) {
-			return PRIZE_PODIUM;
-		}
-		if (rank <= 10) {
-			return PRIZE_TOP10;
-		}
-		return PRIZE_COMPLETION;
+	/** Faixa do placar (1º em diante) → faíscas, pela cotação vigente. */
+	public long prizeFor(int rank) {
+		return prizeFor(rank, rates.currentBrlMicros());
 	}
 
-	public static List<PrizeTier> tiers() {
+	static long prizeFor(int rank, long rateMicros) {
+		return faiscasForBrlCents(brlCentsFor(rank), rateMicros);
+	}
+
+	/**
+	 * Prêmio em micro-reais depois do multiplicador: até R$ 0,50/faísca ele fica igual ao
+	 * valor-base; acima disso multiplica por {@code cotação / R$ 0,50} (ex.: 60/50 = 1,2).
+	 * Ex.: R$ 0,50 a R$ 0,60/faísca vira R$ 0,60; R$ 1 vira R$ 1,20; R$ 5 viram R$ 6,00.
+	 */
+	public static long prizeBrlMicrosAfterMultiplier(long brlCents, long rateMicros) {
+		long prizeMicros = brlCents * CoinRate.MICROS_PER_CENT;
+		long rate = Math.max(1L, rateMicros);
+		if (rate <= PRIZE_RATE_CAP_MICROS) {
+			return prizeMicros;
+		}
+		return (prizeMicros * rate + PRIZE_RATE_CAP_MICROS / 2) / PRIZE_RATE_CAP_MICROS;
+	}
+
+	/** Converte o prêmio (já com o multiplicador) para faíscas inteiras pela cotação vigente. */
+	public static long faiscasForBrlCents(long brlCents, long rateMicros) {
+		long rate = Math.max(1L, rateMicros);
+		long prizeMicros = prizeBrlMicrosAfterMultiplier(brlCents, rate);
+		long faiscas = Math.max(1L, (prizeMicros + rate / 2) / rate);
+		return CoinService.FAIS(faiscas);
+	}
+
+	public List<PrizeTier> tiers() {
+		long rateMicros = rates.currentBrlMicros();
 		return List.of(
-			new PrizeTier("1º lugar", PRIZE_TOP1),
-			new PrizeTier("2º ao 3º", PRIZE_PODIUM),
-			new PrizeTier("4º ao 10º", PRIZE_TOP10),
-			new PrizeTier("Demais que completaram", PRIZE_COMPLETION));
+			new PrizeTier("1º lugar", prizeFor(1, rateMicros)),
+			new PrizeTier("2º lugar", prizeFor(2, rateMicros)),
+			new PrizeTier("3º lugar", prizeFor(3, rateMicros)),
+			new PrizeTier("Demais que completaram", prizeFor(4, rateMicros)));
+	}
+
+	private static long brlCentsFor(int rank) {
+		if (rank == 1) {
+			return PRIZE_TOP1_BRL_CENTS;
+		}
+		if (rank == 2) {
+			return PRIZE_SECOND_BRL_CENTS;
+		}
+		if (rank == 3) {
+			return PRIZE_THIRD_BRL_CENTS;
+		}
+		return PRIZE_PARTICIPATION_BRL_CENTS;
 	}
 
 	private record Game(String key, String label, Function<LocalDate, List<String>> order) {
@@ -82,6 +122,7 @@ public class DailyGameRewardsService {
 	private static final long RETRY_BACKOFF_MS = 50;
 
 	private final CoinService coins;
+	private final CoinRateService rates;
 	private final NotificationService notifications;
 	private final UserProfileRepository profiles;
 	private final Clock clock;
@@ -90,10 +131,11 @@ public class DailyGameRewardsService {
 	private final List<Game> games;
 	private final DailyWordService words;
 
-	public DailyGameRewardsService(CoinService coins, NotificationService notifications, UserProfileRepository profiles,
-			Clock clock, PlatformTransactionManager transactionManager, DailyWordService word, DailyMazeService maze,
-			DailyBlocksService blocks) {
+	public DailyGameRewardsService(CoinService coins, CoinRateService rates, NotificationService notifications,
+			UserProfileRepository profiles, Clock clock, PlatformTransactionManager transactionManager,
+			DailyWordService word, DailyMazeService maze, DailyBlocksService blocks) {
 		this.coins = coins;
+		this.rates = rates;
 		this.notifications = notifications;
 		this.profiles = profiles;
 		this.clock = clock;
@@ -134,11 +176,12 @@ public class DailyGameRewardsService {
 	 * prize of an ineligible account goes to the next person instead of disappearing.
 	 */
 	public int settle(LocalDate day) {
+		long rateMicros = rates.currentBrlMicros();
 		int paid = 0;
 		for (Game game : games) {
 			List<String> ranked = eligible(game.order().apply(day), day);
 			for (int i = 0; i < ranked.size(); i++) {
-				if (grantWithRetry(game, day, ranked.get(i), i + 1)) {
+				if (grantWithRetry(game, day, ranked.get(i), i + 1, rateMicros)) {
 					paid++;
 				}
 			}
@@ -164,10 +207,11 @@ public class DailyGameRewardsService {
 		return ranked.stream().filter(allowed::contains).toList();
 	}
 
-	private boolean grantWithRetry(Game game, LocalDate day, String userId, int rank) {
+	private boolean grantWithRetry(Game game, LocalDate day, String userId, int rank, long rateMicros) {
 		for (int attempt = 1;; attempt++) {
 			try {
-				return Boolean.TRUE.equals(creditTransaction.execute(status -> grant(game, day, userId, rank)));
+				return Boolean.TRUE.equals(
+					creditTransaction.execute(status -> grant(game, day, userId, rank, rateMicros)));
 			}
 			catch (RuntimeException failure) {
 				if (!isTransient(failure) || attempt >= MAX_ATTEMPTS) {
@@ -194,12 +238,12 @@ public class DailyGameRewardsService {
 		}
 	}
 
-	private boolean grant(Game game, LocalDate day, String userId, int rank) {
+	private boolean grant(Game game, LocalDate day, String userId, int rank, long rateMicros) {
 		String ref = "jogos:" + game.key() + ":" + day + ":" + userId;
 		if (coins.hasReward(ref)) {
 			return false;
 		}
-		long amount = prizeFor(rank);
+		long amount = prizeFor(rank, rateMicros);
 		boolean doubled = "palavras".equals(game.key()) && words != null && words.doubleBonus(day, userId);
 		if (doubled) {
 			amount *= 2;
