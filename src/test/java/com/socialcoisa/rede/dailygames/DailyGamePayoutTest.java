@@ -67,6 +67,15 @@ class DailyGamePayoutTest {
         assertEquals(CoinService.FAIS(6), DailyGameRewardsService.faiscasForBrlCents(300, 600_000));
         assertEquals(CoinService.FAIS(2), DailyGameRewardsService.faiscasForBrlCents(100, 600_000));
         assertEquals(CoinService.FAIS(1), DailyGameRewardsService.faiscasForBrlCents(50, 600_000));
+        // Faísca a R$ 0,80: multiplicador 80/50 = 1,6 -> R$ 8,00 / 4,80 / 1,60 / 0,80 em 10/6/2/1 faíscas.
+        assertEquals(8_000_000L, DailyGameRewardsService.prizeBrlMicrosAfterMultiplier(500, 800_000));
+        assertEquals(4_800_000L, DailyGameRewardsService.prizeBrlMicrosAfterMultiplier(300, 800_000));
+        assertEquals(1_600_000L, DailyGameRewardsService.prizeBrlMicrosAfterMultiplier(100, 800_000));
+        assertEquals(800_000L, DailyGameRewardsService.prizeBrlMicrosAfterMultiplier(50, 800_000));
+        assertEquals(CoinService.FAIS(10), DailyGameRewardsService.faiscasForBrlCents(500, 800_000));
+        assertEquals(CoinService.FAIS(6), DailyGameRewardsService.faiscasForBrlCents(300, 800_000));
+        assertEquals(CoinService.FAIS(2), DailyGameRewardsService.faiscasForBrlCents(100, 800_000));
+        assertEquals(CoinService.FAIS(1), DailyGameRewardsService.faiscasForBrlCents(50, 800_000));
         // Faísca a R$ 1,00: multiplicador 2 -> R$ 10,00 / 6,00 / 2,00 / 1,00 em 10/6/2/1 faíscas.
         assertEquals(10_000_000L, DailyGameRewardsService.prizeBrlMicrosAfterMultiplier(500, 1_000_000));
         assertEquals(CoinService.FAIS(10), DailyGameRewardsService.faiscasForBrlCents(500, 1_000_000));
