@@ -17,7 +17,7 @@ package com.socialcoisa.rede.coin.economy.rbu;
 public record RbuParams(boolean enabled, long minDailyMf, long maxDailyMf, int runwayDays, int reservePct,
 		int maxChangePct) {
 
-	public static final RbuParams DEFAULTS = new RbuParams(true, 1_000L, 100_000_000L, 365, 10, 50);
+	public static final RbuParams DEFAULTS = new RbuParams(true, 5_000L, 100_000_000L, 180, 10, 50);
 
 	public RbuParams {
 		if (minDailyMf <= 0 || maxDailyMf < minDailyMf) {

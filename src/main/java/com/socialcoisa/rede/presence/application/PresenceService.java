@@ -2,6 +2,8 @@ package com.socialcoisa.rede.presence.application;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,12 +32,19 @@ public class PresenceService {
 	@Transactional
 	public PresenceStatus setStatus(String userId, PresenceStatus status) {
 		repository.setStatus(userId, status, clock.instant());
+		repository.markDay(userId, todayInSaoPaulo());
 		return status;
 	}
 
 	@Transactional
 	public void heartbeat(String userId) {
-		repository.touch(userId, clock.instant());
+		Instant now = clock.instant();
+		repository.touch(userId, now);
+		repository.markDay(userId, todayInSaoPaulo());
+	}
+
+	private LocalDate todayInSaoPaulo() {
+		return LocalDate.ofInstant(clock.instant(), com.socialcoisa.rede.coin.economy.PlatformClock.ZONE);
 	}
 
 	/** O modo invisível e sessões sem atividade recente nunca revelam atividade a terceiros. */

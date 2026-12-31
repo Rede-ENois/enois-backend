@@ -62,6 +62,13 @@ public class RpaStore {
 		return params;
 	}
 
+	public boolean paramsCustomized() {
+		ensureInitialSettings();
+		Integer count = jdbc.queryForObject("select count(*) from coin_rpa_settings where name = 'rpa_params' "
+			+ "and updated_by is not null", Integer.class);
+		return count != null && count > 0;
+	}
+
 	public Map<String, Object> settingsRow() {
 		ensureInitialSettings();
 		return jdbc.queryForMap("select name, value_json, updated_by, updated_at from coin_rpa_settings "

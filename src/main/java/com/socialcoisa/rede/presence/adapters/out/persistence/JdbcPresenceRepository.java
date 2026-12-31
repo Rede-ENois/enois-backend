@@ -36,6 +36,27 @@ class JdbcPresenceRepository implements PresenceRepository {
 	}
 
 	@Override
+	public void markDay(String userId, java.time.LocalDate day) {
+		jdbc.update("""
+			insert into user_presence_days (user_id, presence_day) values (?, ?)
+			on duplicate key update presence_day = values(presence_day)
+			""", userId, java.sql.Date.valueOf(day));
+	}
+
+	@Override
+	public java.util.Set<String> usersSeenOn(java.time.LocalDate day) {
+		return new java.util.HashSet<>(jdbc.queryForList(
+			"select user_id from user_presence_days where presence_day = ?", String.class, java.sql.Date.valueOf(day)));
+	}
+
+	@Override
+	public java.util.Set<String> usersSeenBetween(java.time.LocalDate fromInclusive, java.time.LocalDate toExclusive) {
+		return new java.util.HashSet<>(jdbc.queryForList(
+			"select distinct user_id from user_presence_days where presence_day >= ? and presence_day < ?",
+			String.class, java.sql.Date.valueOf(fromInclusive), java.sql.Date.valueOf(toExclusive)));
+	}
+
+	@Override
 	public void touch(String userId, Instant seenAt) {
 		// Atualiza só o horário: um heartbeat concorrente não pode desfazer a escolha da pessoa.
 		jdbc.update("""

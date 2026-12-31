@@ -30,7 +30,10 @@ public class RbuEligibilityPolicy {
 	}
 
 	/** Um perfil e a sanção ativa dele (se houver). */
-	public record AccountSnapshot(UserProfile profile, UserSanction activeSanction) {
+	public record AccountSnapshot(UserProfile profile, UserSanction activeSanction, boolean activeOnDay) {
+		public AccountSnapshot(UserProfile profile, UserSanction activeSanction) {
+			this(profile, activeSanction, true);
+		}
 	}
 
 	/** O veredito desta conta para o dia {@code day} (data de São Paulo). */
@@ -62,6 +65,9 @@ public class RbuEligibilityPolicy {
 		}
 		if (createdOn.plusDays(minimumAccountAgeDays).isAfter(day)) {
 			return RbuEligibility.ACCOUNT_TOO_NEW;
+		}
+		if (!account.activeOnDay()) {
+			return RbuEligibility.INACTIVE;
 		}
 		return RbuEligibility.ELIGIBLE;
 	}

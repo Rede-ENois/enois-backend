@@ -371,13 +371,25 @@ class RpaFlowTests {
 		var session = new TestAuthHelper(mockMvc, objectMapper).authenticate("rpa_admin_" + UUID.randomUUID()
 			.toString().substring(0, 8));
 		jdbc.update("update users set is_admin = true where id = ?", session.userId());
+		marcarPresenca(session.userId());
 		return session;
 	}
 
 	/** Uma conta nova (não admin). */
 	private TestAuthHelper.AuthSession pessoa() throws Exception {
-		return new TestAuthHelper(mockMvc, objectMapper).authenticate("rpa_" + UUID.randomUUID().toString()
+		var session = new TestAuthHelper(mockMvc, objectMapper).authenticate("rpa_" + UUID.randomUUID().toString()
 			.substring(0, 12));
+		marcarPresenca(session.userId());
+		return session;
+	}
+
+	private void marcarPresenca(String userId) {
+		java.time.LocalDate hoje = java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo"));
+		for (int d = 0; d <= 8; d++) {
+			jdbc.update("insert into user_presence_days (user_id, presence_day) values (?, ?) "
+				+ "on duplicate key update presence_day = values(presence_day)",
+				userId, java.sql.Date.valueOf(hoje.minusDays(d)));
+		}
 	}
 
 	private Map<String, Object> calcular(TestAuthHelper.AuthSession admin) throws Exception {
