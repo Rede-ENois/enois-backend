@@ -246,7 +246,8 @@ class ExperienciasController {
 			}
 			return effectiveMs + ECO_MIN_TIME_TOLERANCE_MS >= ecoMinimumMs(levels);
 		}
-		long cap = 500L + (effectiveMs * 1_200L) / 1_000L;
+		long ratePerSecond = jogo == Experiencia.EMPILHA ? 600L : 1_200L;
+		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
 		return score <= Math.min(jogo.maxScore(), cap);
 	}
 
