@@ -6,8 +6,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -91,6 +93,12 @@ class ExperienciasController {
 	}
 
 	record RankingView(String game, List<RankingEntryView> entries) {
+	}
+
+	record PerfilJogoView(String id, int bestScore, int rank) {
+	}
+
+	record PerfilView(int streakDays, int longestStreak, boolean playedToday, List<PerfilJogoView> games) {
 	}
 
 	private record RunRow(String userId, String game, String status, Instant startedAt, Integer score, Long durationMs,
@@ -269,6 +277,52 @@ class ExperienciasController {
 			total += (level == 1 ? 450L : 650L) + pads * interval + 160L;
 		}
 		return total;
+	}
+
+	/**
+	 * Sequência diária: dias consecutivos com pelo menos uma rodada validada (Na Mosca ou Eco),
+	 * considerando o fuso America/Sao_Paulo. Quem jogou ontem mantém a sequência viva até o fim de
+	 * hoje; o recorde de cada jogo vem junto com a posição no ranking.
+	 */
+	@GetMapping("/perfil")
+	PerfilView perfil(@RequestHeader(value = "X-Session-Token", required = false) String token) {
+		String userId = currentUserResolver.resolve(token).id().value();
+		Instant since = clock.instant().minus(Duration.ofDays(400));
+		List<Instant> instants = jdbc.query("""
+			select submitted_at from experiencia_runs
+			where user_id = ? and status = 'SUBMITTED' and submitted_at >= ?
+			""", (rs, rowNum) -> rs.getTimestamp("submitted_at").toInstant(), userId, Timestamp.from(since));
+		LocalDate today = LocalDate.now(clock.withZone(ZONE));
+		TreeSet<LocalDate> days = new TreeSet<>();
+		for (Instant instant : instants) {
+			if (instant != null) {
+				days.add(instant.atZone(ZONE).toLocalDate());
+			}
+		}
+		boolean playedToday = days.contains(today);
+		int streak = 0;
+		LocalDate cursor = playedToday ? today : today.minusDays(1);
+		while (days.contains(cursor)) {
+			streak++;
+			cursor = cursor.minusDays(1);
+		}
+		int longest = 0;
+		int run = 0;
+		LocalDate previous = null;
+		for (LocalDate day : days) {
+			run = previous != null && day.equals(previous.plusDays(1)) ? run + 1 : 1;
+			longest = Math.max(longest, run);
+			previous = day;
+		}
+		List<PerfilJogoView> games = new ArrayList<>();
+		for (Experiencia jogo : Experiencia.values()) {
+			List<Integer> best = jdbc.query(
+				"select best_score from experiencia_scores where user_id = ? and game = ?",
+				(rs, rowNum) -> rs.getInt(1), userId, jogo.id());
+			int bestScore = best.isEmpty() ? 0 : best.get(0);
+			games.add(new PerfilJogoView(jogo.id(), bestScore, bestScore > 0 ? rankOf(jogo.id(), userId) : 0));
+		}
+		return new PerfilView(streak, longest, playedToday, games);
 	}
 
 	@GetMapping("/ranking")

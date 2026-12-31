@@ -9,8 +9,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -402,5 +404,57 @@ class ExperienciasTests {
 				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1500, 10_000L, 0, newbieRun)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("INELIGIBLE"));
+	}
+	private void registrarDia(String userId, String game, LocalDate day, int score) {
+		Instant at = day.atTime(12, 0).atZone(ZoneId.of("America/Sao_Paulo")).toInstant();
+		jdbc.update("""
+			insert into experiencia_runs (id, user_id, game, seed, started_at, submitted_at, status, score,
+				duration_ms, mistakes, lost_mf)
+			values (?, ?, ?, 1, ?, ?, 'SUBMITTED', ?, 10000, 0, 0)
+			""", UUID.randomUUID().toString(), userId, game, Timestamp.from(at.minusSeconds(30)),
+			Timestamp.from(at), score);
+	}
+
+	@Test
+	void perfilExigeSessaoECalculaSequenciaDiaria() throws Exception {
+		mockMvc.perform(get("/experiencias/perfil")).andExpect(status().isUnauthorized());
+		var session = auth.authenticate("exp_streak");
+		LocalDate today = LocalDate.now(ZoneId.of("America/Sao_Paulo"));
+
+		mockMvc.perform(get("/experiencias/perfil").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.streakDays").value(0))
+			.andExpect(jsonPath("$.longestStreak").value(0))
+			.andExpect(jsonPath("$.playedToday").value(false))
+			.andExpect(jsonPath("$.games[0].id").value("na_mosca"))
+			.andExpect(jsonPath("$.games[0].bestScore").value(0))
+			.andExpect(jsonPath("$.games[0].rank").value(0))
+			.andExpect(jsonPath("$.games[1].id").value("eco"));
+
+		registrarDia(session.userId(), "na_mosca", today.minusDays(1), 1200);
+		registrarDia(session.userId(), "eco", today.minusDays(2), 600);
+		mockMvc.perform(get("/experiencias/perfil").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.streakDays").value(2))
+			.andExpect(jsonPath("$.longestStreak").value(2))
+			.andExpect(jsonPath("$.playedToday").value(false));
+
+		registrarDia(session.userId(), "na_mosca", today, 1400);
+		jdbc.update("""
+			insert into experiencia_scores (user_id, game, best_score, achieved_at, updated_at)
+			values (?, 'na_mosca', 1400, ?, ?)
+			""", session.userId(), Timestamp.from(Instant.now()), Timestamp.from(Instant.now()));
+		var other = auth.authenticate("exp_streak_other");
+		jdbc.update("""
+			insert into experiencia_scores (user_id, game, best_score, achieved_at, updated_at)
+			values (?, 'na_mosca', 2000, ?, ?)
+			""", other.userId(), Timestamp.from(Instant.now()), Timestamp.from(Instant.now()));
+		mockMvc.perform(get("/experiencias/perfil").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.streakDays").value(3))
+			.andExpect(jsonPath("$.longestStreak").value(3))
+			.andExpect(jsonPath("$.playedToday").value(true))
+			.andExpect(jsonPath("$.games[0].bestScore").value(1400))
+			.andExpect(jsonPath("$.games[0].rank").value(2));
 	}
 }
