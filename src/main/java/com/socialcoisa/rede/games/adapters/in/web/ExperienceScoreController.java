@@ -56,8 +56,9 @@ class ExperienceScoreController {
 		}
 		jdbc.update("""
 			insert into experience_scores (user_id, game, best_score, updated_at) values (?, ?, ?, ?)
-			on duplicate key update best_score = greatest(best_score, values(best_score)),
-				updated_at = case when values(best_score) > best_score then values(updated_at) else updated_at end
+			on duplicate key update
+				updated_at = case when values(best_score) > best_score then values(updated_at) else updated_at end,
+				best_score = greatest(best_score, values(best_score))
 			""", userId, request.game(), request.score(), Timestamp.from(Instant.now()));
 		Integer best = jdbc.queryForObject(
 			"select best_score from experience_scores where user_id = ? and game = ?",
