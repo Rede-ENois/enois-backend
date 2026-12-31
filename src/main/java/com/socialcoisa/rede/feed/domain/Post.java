@@ -200,6 +200,18 @@ public class Post {
 			.markAcceptedAnswer(acceptedCommentId, resolvedAt);
 	}
 
+	/**
+	 * Correção de assunto pela moderação: preserva autoria, texto, tipo, mídias e datas; só o
+	 * assunto muda. A validação do valor e da permissão fica no serviço de moderação.
+	 */
+	public Post withModeratedTopic(String newTopic) {
+		Post updated = new Post(id, authorId, type, content, pageHtml, tags, mediaIds, communityId,
+			newTopic, channelId, createdAt, visibility, counters, status, deletedAt, editedAt, expiresAt,
+			authorIdentity, mediaSpoiler);
+		return updated.markRepostOf(repostOf, repostOfAuthor, repostWithOpinion)
+			.markAcceptedAnswer(acceptedCommentId, resolvedAt);
+	}
+
 	public boolean isActive() {
 		return status == PostStatus.ACTIVE;
 	}
