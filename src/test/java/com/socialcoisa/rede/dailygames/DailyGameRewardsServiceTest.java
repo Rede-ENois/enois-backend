@@ -27,7 +27,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import com.socialcoisa.rede.coin.application.CoinRateService;
 import com.socialcoisa.rede.coin.application.CoinService;
+import com.socialcoisa.rede.coin.domain.CoinRate;
 import com.socialcoisa.rede.notifications.application.NotificationService;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.domain.UserProfile;
@@ -41,6 +43,7 @@ class DailyGameRewardsServiceTest {
 	private static final Instant DAY_START = Instant.parse("2026-10-16T03:00:00Z");
 
 	private final CoinService coins = mock(CoinService.class);
+	private final CoinRateService rates = mock(CoinRateService.class);
 	private final DailyWordService word = mock(DailyWordService.class);
 	private final DailyMazeService maze = mock(DailyMazeService.class);
 	private final DailyBlocksService blocks = mock(DailyBlocksService.class);
@@ -51,7 +54,8 @@ class DailyGameRewardsServiceTest {
 	void setUp() {
 		when(maze.payoutOrder(DAY)).thenReturn(List.of());
 		when(blocks.payoutOrder(DAY)).thenReturn(List.of());
-		rewards = new DailyGameRewardsService(coins, mock(NotificationService.class), profiles,
+		when(rates.currentBrlMicros()).thenReturn(CoinRate.INITIAL_BRL_MICROS);
+		rewards = new DailyGameRewardsService(coins, rates, mock(NotificationService.class), profiles,
 			Clock.fixed(Instant.parse("2026-10-20T12:00:00Z"), ZoneOffset.UTC), mock(PlatformTransactionManager.class),
 			word, maze, blocks);
 	}
@@ -82,6 +86,21 @@ class DailyGameRewardsServiceTest {
 	}
 
 	@Test
+	void tiersFollowTheNewRewardTableAtCurrentRate() {
+		when(rates.currentBrlMicros()).thenReturn(CoinRate.INITIAL_BRL_MICROS);
+		assertThat(rewards.tiers()).containsExactly(
+			new DailyGameRewardsService.PrizeTier("1º lugar", CoinService.FAIS(500)),
+			new DailyGameRewardsService.PrizeTier("2º lugar", CoinService.FAIS(300)),
+			new DailyGameRewardsService.PrizeTier("3º lugar", CoinService.FAIS(100)),
+			new DailyGameRewardsService.PrizeTier("Demais que completaram", CoinService.FAIS(50)));
+
+		// Acima de R$ 0,50/faísca o prêmio multiplica pela diferença e para no piso de 10/6/2/1.
+		when(rates.currentBrlMicros()).thenReturn(1_000_000L);
+		assertThat(rewards.tiers().stream().map(DailyGameRewardsService.PrizeTier::amount))
+			.containsExactly(CoinService.FAIS(10), CoinService.FAIS(6), CoinService.FAIS(2), CoinService.FAIS(1));
+	}
+
+	@Test
 	void aBusyLedgerIsRetriedAndAFailingAccountDoesNotBlockTheOthers() {
 		when(word.payoutOrder(DAY)).thenReturn(List.of("retried", "stuck", "after"));
 		profiles(Map.of("retried", established("retried"), "stuck", established("stuck"), "after", established("after")));
@@ -91,11 +110,13 @@ class DailyGameRewardsServiceTest {
 
 		assertThat(rewards.settle(DAY)).isEqualTo(2);
 
-		verify(coins, times(DailyGameRewardsService.MAX_ATTEMPTS)).reward(eq("retried"), eq(DailyGameRewardsService.PRIZE_TOP1),
+		long firstPrize = rewards.prizeFor(1);
+		long thirdPrize = rewards.prizeFor(3);
+		verify(coins, times(DailyGameRewardsService.MAX_ATTEMPTS)).reward(eq("retried"), eq(firstPrize),
 			eq(ref("retried")), anyString());
 		verify(coins, times(DailyGameRewardsService.MAX_ATTEMPTS)).reward(eq("stuck"), anyLong(), eq(ref("stuck")),
 			anyString());
-		verify(coins).reward(eq("after"), eq(DailyGameRewardsService.PRIZE_PODIUM), eq(ref("after")), anyString());
+		verify(coins).reward(eq("after"), eq(thirdPrize), eq(ref("after")), anyString());
 	}
 
 	@Test
@@ -120,10 +141,12 @@ class DailyGameRewardsServiceTest {
 
 		assertThat(rewards.settle(DAY)).isEqualTo(2);
 
+		long firstPrize = rewards.prizeFor(1);
+		long secondPrize = rewards.prizeFor(2);
 		verify(coins, never()).reward(eq("fresh"), anyLong(), anyString(), anyString());
 		verify(coins, never()).reward(eq("unverified"), anyLong(), anyString(), anyString());
 		verify(coins, never()).reward(eq("unknown"), anyLong(), anyString(), anyString());
-		verify(coins).reward(eq("edge"), eq(DailyGameRewardsService.PRIZE_TOP1), eq(ref("edge")), startsWith("Jogo diário"));
-		verify(coins).reward(eq("veteran"), eq(DailyGameRewardsService.PRIZE_PODIUM), eq(ref("veteran")), anyString());
+		verify(coins).reward(eq("edge"), eq(firstPrize), eq(ref("edge")), startsWith("Jogo diário"));
+		verify(coins).reward(eq("veteran"), eq(secondPrize), eq(ref("veteran")), anyString());
 	}
 }

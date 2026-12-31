@@ -13,6 +13,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+
+import com.socialcoisa.rede.coin.application.CoinService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -41,13 +43,23 @@ class DailyGamePayoutTest {
     }
 
     @Test void prizeTiersFollowTheAgreedBands() {
-        // Prêmio fixo de 1 faísca em todas as faixas: jogo é diversão, não fonte de renda.
-        assertEquals(1_000L, DailyGameRewardsService.prizeFor(1));
-        assertEquals(1_000L, DailyGameRewardsService.prizeFor(2));
-        assertEquals(1_000L, DailyGameRewardsService.prizeFor(3));
-        assertEquals(1_000L, DailyGameRewardsService.prizeFor(4));
-        assertEquals(1_000L, DailyGameRewardsService.prizeFor(10));
-        assertEquals(1_000L, DailyGameRewardsService.prizeFor(11));
+        // R$ 5, R$ 3, R$ 1 e R$ 0,50 convertidos pela cotação (1 faísca = R$ 0,01).
+        assertEquals(CoinService.FAIS(500), DailyGameRewardsService.faiscasForBrlCents(500, 10_000));
+        assertEquals(CoinService.FAIS(300), DailyGameRewardsService.faiscasForBrlCents(300, 10_000));
+        assertEquals(CoinService.FAIS(100), DailyGameRewardsService.faiscasForBrlCents(100, 10_000));
+        assertEquals(CoinService.FAIS(50), DailyGameRewardsService.faiscasForBrlCents(50, 10_000));
+        // A R$ 0,02 por faísca, o prêmio em faíscas cai pela metade.
+        assertEquals(CoinService.FAIS(250), DailyGameRewardsService.faiscasForBrlCents(500, 20_000));
+        assertEquals(CoinService.FAIS(150), DailyGameRewardsService.faiscasForBrlCents(300, 20_000));
+        assertEquals(CoinService.FAIS(50), DailyGameRewardsService.faiscasForBrlCents(100, 20_000));
+        assertEquals(CoinService.FAIS(25), DailyGameRewardsService.faiscasForBrlCents(50, 20_000));
+        // A partir de R$ 0,50 por faísca o piso é R$ 0,50; acima disso multiplica pela diferença.
+        for (long rate : new long[] { 500_000, 1_000_000 }) {
+            assertEquals(CoinService.FAIS(10), DailyGameRewardsService.faiscasForBrlCents(500, rate));
+            assertEquals(CoinService.FAIS(6), DailyGameRewardsService.faiscasForBrlCents(300, rate));
+            assertEquals(CoinService.FAIS(2), DailyGameRewardsService.faiscasForBrlCents(100, rate));
+            assertEquals(CoinService.FAIS(1), DailyGameRewardsService.faiscasForBrlCents(50, rate));
+        }
     }
 
     @Test void wordPayoutRanksByAttemptsAndExcludesThoseWhoMissed() {

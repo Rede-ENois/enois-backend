@@ -9,9 +9,9 @@ import com.socialcoisa.rede.dailygames.DailyGameRewardsService;
 
 /**
  * Recompensa passiva e emissão automática têm valor FIXO em faíscas: a cotação não infla nem
- * encolhe presença, sequência, jogo, resposta ou bônus de microprojeto. A conversão
- * ({@link CoinService#scaleReward(long, long)}) existe só para preço definido em reais e é
- * testada aqui como ferramenta, não como caminho da emissão.
+ * encolhe presença, sequência, resposta ou bônus de microprojeto. Prêmio de jogo diário é
+ * definido em reais (R$ 5/3/1/0,50) e convertido pela cotação com teto de R$ 0,50 por faísca.
+ * A conversão ({@link CoinService#scaleReward(long, long)}) continua como ferramenta de preço.
  */
 class CoinRewardScalingTests {
 
@@ -19,13 +19,29 @@ class CoinRewardScalingTests {
 	void recompensasPassivasTemValorFixoEmFaiscas() {
 		assertThat(CoinService.DAILY_PRESENCE).isEqualTo(CoinService.FAIS(3));
 		assertThat(CoinService.STREAK_BONUS).isEqualTo(CoinService.FAIS(3));
-		// Jogo: 1 faísca por posição, sem bônus maior no topo.
-		assertThat(DailyGameRewardsService.PRIZE_TOP1).isEqualTo(CoinService.FAIS(1));
-		assertThat(DailyGameRewardsService.prizeFor(1)).isEqualTo(CoinService.FAIS(1));
-		assertThat(DailyGameRewardsService.prizeFor(2)).isEqualTo(CoinService.FAIS(1));
-		assertThat(DailyGameRewardsService.prizeFor(3)).isEqualTo(CoinService.FAIS(1));
-		assertThat(DailyGameRewardsService.prizeFor(10)).isEqualTo(CoinService.FAIS(1));
-		assertThat(DailyGameRewardsService.prizeFor(500)).isEqualTo(CoinService.FAIS(1));
+	}
+
+	@Test
+	void premioDosJogosDiariosEPagoEmReaisPelaCotacao() {
+		long initial = CoinRate.INITIAL_BRL_MICROS;
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_TOP1_BRL_CENTS, initial))
+			.isEqualTo(CoinService.FAIS(500));
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_SECOND_BRL_CENTS, initial))
+			.isEqualTo(CoinService.FAIS(300));
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_THIRD_BRL_CENTS, initial))
+			.isEqualTo(CoinService.FAIS(100));
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(
+			DailyGameRewardsService.PRIZE_PARTICIPATION_BRL_CENTS, initial)).isEqualTo(CoinService.FAIS(50));
+		// Acima de R$ 0,50/faísca o teto mantém o piso e multiplica pela diferença.
+		long doubleCap = 2 * DailyGameRewardsService.PRIZE_RATE_CAP_MICROS;
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_TOP1_BRL_CENTS, doubleCap))
+			.isEqualTo(CoinService.FAIS(10));
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_SECOND_BRL_CENTS, doubleCap))
+			.isEqualTo(CoinService.FAIS(6));
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_THIRD_BRL_CENTS, doubleCap))
+			.isEqualTo(CoinService.FAIS(2));
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(
+			DailyGameRewardsService.PRIZE_PARTICIPATION_BRL_CENTS, doubleCap)).isEqualTo(CoinService.FAIS(1));
 	}
 
 	@Test
