@@ -32,7 +32,10 @@ class CoinRewardScalingTests {
 			.isEqualTo(CoinService.FAIS(100));
 		assertThat(DailyGameRewardsService.faiscasForBrlCents(
 			DailyGameRewardsService.PRIZE_PARTICIPATION_BRL_CENTS, initial)).isEqualTo(CoinService.FAIS(50));
-		// Acima de R$ 0,50/faísca o teto mantém o piso e multiplica pela diferença.
+		// Acima de R$ 0,50/faísca os prêmios em reais são multiplicados por cotação/50 centavos:
+		// a R$ 0,60/faísca (multiplicador 1,2), R$ 5 viram R$ 6,00, pagos em 10 faíscas.
+		assertThat(DailyGameRewardsService.prizeBrlMicrosAfterMultiplier(500, 600_000)).isEqualTo(6_000_000L);
+		assertThat(DailyGameRewardsService.faiscasForBrlCents(500, 600_000)).isEqualTo(CoinService.FAIS(10));
 		long doubleCap = 2 * DailyGameRewardsService.PRIZE_RATE_CAP_MICROS;
 		assertThat(DailyGameRewardsService.faiscasForBrlCents(DailyGameRewardsService.PRIZE_TOP1_BRL_CENTS, doubleCap))
 			.isEqualTo(CoinService.FAIS(10));

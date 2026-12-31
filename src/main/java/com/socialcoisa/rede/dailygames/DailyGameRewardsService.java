@@ -46,8 +46,9 @@ public class DailyGameRewardsService {
 	/**
 	 * Prêmios em REAIS (centavos): R$ 5, R$ 3 e R$ 1 no pódio e R$ 0,50 para o resto que
 	 * completou. O valor em faíscas sai da cotação vigente, arredondado para a faísca inteira.
-	 * Acima de R$ 0,50 por faísca, a cotação usada para no teto: o prêmio em faíscas é
-	 * multiplicado pela diferença (cotação / R$ 0,50) para não encolher abaixo do piso do dia.
+	 * Quando a faísca passa de R$ 0,50, todos os prêmios em reais são multiplicados pela
+	 * diferença (cotação / R$ 0,50): a R$ 0,60/faísca o multiplicador é 1,2, então R$ 0,50
+	 * vira R$ 0,60, R$ 1 vira R$ 1,20 e R$ 5 viram R$ 6,00 — pagos em faíscas pela cotação.
 	 */
 	public static final long PRIZE_TOP1_BRL_CENTS = 500L;
 	public static final long PRIZE_SECOND_BRL_CENTS = 300L;
@@ -69,14 +70,24 @@ public class DailyGameRewardsService {
 	}
 
 	/**
-	 * Converte o prêmio em centavos de real para faíscas inteiras. A cotação acima de R$ 0,50
-	 * é limitada ao teto e o resultado vira {@code base * (cotação / R$ 0,50)} — equivalente a
-	 * multiplicar o prêmio pela diferença entre o valor da faísca e os 50 centavos.
+	 * Prêmio em micro-reais depois do multiplicador: até R$ 0,50/faísca ele fica igual ao
+	 * valor-base; acima disso multiplica por {@code cotação / R$ 0,50} (ex.: 60/50 = 1,2).
+	 * Ex.: R$ 0,50 a R$ 0,60/faísca vira R$ 0,60; R$ 1 vira R$ 1,20; R$ 5 viram R$ 6,00.
 	 */
-	public static long faiscasForBrlCents(long brlCents, long rateMicros) {
-		long effectiveRate = Math.min(Math.max(1L, rateMicros), PRIZE_RATE_CAP_MICROS);
+	public static long prizeBrlMicrosAfterMultiplier(long brlCents, long rateMicros) {
 		long prizeMicros = brlCents * CoinRate.MICROS_PER_CENT;
-		long faiscas = Math.max(1L, (prizeMicros + effectiveRate / 2) / effectiveRate);
+		long rate = Math.max(1L, rateMicros);
+		if (rate <= PRIZE_RATE_CAP_MICROS) {
+			return prizeMicros;
+		}
+		return (prizeMicros * rate + PRIZE_RATE_CAP_MICROS / 2) / PRIZE_RATE_CAP_MICROS;
+	}
+
+	/** Converte o prêmio (já com o multiplicador) para faíscas inteiras pela cotação vigente. */
+	public static long faiscasForBrlCents(long brlCents, long rateMicros) {
+		long rate = Math.max(1L, rateMicros);
+		long prizeMicros = prizeBrlMicrosAfterMultiplier(brlCents, rate);
+		long faiscas = Math.max(1L, (prizeMicros + rate / 2) / rate);
 		return CoinService.FAIS(faiscas);
 	}
 
