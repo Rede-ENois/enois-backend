@@ -822,6 +822,37 @@ public class CoinService {
 	}
 
 	/**
+	 * Devolve faíscas da conta ao cofre (perda em brincadeira): débito na conta + crédito espelho
+	 * no cofre, na mesma transação. Nunca deixa o saldo negativo — se a pessoa tem menos que o
+	 * pedido, sai o que existe. Quem chama garante a idempotência pela referência.
+	 */
+	@Transactional
+	public long loseToTreasury(String accountId, long amount, String ref, String message) {
+		if (amount <= 0) {
+			return 0L;
+		}
+		ensureAccount(accountId);
+		ensureTreasury();
+		CoinAccount locked = ledger.lockAccount(accountId)
+			.orElseThrow(() -> new ApiException(500, "COIN_ACCOUNT_MISSING", "Conta da moeda nao encontrada."));
+		long actual = Math.min(locked.balance(), amount);
+		if (actual <= 0) {
+			return 0L;
+		}
+		Instant now = Instant.now(clock);
+		grant(accountId, -actual, CoinEntry.Kind.GAME_LOSS, ref, message, now);
+		grant(TREASURY_ACCOUNT, actual, CoinEntry.Kind.GENESIS_TREASURY, "perda-jogo-tesouraria:" + ref, message, now);
+		return actual;
+	}
+
+	/** Valor já devolvido ao cofre por uma perda (para retry idempotente da mesma rodada). */
+	public long lossOf(String accountId, String ref) {
+		return ledger.findByAccountIdAndRefIdAndKind(accountId, ref, CoinEntry.Kind.GAME_LOSS)
+			.map(entry -> Math.max(0L, -entry.amount()))
+			.orElse(0L);
+	}
+
+	/**
 	 * REVERSÃO de transferência (contestation de golpe, decisão da moderação): espelho no
 	 * ledger — o receptor devolve e o remetente recebe de volta. Append-only: nada de
 	 * UPDATE/DELETE; os lançamentos espelho contam com o motivo.

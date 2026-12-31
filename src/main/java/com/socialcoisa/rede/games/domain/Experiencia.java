@@ -11,20 +11,28 @@ import java.util.Optional;
  */
 public enum Experiencia {
 
-	NA_MOSCA("na_mosca", 20_000, 1_000, 15_000L, 60_000L);
+	NA_MOSCA("na_mosca", 50_000, 1_000, 3_000L, 1_800_000L, 5, 0, 0),
+	ECO("eco", 10_000, 600, 2_000L, 600_000L, 5, 2, 3);
 
 	private final String id;
 	private final int maxScore;
 	private final int goal;
 	private final long minDurationMs;
 	private final long maxDurationMs;
+	private final int rewardFais;
+	private final int lossPerMistakeFais;
+	private final int maxMistakes;
 
-	Experiencia(String id, int maxScore, int goal, long minDurationMs, long maxDurationMs) {
+	Experiencia(String id, int maxScore, int goal, long minDurationMs, long maxDurationMs, int rewardFais,
+			int lossPerMistakeFais, int maxMistakes) {
 		this.id = id;
 		this.maxScore = maxScore;
 		this.goal = goal;
 		this.minDurationMs = minDurationMs;
 		this.maxDurationMs = maxDurationMs;
+		this.rewardFais = rewardFais;
+		this.lossPerMistakeFais = lossPerMistakeFais;
+		this.maxMistakes = maxMistakes;
 	}
 
 	public String id() {
@@ -45,6 +53,20 @@ public enum Experiencia {
 
 	public long maxDurationMs() {
 		return maxDurationMs;
+	}
+
+	/** Prêmio diário fixo em faíscas (5 = R$ 0,05 pela cotação inicial), bem abaixo dos jogos diários. */
+	public int rewardFais() {
+		return rewardFais;
+	}
+
+	/** Faíscas devolvidas ao cofre por erro; 0 nos jogos sem perda. */
+	public int lossPerMistakeFais() {
+		return lossPerMistakeFais;
+	}
+
+	public int maxMistakes() {
+		return maxMistakes;
 	}
 
 	public static Optional<Experiencia> from(String id) {
