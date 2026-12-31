@@ -13,5 +13,5 @@ import java.time.LocalDate;
 public record UserPreference(String userId, String themeId, String likedTopics, String blockedTopics,
 		String disabledModules, boolean nightRestReminder, LocalDate nightRestDismissedOn,
 		boolean liteMode, boolean batataMode, boolean hideReposts, boolean whatsNewEnabled,
-		String whatsNewLastSeen, Instant updatedAt) {
+		String whatsNewLastSeen, String preferredLocale, boolean autoTranslatePosts, Instant updatedAt) {
 }

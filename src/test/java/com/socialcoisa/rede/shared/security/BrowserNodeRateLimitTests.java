@@ -38,7 +38,7 @@ class BrowserNodeRateLimitTests {
 			int permissionLimit, int signalLimit) {
 		IpRateLimiter limiter = new IpRateLimiter(clock, 5, 60, 20, 15, 5, 15, 5, 15, 10, 15, 20, 15, 5, 60,
 			120, 15, 30, 60, 3, 60, 10, 15, 10, 5, 20, 5, 600, 1,
-			challengeLimit, 15, credentialLimit, 5, heartbeatLimit, 5, permissionLimit, 5, signalLimit, 5);
+			challengeLimit, 15, credentialLimit, 5, heartbeatLimit, 5, permissionLimit, 5, signalLimit, 5, 60, 15);
 		return new BrowserNodeRateLimitFilter(limiter, resolver);
 	}
 
