@@ -21,11 +21,11 @@ import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 class ExperienceScoreController {
 
 	private static final Map<String, Integer> MAX_SCORES = Map.ofEntries(
-		Map.entry("senha", 800), Map.entry("mistureba", 500), Map.entry("torrar", 500),
-		Map.entry("mosca", 500), Map.entry("jose", 0), Map.entry("ligado", 225),
-		Map.entry("loucura", 500), Map.entry("marcha", 500), Map.entry("sorte", 300),
-		Map.entry("boca", 0), Map.entry("deuruim", 100), Map.entry("sevira", 400),
-		Map.entry("semcao", 500), Map.entry("quente", 300), Map.entry("vale", 400));
+		Map.entry("senha", 800), Map.entry("mistureba", 700), Map.entry("torrar", 1000),
+		Map.entry("mosca", 1000), Map.entry("jose", 0), Map.entry("ligado", 2000),
+		Map.entry("loucura", 500), Map.entry("marcha", 2000), Map.entry("sorte", 300),
+		Map.entry("boca", 0), Map.entry("deuruim", 600), Map.entry("sevira", 400),
+		Map.entry("semcao", 500), Map.entry("quente", 400), Map.entry("vale", 400));
 
 	private final JdbcTemplate jdbc;
 	private final CurrentUserResolver currentUserResolver;
