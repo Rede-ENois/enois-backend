@@ -369,6 +369,83 @@ class NetworkModesTests {
 	}
 
 	@Test
+	void capacidadePorClasseDeDadoSoContaNosQueAceitamAClasse() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-local-classe", List.of("NODE_LOCAL"), 4);
+		activeNode(admin.token(), "no-worker-publico", List.of("NODE_WORKER"), 4);
+		for (int i = 0; i < 6; i++) {
+			tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.ASYNC_JOB, "capacidade-interna-" + i,
+				"{}", DataClass.INTERNAL, null));
+		}
+
+		// INTERNAL só sai para NODE_LOCAL: as 4 vagas do worker público não podem atender a fila.
+		// Contar as 8 vagas daria razão 6/8 = 0.75 e deixaria NORMAL indevidamente.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=4");
+
+		mockMvc.perform(get("/admin/network/mode/capacity").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.freeSlots").value(8))
+			.andExpect(jsonPath("$.effective").value(4))
+			.andExpect(jsonPath("$.pending").value(6))
+			.andExpect(jsonPath("$.byDataClass[2].dataClass").value("INTERNAL"))
+			.andExpect(jsonPath("$.byDataClass[2].capableNodes").value(1))
+			.andExpect(jsonPath("$.byDataClass[2].freeSlots").value(4))
+			.andExpect(jsonPath("$.byDataClass[2].pending").value(6))
+			.andExpect(jsonPath("$.byDataClass[2].effective").value(4))
+			.andExpect(jsonPath("$.byDataClass[0].dataClass").value("PUBLIC"))
+			.andExpect(jsonPath("$.byDataClass[0].freeSlots").value(8))
+			.andExpect(jsonPath("$.demand[0].type").value("ASYNC_JOB"))
+			.andExpect(jsonPath("$.demand[0].dataClass").value("INTERNAL"))
+			.andExpect(jsonPath("$.demand[0].pending").value(6));
+	}
+
+	@Test
+	void highLoadQuandoAClassePendenteNaoTemNoElegivel() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-worker-publico", List.of("NODE_WORKER"), 4);
+		tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.ASYNC_JOB, "capacidade-pessoal", "{}",
+			DataClass.PERSONAL, null));
+
+		// Há 4 vagas no worker, mas PERSONAL não pode sair da infraestrutura própria: nenhum nó
+		// aceita a classe, então a capacidade efetiva é zero e a rede entra em HIGH_LOAD.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=0");
+
+		mockMvc.perform(get("/admin/network/mode/capacity").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.freeSlots").value(4))
+			.andExpect(jsonPath("$.effective").value(0))
+			.andExpect(jsonPath("$.byDataClass[3].dataClass").value("PERSONAL"))
+			.andExpect(jsonPath("$.byDataClass[3].freeSlots").value(0))
+			.andExpect(jsonPath("$.byDataClass[3].effective").value(0))
+			.andExpect(jsonPath("$.byDataClass[3].pending").value(1));
+	}
+
+	@Test
+	void painelExpoeCapacidadeEfetivaPorClasse() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-local-painel", List.of("NODE_LOCAL"), 4);
+		activeNode(admin.token(), "no-worker-painel", List.of("NODE_WORKER"), 4);
+
+		// Sem fila, a capacidade efetiva é a soma das vagas (8); a classe que não pode sair da
+		// infraestrutura própria só enxerga as 4 vagas do nó local.
+		var body = dashboard(admin.token());
+		assertThat(body.get("effectiveCapacity").get("freeSlots").asLong()).isEqualTo(8);
+		assertThat(body.get("effectiveCapacity").get("effective").asLong()).isEqualTo(8);
+		assertThat(body.get("effectiveCapacity").get("byDataClass").get(2).get("dataClass").asString())
+			.isEqualTo("INTERNAL");
+		assertThat(body.get("effectiveCapacity").get("byDataClass").get(2).get("freeSlots").asLong()).isEqualTo(4);
+		assertThat(body.get("effectiveCapacity").get("byDataClass").get(2).get("effective").asLong()).isEqualTo(4);
+
+		var member = auth.authenticate("net_mode_member");
+		mockMvc.perform(get("/admin/network/mode/capacity").header("X-Session-Token", member.token()))
+			.andExpect(status().isForbidden());
+	}
+
+	@Test
 	void highLoadConsideraVagasComprometidasPorClaimsAindaNaoReportados() throws Exception {
 		var admin = adminSession();
 		activeNode(admin.token(), "no-claims", List.of("NODE_LOCAL"), 4);

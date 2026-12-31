@@ -158,7 +158,8 @@ class NetworkAlertHistoryServiceTests {
 		// histórico sobre os alertas do quadro, não a conta deles (doc 20 §14).
 		var distribuicao = new NetworkDashboardService.Distribution(List.of(), 0, 0, 0, null, false);
 		NetworkDashboardService.Dashboard d = new NetworkDashboardService.Dashboard(0, 0, 0, 0, 0, 0, 0, 0, 0, null, 0, null,
-			0, vazio, vazio, vazio, List.of(), distribuicao, List.of(), null, saude);
+			0, vazio, vazio, vazio, List.of(), distribuicao, List.of(), null, saude,
+			new NetworkModeService.Capacity(0, 0, 0, List.of(), List.of()));
 		org.mockito.Mockito.when(dashboard.dashboard()).thenReturn(d);
 	}
 }

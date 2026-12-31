@@ -63,6 +63,18 @@ class AdminNetworkModeController {
 			.orElse(new ModeView(mode.name(), null, null, mode.dispatchAllowed(), mode.manual()));
 	}
 
+	/**
+	 * Capacidade efetiva agora: a mesma conta de {@link NetworkModeService#evaluate()} exposta ao
+	 * painel, com o recorte por classe de dado e a demanda pendente por tipo × classe. O número que
+	 * decide o modo deixa de ser invisível na tela.
+	 */
+	@GetMapping("/capacity")
+	NetworkModeService.Capacity capacity(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		admin(sessionToken);
+		return modes.capacity();
+	}
+
 	@PostMapping
 	ModeView declare(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@RequestBody(required = false) DeclareRequest request) {

@@ -138,6 +138,19 @@ interface SpringDataNetworkTaskJpaRepository extends JpaRepository<NetworkTaskJp
 	/** Pendentes de UM tipo: o alerta de "trabalho que ninguém pode fazer" é por tipo, não agregado. */
 	long countByTaskTypeAndStatus(String taskType, String status);
 
+	/** Pendentes agrupadas por tipo e classe de dado: insumo da capacidade efetiva por classe. */
+	@Query("select t.taskType as taskType, t.dataClass as dataClass, count(t) as tasks "
+			+ "from NetworkTaskJpaEntity t where t.status = 'PENDING' group by t.taskType, t.dataClass")
+	List<TypeClassCountRow> countPendingGroupedByTypeAndClass();
+
+	interface TypeClassCountRow {
+		String getTaskType();
+
+		String getDataClass();
+
+		long getTasks();
+	}
+
 	/** Projeção da consulta acima; os nomes dos acessores são os aliases do `select`. */
 	interface QueueCountRow {
 		String getTaskType();
