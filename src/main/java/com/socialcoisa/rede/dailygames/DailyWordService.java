@@ -12,6 +12,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -115,7 +116,8 @@ public class DailyWordService {
 			boolean canStart, String answerA, String answerB) {
 	}
 
-	public record Entry(String username, String name, int attempts, String completedAt) {
+	public record Entry(String username, String name, int attempts, String completedAt, boolean doubled,
+			Integer doubleAttemptsA, Integer doubleAttemptsB) {
 	}
 
 	public record Ranking(List<Entry> items) {
@@ -445,12 +447,39 @@ public class DailyWordService {
 
 	@Transactional(readOnly = true)
 	public Ranking leaderboard() {
-		List<Entry> items = jdbc.query("select u.username,u.name,count(g.attempt_no) as attempts,s.completed_at "
-			+ RANKED_WINS + "group by u.username,u.name,s.completed_at "
+		Date day = Date.valueOf(today());
+		Map<String, int[]> doubleSolved = solvedDoubleAttempts(day);
+		List<Entry> items = jdbc.query("select u.username,u.name,count(g.attempt_no) as attempts,s.completed_at,"
+			+ "s.double_bonus,s.user_id " + RANKED_WINS
+			+ "group by u.username,u.name,s.completed_at,s.double_bonus,s.user_id "
 			+ "order by attempts asc,s.completed_at asc,u.username asc limit 100",
-			(r, n) -> new Entry(r.getString(1), r.getString(2), r.getInt(3), r.getTimestamp(4).toInstant().toString()),
-			Date.valueOf(today()));
+			(r, n) -> {
+				boolean doubled = r.getBoolean(5);
+				int[] solved = doubled ? doubleSolved.get(r.getString(6)) : null;
+				return new Entry(r.getString(1), r.getString(2), r.getInt(3),
+					r.getTimestamp(4).toInstant().toString(), doubled,
+					solved != null && solved[0] > 0 ? solved[0] : null,
+					solved != null && solved[1] > 0 ? solved[1] : null);
+			}, day);
 		return new Ranking(items);
+	}
+
+	/** Em que tentativa cada uma das duas palavras do "Dobrar aposta" foi resolvida, por conta. */
+	private Map<String, int[]> solvedDoubleAttempts(Date day) {
+		Map<String, int[]> solved = new HashMap<>();
+		String allCorrect = "CORRECT,CORRECT,CORRECT,CORRECT,CORRECT";
+		jdbc.query("select user_id,attempt_no,marks_a,marks_b from daily_word_double_guesses "
+			+ "where challenge_date=? order by attempt_no", rs -> {
+				int[] found = solved.computeIfAbsent(rs.getString(1), k -> new int[2]);
+				int attempt = rs.getInt(2);
+				if (found[0] == 0 && allCorrect.equals(rs.getString(3))) {
+					found[0] = attempt;
+				}
+				if (found[1] == 0 && allCorrect.equals(rs.getString(4))) {
+					found[1] = attempt;
+				}
+			}, day);
+		return solved;
 	}
 
 	/** Accounts in the day's ranking order, without the 100 cap and without who missed: the prize queue. */
