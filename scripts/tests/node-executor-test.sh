@@ -881,6 +881,8 @@ assert_contains 'borda confirma o que guardou' "$(cat "$TMP/curl-calls")" '/netw
 assert_contains 'confirmação leva versão e hash' "$(cat "$TMP/curl-calls")" '{"sourceVersion":3,"contentHash":"h-ana"}'
 assert_eq 'corpo do perfil guardado no cache' '{"username":"ana"}' "$(cat "$NE/edge/PROFILE/ana.json")"
 assert_eq 'versão guardada ao lado do corpo' '3' "$(cat "$NE/edge/PROFILE/ana.version")"
+# O gateway HTTP só serve o que o Control Plane confirmou: a marca registra a versão confirmada.
+assert_eq 'confirmação do Control Plane marcada para o gateway' '3' "$(cat "$NE/edge/PROFILE/ana.confirmed")"
 assert_eq 'corpo da comunidade guardado no cache' '{"id":"cm_1"}' "$(cat "$NE/edge/COMMUNITY/cm_1.json")"
 assert_eq 'cursor avançou para a última mudança' '2' "$(cat "$NE/edge/cursor")"
 assert_contains 'resultado declara complete=true' "$(cat "$TMP/curl-calls")" '\"complete\":true'

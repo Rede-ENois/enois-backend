@@ -11,6 +11,8 @@
 #   ./install.sh --update               # atualiza o runtime (delega ao bootstrap)
 #   ./install.sh --rollback             # volta para o runtime anterior (delega ao bootstrap)
 #   ./install.sh --auto-update on|off   # segue sozinho os releases do runtime (cron do host)
+#   ./install.sh --enable-gateway       # liga o gateway HTTP de conteúdo público (TLS)
+#   ./install.sh --disable-gateway      # desliga o gateway HTTP
 #
 # O que faz (docs/rede-distribuida/01-arquitetura.md §4):
 #   1. grava o estado do nó em $NODE_HOME com permissão restrita;
@@ -50,6 +52,7 @@ while (($#)); do
     --cpu) CPU="$2"; shift 2 ;;
     --memory) MEMORY="$2"; shift 2 ;;
     --set-key|--start|--update|--rollback) MODE="$1"; shift ;;
+    --enable-gateway|--disable-gateway) MODE="$1"; shift ;;
     --auto-update) MODE="$1"; AUTO_MODE="${2:-}"; shift; (($#)) && shift ;;
     --backup) MODE="--backup"; shift ;;
     --restore) MODE="--restore"; BACKUP_FILE="${2:-}"; shift 2 ;;
@@ -92,6 +95,9 @@ if [[ "$MODE" == "--backup" ]]; then
   if [[ -s "$NODE_HOME/node.key" ]]; then
     local_files+=(node.key)
   fi
+  if [[ -s "$NODE_HOME/node.crt" ]]; then
+    local_files+=(node.crt)
+  fi
   if [[ -s "$NODE_HOME/pinning-key" ]]; then
     local_files+=(pinning-key)
   fi
@@ -116,10 +122,30 @@ if [[ "$MODE" == "--restore" ]]; then
   tar -C "$NODE_HOME" -xzf "$BACKUP_FILE"
   chmod 600 "$NODE_HOME/node.json" "$NODE_HOME/api-key" "$NODE_HOME/node.key" "$NODE_HOME/pinning-key" \
     "$NODE_HOME/term" 2>/dev/null || true
+  chmod 640 "$NODE_HOME/node.crt" 2>/dev/null || true
   node_id=$(sed -n 's/.*"nodeId":"\([^"]*\)".*/\1/p' "$NODE_HOME/node.json")
   [[ -n "$node_id" ]] || die "backup sem nodeId válido dentro — arquivo truncado ou não é um backup de nó"
   info "Identidade de $node_id restaurada em $NODE_HOME."
   info "Rode --start para confirmar o heartbeat e subir o container."
+  exit 0
+fi
+
+# ---------------------------------------------------------------- gateway HTTP
+if [[ "$MODE" == "--enable-gateway" || "$MODE" == "--disable-gateway" ]]; then
+  umask 177
+  if [[ "$MODE" == "--enable-gateway" ]]; then
+    printf 'on\n' > "$NODE_HOME/gateway-enabled"
+  else
+    printf 'off\n' > "$NODE_HOME/gateway-enabled"
+  fi
+  umask 022
+  chmod 640 "$NODE_HOME/gateway-enabled"
+  if [[ "$MODE" == "--enable-gateway" ]]; then
+    info "Gateway HTTP habilitado (somente cache público confirmado, TLS com o certificado do nó)."
+  else
+    info "Gateway HTTP desabilitado."
+  fi
+  info "Rode --start para aplicar (o gateway só sobe com certificado do nó e TLS)."
   exit 0
 fi
 
@@ -180,6 +206,15 @@ if [[ -z "$MODE" ]]; then
 
     umask 177
     printf '%s\n' "$enroll" > "$NODE_HOME/node.json"
+    # O certificado do nó sai no enroll (quando a CA está configurada); guardar o PEM
+    # permite o gateway TLS usar a identidade que o Control Plane emitiu, sem inventar
+    # outro certificado. Sem CA no CP, o campo vem nulo e o gateway fica para depois.
+    cert_pem=$(printf '%s' "$enroll" | sed -n 's/.*"certificatePem":"\([^"]*\)".*/\1/p')
+    if [[ -n "$cert_pem" ]]; then
+      printf '%b\n' "$cert_pem" > "$NODE_HOME/node.crt"
+      chmod 640 "$NODE_HOME/node.crt"
+      info "Certificado do nó gravado em $NODE_HOME/node.crt."
+    fi
     # o dump traz a API key; fica 600 até o --start entregar ao uid do container
     # Pino da config assinada (03-contratos.md §2): a chave pública lida AGORA na config é
     # a que todas as configs seguintes têm de carregar — o runtime recusa as outras.
@@ -292,6 +327,32 @@ if [[ ! -s "$NODE_HOME/pinning-key" ]]; then
 fi
 
 for tool in docker; do command -v "$tool" >/dev/null 2>&1 || die "Comando ausente: $tool"; done
+
+# Gateway HTTP (opcional): só sobe com TLS do nó. Se o certificado ainda não foi
+# gravado (enroll antigo ou CP sem CA na hora), pede um agora ao Control Plane com
+# o CSR da chave que o nó já tem — mesma rota de renovação, sem nova identidade.
+gateway_enabled=false
+if [[ -s "$NODE_HOME/gateway-enabled" && "$(tr -d '[:space:]' < "$NODE_HOME/gateway-enabled")" == on ]]; then
+  gateway_enabled=true
+fi
+if [[ "$gateway_enabled" == true && ! -s "$NODE_HOME/node.crt" ]]; then
+  [[ -s "$NODE_HOME/node.key" ]] || die "gateway habilitado sem node.key: reinstale com o install.sh atual para gerar a chave do certificado"
+  command -v openssl >/dev/null 2>&1 || die 'Comando ausente: openssl (necessário para o CSR do gateway TLS)'
+  openssl req -new -key "$NODE_HOME/node.key" -subj '/CN=ENOIS-NODE-ENROLL' \
+    -out "$NODE_HOME/node.csr" 2>/dev/null || die 'não consegui gerar o CSR do nó para o gateway TLS'
+  csr=$(awk '{printf "%s\\n", $0}' "$NODE_HOME/node.csr")
+  issued=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    -H "X-Node-Id: $node_id" -H "X-Node-Key: $node_key" \
+    -H 'Content-Type: application/json' -d "{\"csr\":\"$csr\"}" \
+    "$CONTROL_PLANE/network/nodes/me/certificate" 2>/dev/null) || issued=''
+  cert_pem=$(printf '%s' "$issued" | sed -n 's/.*"certificatePem":"\([^"]*\)".*/\1/p')
+  [[ -n "$cert_pem" ]] || die "gateway habilitado mas não consegui obter o certificado do nó (CA do Control Plane configurada?), rode --start novamente"
+  umask 177
+  printf '%b\n' "$cert_pem" > "$NODE_HOME/node.crt"
+  umask 022
+  chmod 640 "$NODE_HOME/node.crt"
+  info "Certificado do nó obtido para o gateway TLS."
+fi
 # O container roda como uid 10001 e precisa LER a identidade do nó. No ensaio com
 # kernel fs.protected_regular=2 e o Docker registrando 1000:1000 no diretório
 # montado, o uid 10001 não lia node.json — o nó subia sem identidade e reiniciava.
@@ -301,7 +362,7 @@ if chown 10001:10001 "$NODE_HOME" 2>/dev/null; then
   chmod 750 "$NODE_HOME"
   umask 027
   # node.key é chave privada: grupo só lê (640), nunca outros.
-  for arq in node.json api-key node.key control-plane runtime-version; do
+  for arq in node.json api-key node.key node.crt control-plane runtime-version gateway-enabled; do
     [[ -s "$NODE_HOME/$arq" ]] && chmod 640 "$NODE_HOME/$arq"
   done
   info "Estado do nó em $NODE_HOME pertence a 10001:10001 (o usuário do container)."
@@ -334,5 +395,13 @@ else
   NODE_AUTO_UPDATE=false
 fi
 export NODE_AUTO_UPDATE
-docker compose -f "$COMPOSE_DIR/docker-compose.yml" up -d
+if [[ "$gateway_enabled" == true ]]; then
+  NODE_GATEWAY_PORT="${NODE_GATEWAY_PORT:-8443}"
+  NODE_GATEWAY_BIND="${NODE_GATEWAY_BIND:-127.0.0.1}"
+  export NODE_GATEWAY_PORT NODE_GATEWAY_BIND
+  docker compose -f "$COMPOSE_DIR/docker-compose.yml" --profile gateway up -d
+  info "Gateway HTTP subiu em https://$NODE_GATEWAY_BIND:$NODE_GATEWAY_PORT (cache público confirmado)."
+else
+  docker compose -f "$COMPOSE_DIR/docker-compose.yml" up -d
+fi
 info "Container subido. Diagnóstico: NODE_HOME=$NODE_HOME ./node-doctor.sh"

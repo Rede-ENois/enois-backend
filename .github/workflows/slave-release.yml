@@ -79,7 +79,7 @@ jobs:
           mkdir -p dist
           printf '%s\n' "${{ steps.versao.outputs.versao }}" > deploy/node-runtime/VERSION
           tar -C deploy/node-runtime -czf "dist/${{ steps.versao.outputs.arquivo }}" \
-            VERSION docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh
+            VERSION docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh node-gateway.py
           cd dist
           sha256sum "${{ steps.versao.outputs.arquivo }}" > SHA256SUMS
           cat SHA256SUMS

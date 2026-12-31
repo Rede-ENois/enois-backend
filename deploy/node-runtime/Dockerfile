@@ -3,9 +3,11 @@
 # O jar é o Control Plane e NÃO entra aqui: o entrypoint roda o loop do nó
 # (node-runtime.sh, montado read-only pelo compose). A imagem existe para dar
 # ao script as ferramentas que ele usa — bash, curl (todo o transporte HTTP),
-# openssl (verificação Ed25519 da config assinada) e ffmpeg/ffprobe (executor
-# MEDIA_TRANSCODE) — e nada mais: cada pacote extra é superfície de ataque num
-# container que roda na máquina de um participante.
+# openssl (verificação Ed25519 da config assinada), ffmpeg/ffprobe (executores
+# MEDIA_TRANSCODE/MEDIA_THUMBNAIL) e python3 (gateway HTTP opcional, só stdlib:
+# o serviço `gateway` usa a mesma imagem e fica atrás do profile `gateway`) — e
+# nada mais: cada pacote extra é superfície de ataque num container que roda na
+# máquina de um participante.
 #
 # O digest do índice multi-arch é pinado para que a máquina do participante e a
 # do CI construam sobre exatamente a mesma base, e para que um rebuild meses
@@ -21,6 +23,7 @@ RUN apt-get update \
     curl \
     openssl \
     ffmpeg \
+    python3 \
   && rm -rf /var/lib/apt/lists/*
 
 # Mesmo uid/gid que o compose declara (user: "10001:10001") e que o install.sh
