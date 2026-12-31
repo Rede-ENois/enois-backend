@@ -140,7 +140,8 @@ class NetworkTaskClockBoundaryTests {
 	private <T> T executar(Instant agora, Function<NetworkTaskService, T> acao) {
 		// O relógio pertence só a esta instância real do serviço. A transação preserva a fronteira JPA.
 		NetworkTaskService service = new NetworkTaskService(repository, nodes,
-			context.getBeanProvider(MediaResultVerifier.class), context.getBeanProvider(EdgeDeliverVerifier.class),
+			context.getBeanProvider(MediaResultVerifier.class), context.getBeanProvider(MediaThumbnailVerifier.class),
+			context.getBeanProvider(EdgeDeliverVerifier.class),
 			context.getBeanProvider(StorageResultVerifier.class),
 			context.getBeanProvider(com.socialcoisa.rede.network.application.port.out.NodeObservabilityRepository.class),
 			modes, regions, audit, Clock.fixed(agora, ZoneOffset.UTC), 120, 180, 5, 900, 600);

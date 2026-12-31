@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -303,27 +304,160 @@ class NetworkModesTests {
 		var admin = adminSession();
 		// Capacidade escolhida para o tema deste teste ser o freio do modo, e não a vaga do nó: com
 		// quatro núcleos a fila esbarraria no limite de concorrência (quatro por rodada) e nunca se
-		// mediria a metade do teto. Sessenta e quatro vagas ficam acima do teto de varredura, então
-		// quem limita cada rodada é o modo.
-		activeNode(admin.token(), "no-local-1", List.of("NODE_LOCAL"), 64);
+		// mediria a metade do teto. Sessenta e quatro vagas ficam acima do teto de varredura e
+		// mantêm a fila (35) acima do limiar de saída depois da primeira rodada de 25; os claims ainda
+		// não observados pelo heartbeat descontam vaga, então a rodada NORMAL ganha um segundo nó para
+		// medir o teto cheio de 50 sem esbarrar na capacidade do primeiro.
+		Node node = activeNode(admin.token(), "no-local-1", List.of("NODE_LOCAL"), 64);
 		enqueue("rec", 60);
 
 		modes.declare(admin.userId(), NetworkMode.RECOVERY, "voltando do incidente");
 		// RECOVERY despacha metade do teto: retomar com a fila inteira é repetir o pico.
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT / 2);
 
-		// Com a fila ainda acima do limiar de saída, a recuperação continua: sair cedo seria repetir
-		// o pico no meio dele.
+		// Com a fila ainda acima do limiar de saída (35 pendentes contra 39 vagas reais), a
+		// recuperação continua: sair cedo seria repetir o pico no meio dele.
 		assertThat(modes.evaluate()).isEqualTo(NetworkMode.RECOVERY);
 
 		// Segunda rodada de RECOVERY, e aí o número fecha o ciclo sozinho — sem ninguém declarar
-		// NORMAL, que aliás não é acionável à mão.
+		// NORMAL, que aliás não é acionável à mão. O nó devolve o heartbeat com 10 em execução (os
+		// 50 claims anteriores ficam representados por esse número e as 54 vagas restantes dão razão
+		// 10/54 abaixo do limiar de saída).
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT / 2);
+		jdbc.update("update network_nodes set last_seen_at = ?, observed_running_tasks = 10 where id = ?",
+			Timestamp.from(Instant.now().plusSeconds(1)), node.id());
 		assertThat(modes.evaluate()).isEqualTo(NetworkMode.NORMAL);
 
 		// Em NORMAL a varredura volta ao teto cheio.
 		enqueue("nrm", NetworkTaskService.SCAN_LIMIT);
 		assertThat(tasks.dispatchPending()).isEqualTo(NetworkTaskService.SCAN_LIMIT);
+	}
+
+	@Test
+	void highLoadQuandoAFilaTemTipoQueNenhumNoConsegueExecutar() throws Exception {
+		var admin = adminSession();
+		// Há 4 vagas no nó WORKER, mas nenhuma para MEDIA_TRANSCODE: 2 tarefas de mídia não podem
+		// ser atendidas. Contar as vagas do worker daria razão 2/4 = 0.5 e deixaria NORMAL.
+		activeNode(admin.token(), "no-worker", List.of("NODE_WORKER"), 4);
+		for (int i = 0; i < 2; i++) {
+			tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.MEDIA_TRANSCODE, "capacidade-midia-" + i,
+				"{}", DataClass.PUBLIC, null));
+		}
+
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=0");
+	}
+
+	@Test
+	void capacidadeDoModoUsaSoNosCapazesParaOTipoPendente() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-media-capaz", List.of("NODE_MEDIA"), 4);
+		// Nó com perfil de mídia, mas que declarou não conseguir executar o tipo: não conta vaga.
+		Node incapaz = activeNode(admin.token(), "no-media-incapaz", List.of("NODE_MEDIA"), 4);
+		jdbc.update("update network_nodes set executor_task_types = '[]' where id = ?", incapaz.id());
+		for (int i = 0; i < 6; i++) {
+			tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.MEDIA_TRANSCODE, "capacidade-media-ok-" + i,
+				"{}", DataClass.PUBLIC, null));
+		}
+
+		// 6 pendentes sobre as 4 vagas do único nó capaz => razão 1.5, HIGH_LOAD. Contar as 4 vagas do
+		// nó incapaz daria 8 e deixaria a razão 0.75 em NORMAL.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=4");
+	}
+
+	@Test
+	void capacidadePorClasseDeDadoSoContaNosQueAceitamAClasse() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-local-classe", List.of("NODE_LOCAL"), 4);
+		activeNode(admin.token(), "no-worker-publico", List.of("NODE_WORKER"), 4);
+		for (int i = 0; i < 6; i++) {
+			tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.ASYNC_JOB, "capacidade-interna-" + i,
+				"{}", DataClass.INTERNAL, null));
+		}
+
+		// INTERNAL só sai para NODE_LOCAL: as 4 vagas do worker público não podem atender a fila.
+		// Contar as 8 vagas daria razão 6/8 = 0.75 e deixaria NORMAL indevidamente.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=4");
+
+		mockMvc.perform(get("/admin/network/mode/capacity").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.freeSlots").value(8))
+			.andExpect(jsonPath("$.effective").value(4))
+			.andExpect(jsonPath("$.pending").value(6))
+			.andExpect(jsonPath("$.byDataClass[2].dataClass").value("INTERNAL"))
+			.andExpect(jsonPath("$.byDataClass[2].capableNodes").value(1))
+			.andExpect(jsonPath("$.byDataClass[2].freeSlots").value(4))
+			.andExpect(jsonPath("$.byDataClass[2].pending").value(6))
+			.andExpect(jsonPath("$.byDataClass[2].effective").value(4))
+			.andExpect(jsonPath("$.byDataClass[0].dataClass").value("PUBLIC"))
+			.andExpect(jsonPath("$.byDataClass[0].freeSlots").value(8))
+			.andExpect(jsonPath("$.demand[0].type").value("ASYNC_JOB"))
+			.andExpect(jsonPath("$.demand[0].dataClass").value("INTERNAL"))
+			.andExpect(jsonPath("$.demand[0].pending").value(6));
+	}
+
+	@Test
+	void highLoadQuandoAClassePendenteNaoTemNoElegivel() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-worker-publico", List.of("NODE_WORKER"), 4);
+		tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.ASYNC_JOB, "capacidade-pessoal", "{}",
+			DataClass.PERSONAL, null));
+
+		// Há 4 vagas no worker, mas PERSONAL não pode sair da infraestrutura própria: nenhum nó
+		// aceita a classe, então a capacidade efetiva é zero e a rede entra em HIGH_LOAD.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=0");
+
+		mockMvc.perform(get("/admin/network/mode/capacity").header("X-Session-Token", admin.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.freeSlots").value(4))
+			.andExpect(jsonPath("$.effective").value(0))
+			.andExpect(jsonPath("$.byDataClass[3].dataClass").value("PERSONAL"))
+			.andExpect(jsonPath("$.byDataClass[3].freeSlots").value(0))
+			.andExpect(jsonPath("$.byDataClass[3].effective").value(0))
+			.andExpect(jsonPath("$.byDataClass[3].pending").value(1));
+	}
+
+	@Test
+	void painelExpoeCapacidadeEfetivaPorClasse() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-local-painel", List.of("NODE_LOCAL"), 4);
+		activeNode(admin.token(), "no-worker-painel", List.of("NODE_WORKER"), 4);
+
+		// Sem fila, a capacidade efetiva é a soma das vagas (8); a classe que não pode sair da
+		// infraestrutura própria só enxerga as 4 vagas do nó local.
+		var body = dashboard(admin.token());
+		assertThat(body.get("effectiveCapacity").get("freeSlots").asLong()).isEqualTo(8);
+		assertThat(body.get("effectiveCapacity").get("effective").asLong()).isEqualTo(8);
+		assertThat(body.get("effectiveCapacity").get("byDataClass").get(2).get("dataClass").asString())
+			.isEqualTo("INTERNAL");
+		assertThat(body.get("effectiveCapacity").get("byDataClass").get(2).get("freeSlots").asLong()).isEqualTo(4);
+		assertThat(body.get("effectiveCapacity").get("byDataClass").get(2).get("effective").asLong()).isEqualTo(4);
+
+		var member = auth.authenticate("net_mode_member");
+		mockMvc.perform(get("/admin/network/mode/capacity").header("X-Session-Token", member.token()))
+			.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void highLoadConsideraVagasComprometidasPorClaimsAindaNaoReportados() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-claims", List.of("NODE_LOCAL"), 4);
+		enqueue("claims", 6);
+		assertThat(tasks.dispatchPending()).isEqualTo(4);
+
+		// 4 claims vivos consumiram as 4 vagas; sobram 2 pendentes e nenhuma vaga real. O heartbeat
+		// ainda diz zero em execução (os claims são posteriores a ele), então contar só o heartbeat
+		// veria razão 2/4 e deixaria a rede em NORMAL.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=0");
 	}
 
 	@Test

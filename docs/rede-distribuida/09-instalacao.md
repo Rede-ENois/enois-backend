@@ -120,9 +120,12 @@ monitor que pina a chave no nó quando ela aparecer.
   chave é gerada pelo admin (`POST /admin/network/nodes/{id}/keys`) e o
   participante a cola uma vez com `--set-key`. Sem chave, o install para no
   passo 2 com a instrução do próximo passo.
-- **Pull, não push.** O compose não publica porta nenhuma: o nó pergunta
+- **Pull, não push.** O container `node` não publica porta nenhuma: o nó pergunta
   (`GET /network/tasks/next`) e o Control Plane nunca abre conexão para ele —
-  participante atrás de NAT funciona.
+  participante atrás de NAT funciona. O gateway HTTP opcional (`--enable-gateway`,
+  ADR-022) é um serviço separado atrás do profile `gateway`, somente leitura do
+  cache público confirmado, TLS obrigatório com o certificado do nó e bind padrão
+  em `127.0.0.1:8443`.
 - **Limite é contrato.** O container nasce com `mem_limit`/`cpus`/`pids_limit`:
   o nó não consegue consumir mais do que o participante declarou, mesmo se o
   processo dentro dele quiser.

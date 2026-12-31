@@ -11,9 +11,10 @@
 #   5. devolve POST /network/tasks/{id}/result.
 #
 # O executor nunca interpreta conteúdo de usuário (HTML, CSS, KofScript): as tarefas
-# são trabalho de infraestrutura (transcode de mídia com a receita fixa do Control
-# Plane, eco para os demais tipos), e conteúdo de usuário continua nos sandboxes
-# próprios (02-modelo-de-ameacas.md). Modo EMERGENCY/DEGRADED: termina o ciclo e para de pedir.
+# são trabalho de infraestrutura (transcode/miniatura de mídia com a receita fixa do
+# Control Plane, eco de ciclo de vida só para ASYNC_JOB; tipo sem executor falha com
+# TASK_EXECUTOR_UNSUPPORTED), e conteúdo de usuário continua nos sandboxes próprios
+# (02-modelo-de-ameacas.md). Modo EMERGENCY/DEGRADED: termina o ciclo e para de pedir.
 set -u
 
 NODE_HOME="${NODE_HOME:-/var/lib/enois-node}"
@@ -539,6 +540,74 @@ exec_media_transcode() {
   printf '[executor] transcode DONE %s (%s bytes)\n' "$task_id" "$bytes"
 }
 
+# ---------------- executor real: MEDIA_THUMBNAIL ----------------
+# Mesmo contrato do transcode (MediaThumbnailSpec): a receita é do Control Plane —
+# JPEG de até 320 px no lado maior, sem upscale, primeiro quadro da imagem/vídeo.
+THUMBNAIL_SCALE="scale=w='if(gt(iw,ih),min(320,iw),-2)':h='if(gt(iw,ih),-2,min(320,ih))'"
+
+thumbnail_demuxer() {
+  case "$1" in
+    image/jpeg) printf 'jpeg_pipe' ;;
+    image/png) printf 'png_pipe' ;;
+    image/webp) printf 'webp_pipe' ;;
+    image/gif) printf 'gif' ;;
+    video/mp4|video/quicktime) printf 'mov' ;;
+    video/webm) printf 'matroska' ;;
+  esac
+}
+
+exec_media_thumbnail() {
+  local next="$1" task_id="$2" attempt="$3" config="${4:-}"
+  local payload media_id mime demux work src dst resp
+  local -a bw=()
+  mapfile -t bw < <(bandwidth_args "$config")
+  command -v ffmpeg >/dev/null 2>&1 || {
+    fail_task "$task_id" "$attempt" TASK_EXECUTOR_MISSING 'ffmpeg ausente no runtime'; return 0; }
+  payload=$(task_payload "$next")
+  media_id=$(json_field "$payload" mediaId)
+  mime=$(json_field "$payload" mimeType)
+  # Receita e destino são fixos por tipo: mime fora da lista não tem contrato.
+  if [[ -z "$media_id" || -z "$mime" ]] || [[ -z "$(thumbnail_demuxer "$mime")" ]]; then
+    fail_task "$task_id" "$attempt" TASK_PAYLOAD_INVALID 'payload de miniatura inválido'; return 0
+  fi
+  work=$(mktemp -d "$NODE_HOME/work-thumb-XXXXXX") || {
+    fail_task "$task_id" "$attempt" THUMBNAIL_FAILED 'sem espaço de trabalho'; return 0; }
+  trap "rm -rf '$work'" RETURN
+  src="$work/source"
+  dst="$work/result.jpg"
+  if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 300 \
+      "${bw[@]}" "${auth_bin[@]}" --output "$src" \
+      "$CONTROL_PLANE/network/media/$media_id/thumbnail/source"; then
+    fail_task "$task_id" "$attempt" THUMBNAIL_FAILED 'origem não baixada'; return 0
+  fi
+  demux=$(thumbnail_demuxer "$mime")
+  if ! ffmpeg -hide_banner -nostdin -loglevel error -y -protocol_whitelist file \
+      -f "$demux" -i "file:$src" -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 \
+      -frames:v 1 -vf "$THUMBNAIL_SCALE" -c:v mjpeg -q:v 5 -threads 2 -f mjpeg "file:$dst"; then
+    fail_task "$task_id" "$attempt" THUMBNAIL_FAILED 'ffmpeg falhou'; return 0
+  fi
+  if ! resp=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 300 \
+      "${bw[@]}" "${auth_bin[@]}" -H "Content-Type: image/jpeg" --data-binary @"$dst" \
+      -X PUT "$CONTROL_PLANE/network/media/$media_id/thumbnail/result"); then
+    fail_task "$task_id" "$attempt" THUMBNAIL_FAILED 'upload do resultado falhou'; return 0
+  fi
+  local key bytes csha
+  key=$(json_field "$resp" resultKey)
+  bytes=$(json_number "$resp" resultBytes)
+  csha=$(json_field "$resp" resultSha256)
+  if [[ -z "$csha" || -z "$bytes" ]]; then
+    bytes=$(wc -c < "$dst" | tr -d ' ')
+    csha=$(sha256sum "$dst" | awk '{print $1}')
+    [[ -n "$key" ]] || key=$(json_field "$payload" resultKey)
+  fi
+  if [[ -z "$key" || -z "$csha" || -z "$bytes" ]]; then
+    fail_task "$task_id" "$attempt" THUMBNAIL_FAILED 'resultado sem medidas verificaveis'; return 0
+  fi
+  result "$task_id" "$attempt" DONE \
+    "{\"resultKey\":\"$key\",\"resultBytes\":$bytes,\"resultSha256\":\"$csha\"}" ''
+  printf '[executor] thumbnail DONE %s (%s bytes)\n' "$task_id" "$bytes"
+}
+
 json_last_string() {
   # json_last_string <json> <chave>: valor da ÚLTIMA chave do objeto, mesmo com
   # aspas escapadas dentro (o body do conteúdo é uma string JSON). Desfaz o escape.
@@ -826,7 +895,7 @@ disk_make_room() {
     done
     [[ -n "$oldest" ]] || return 1
     used=$((used - $(stat -c %s "$oldest")))
-    rm -f "$oldest" "${oldest%.json}.version"
+    rm -f "$oldest" "${oldest%.json}.version" "${oldest%.json}.confirmed"
     DISK_EVICTED=$((DISK_EVICTED + 1))
   done
   return 0
@@ -890,7 +959,7 @@ exec_edge_cache() {
       # e responder "nada mudou" o deixaria servindo conteúdo velho para sempre.
       # Descartar o cache é barato — é cache — e recomeçar do zero é cursor 0, que o
       # Control Plane trata como carga normal (0 nunca é reset).
-      rm -f "$cursor_dir"/*/*.json "$cursor_dir"/*/*.version
+      rm -f "$cursor_dir"/*/*.json "$cursor_dir"/*/*.version "$cursor_dir"/*/*.confirmed
       cursor=0
       printf '0\n' > "$cursor_dir/cursor"
       printf '[executor] borda: feed podado — cache descartado, recomecando do zero\n' >&2
@@ -923,7 +992,8 @@ exec_edge_cache() {
       if [[ "$code" == 404 ]]; then
         # Remoção não vira linha no feed: o nó descobre revalidando. Manter o corpo
         # faria a borda servir o que a vitrine esconde.
-        rm -f "$cursor_dir/$kind/$safe_id.json" "$cursor_dir/$kind/$safe_id.version"
+        rm -f "$cursor_dir/$kind/$safe_id.json" "$cursor_dir/$kind/$safe_id.version" \
+          "$cursor_dir/$kind/$safe_id.confirmed"
         removed=$((removed + 1)); cursor=$seq
         printf '%s\n' "$cursor" > "$cursor_dir/cursor"
         continue
@@ -964,6 +1034,8 @@ exec_edge_cache() {
       if curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
           "${auth[@]}" -d "{\"sourceVersion\":$version,\"contentHash\":\"$hash\"}" \
           "$CONTROL_PLANE/network/content/$kind/$safe_id/synced" >/dev/null; then
+        # Marca de confirmação: o gateway HTTP só serve o que o Control Plane confirmou.
+        printf '%s\n' "$version" > "$cursor_dir/$kind/$safe_id.confirmed"
         stored=$((stored + 1))
       else
         failed=$((failed + 1))
@@ -1049,7 +1121,7 @@ exec_edge_deliver() {
     # O agregado sumiu da origem: entregar é impossível e manter o corpo guardado
     # faria a borda servir o que a vitrine esconde. Veredicto negativo por remoção
     # alheia é verdade de capacidade, não falha do nó — o nó não é punido por ele.
-    rm -f "$entry_dir/$safe_id.json" "$entry_dir/$safe_id.version"
+    rm -f "$entry_dir/$safe_id.json" "$entry_dir/$safe_id.version" "$entry_dir/$safe_id.confirmed"
     verdict="{\"kind\":\"$kind\",\"contentId\":\"$content_id\",\"deliverable\":false,\"reason\":\"CONTENT_GONE\"}"
     result "$task_id" "$attempt" DONE "$verdict" ''
     return 0
@@ -1098,6 +1170,7 @@ exec_edge_deliver() {
     result "$task_id" "$attempt" DONE "$verdict" ''
     return 0
   fi
+  printf '%s\n' "$version" > "$entry_dir/$safe_id.confirmed"
   verdict="{\"kind\":\"$kind\",\"contentId\":\"$content_id\",\"version\":$version,\"contentHash\":\"$hash\",\"deliverable\":true,\"source\":\"$source\"}"
   result "$task_id" "$attempt" DONE "$verdict" ''
   printf '[executor] entrega %s/%s v%s verificada (%s)\n' "$kind" "$content_id" "$version" "$source"
@@ -1394,7 +1467,8 @@ exec_api_request() {
 executor_nao_roda() {
   # executor_nao_roda <tipo>: 0 quando esta máquina NÃO consegue executar o tipo.
   case "$1" in
-    MEDIA_TRANSCODE) ! command -v ffmpeg >/dev/null 2>&1 ;;
+    MEDIA_TRANSCODE|MEDIA_THUMBNAIL) ! command -v ffmpeg >/dev/null 2>&1 ;;
+    OBJECT_GET) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -1810,18 +1884,25 @@ cycle() {
   if grep -q "\"$task_type\"" <<<"[$allowed]"; then
     case "$task_type" in
       MEDIA_TRANSCODE) exec_media_transcode "$next" "$task_id" "${attempt:-1}" "$config" ;;
+      MEDIA_THUMBNAIL) exec_media_thumbnail "$next" "$task_id" "${attempt:-1}" "$config" ;;
       READ_QUERY) exec_read_query "$next" "$task_id" "${attempt:-1}" "$config" ;;
       EDGE_CACHE) exec_edge_cache "$next" "$task_id" "${attempt:-1}" "$config" ;;
       EDGE_DELIVER) exec_edge_deliver "$next" "$task_id" "${attempt:-1}" "$config" ;;
       API_REQUEST) exec_api_request "$next" "$task_id" "${attempt:-1}" "$config" ;;
       OBJECT_PUT) exec_object_put "$next" "$task_id" "${attempt:-1}" "$config" ;;
-      *)
+      ASYNC_JOB)
         # Prova de ciclo de vida: eco do idempotencyKey como output. Conteúdo de usuário
         # (HTML, CSS, KofScript) NUNCA executa aqui — continua nos sandboxes próprios.
         local idem
         idem=$(json_field "$next" idempotencyKey)
         result "$task_id" "${attempt:-1}" DONE "{\"echo\":\"$idem\"}" ''
         printf '[executor] DONE %s\n' "$task_id"
+        ;;
+      *)
+        # Tipo autorizado na config mas sem executor nesta versão do runtime: falha explícita.
+        # Postar DONE com eco fazia a tarefa parecer concluída sem efeito nenhum.
+        fail_task "$task_id" "${attempt:-1}" TASK_EXECUTOR_UNSUPPORTED \
+          "sem executor para $task_type neste runtime"
         ;;
     esac
   else

@@ -149,7 +149,7 @@ public class NetworkDashboardService {
 			declaredMemoryMb, freeSlots, cpuSamples == 0 ? null : cpuSum / cpuSamples,
 			cpuSamples, memorySamples == 0 ? null : memorySumMb / memorySamples, memorySamples,
 			byRegion, byProfile, topRuntimes, evacuated, load(all), cobertura,
-			throughput(all, now), health(all, now, cobertura));
+			throughput(all, now), health(all, now, cobertura), modes.capacity());
 	}
 
 	/**
@@ -206,7 +206,9 @@ public class NetworkDashboardService {
 			int declaredCpuCores, int declaredMemoryMb, int freeSlots, Double avgCpuPercent, int cpuSamples,
 			Integer avgMemoryMb, int memorySamples, Map<String, Integer> byRegion, Map<String, Integer> byProfile,
 			Map<String, Integer> runtimeVersions, List<String> outOfServiceRegions, Distribution load,
-			List<WorkCoverage> workTypes, Throughput throughput, HealthGroup health) {
+			List<WorkCoverage> workTypes, Throughput throughput, HealthGroup health,
+			/** Capacidade efetiva: a mesma conta do modo, por classe de dado e pela fila pendente. */
+			NetworkModeService.Capacity effectiveCapacity) {
 	}
 
 	/**

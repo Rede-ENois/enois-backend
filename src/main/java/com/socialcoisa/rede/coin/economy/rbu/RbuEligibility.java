@@ -23,7 +23,9 @@ public enum RbuEligibility {
 	/** Excluída pelo dono ou pela administração (perfil anonimizado): não há mais quem receba. */
 	DELETED,
 	/** Abaixo da idade mínima de conta do RBU (anti-conta-falsa; configuração, padrão 2 dias). */
-	ACCOUNT_TOO_NEW;
+	ACCOUNT_TOO_NEW,
+	/** Não logou/esteve ativa no dia: o RBU só cai para quem apareceu. */
+	INACTIVE;
 
 	public boolean payable() {
 		return this == ELIGIBLE;

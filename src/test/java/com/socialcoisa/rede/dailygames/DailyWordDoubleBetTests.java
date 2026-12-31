@@ -93,6 +93,11 @@ class DailyWordDoubleBetTests {
 		assertEquals("WON", jdbc.queryForObject("select double_status from daily_word_sessions where user_id='u1'",
 			String.class));
 		assertEquals(List.of("u1"), service.payoutOrder(DAY));
+		var entry = service.leaderboard().items().get(0);
+		assertEquals("ana", entry.username());
+		assertTrue(entry.doubled());
+		assertEquals(1, entry.doubleAttemptsA());
+		assertEquals(2, entry.doubleAttemptsB());
 	}
 
 	@Test
@@ -128,6 +133,7 @@ class DailyWordDoubleBetTests {
 		assertEquals(0, service.payoutOrder(DAY).size());
 		assertEquals("LOST", jdbc.queryForObject("select double_status from daily_word_sessions where user_id='u2'",
 			String.class));
+		assertTrue(service.leaderboard().items().isEmpty());
 	}
 
 	@Test

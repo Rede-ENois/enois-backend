@@ -172,11 +172,64 @@ O scheduler escolhe o nó em duas etapas: **filtro** e **ordem**.
 
 O filtro exclui quem não pode receber a tarefa agora: nó morto (heartbeat velho), nó **fora do
 balanceamento** (janela de remoção vigente), perfil que não cobre o tipo, classe de dado que não pode
-sair da infra autorizada, sem vaga, CPU saturada e **memória declarada esgotada**.
+sair da infra autorizada, sem vaga, CPU saturada, **memória declarada esgotada** e — para tarefa que
+grava disco (`EDGE_CACHE`, `EDGE_DELIVER`, `MEDIA_TRANSCODE`, `MEDIA_THUMBNAIL`, `OBJECT_PUT`) — nó
+que reportou **disco livre zero** (`observedDiskFreeMb <= 0`). Disco não medido (`null`) não barra:
+“não mediu” não é “sem espaço”.
 
-A ordem é por **saúde e depois por folga**: nó saudável antes de nó degradado; dentro do mesmo grupo,
-quem tem mais vagas livres proporcionalmente. Empate é resolvido por jitter, senão o primeiro da
-lista viraria gargalo.
+A ordem é por **saúde, origem, região e nota de carga**: nó saudável antes de nó degradado; dentro do
+mesmo grupo, nó `NODE_LOCAL` antes dos demais; depois nó da região do pedido antes de outras regiões;
+e dentro do mesmo grupo de região vence a **maior nota de carga** (`NodeLoadScorer`), que combina
+sete folgas normalizadas entre 0 e 1 com pesos conforme o tipo de tarefa:
+
+| dimensão | como é medida | `null` / sem referência |
+|---|---|---|
+| vagas | `(concorrência − rodando − reservado na rodada − claims não reportados) / concorrência` | — (rodando ausente = 0) |
+| CPU | `1 − cpuPercent/100` | 1 (neutro) |
+| memória | `1 − memóriaUsada / memóriaDeclarada` | 1 (neutro) |
+| disco | `discoLivre / discoTotal` medidos | 1 (neutro) |
+| velocidade do disco | média entre `1 − latênciaDisco / maxLatênciaDisco` e `iops / maxIops` da rodada | 1 (neutro) se latência e IOPS ausentes |
+| banda | `bandaDeclarada / maxBandaDeclarada` da rodada (teto cedido, não uso instantâneo) | 1 (neutro) se declarada 0 ou sem referência |
+| saúde | média entre `1 − falhasSeguidas/3` e `1 − latência/30 s` | latência `null` = 1 |
+
+| tipo de tarefa | vagas | CPU | memória | disco | vel. disco | banda | saúde |
+|---|---|---|---|---|---|---|---|
+| armazenamento (`OBJECT_PUT`/`OBJECT_GET`) | 0,25 | 0,05 | 0,10 | **0,30** | 0,10 | 0,05 | 0,15 |
+| borda (`EDGE_CACHE`/`EDGE_DELIVER`) | 0,25 | 0,05 | 0,05 | 0,25 | 0,05 | **0,15** | 0,20 |
+| mídia (`MEDIA_TRANSCODE`/`MEDIA_THUMBNAIL`) | 0,25 | **0,25** | 0,15 | 0,10 | 0,10 | 0,05 | 0,10 |
+| API/leitura (`API_REQUEST`/`READ_QUERY`) | **0,30** | 0,15 | 0,10 | 0,05 | 0,05 | 0,15 | 0,20 |
+| genérica (`ASYNC_JOB`) | **0,35** | 0,20 | 0,15 | 0,05 | 0,05 | 0,05 | 0,15 |
+
+Velocidade de disco e banda são **relativas ao conjunto de candidatos da rodada** (maior banda
+declarada, menor latência de disco e mais IOPS medidas), porque não há limiar absoluto de contrato
+para elas; IOPS e latência de disco vêm do heartbeat (`observed_disk_iops`,
+`observed_disk_latency_ms`). Com todas as medidas nulas e a mesma banda declarada, a nota é
+estritamente crescente na folga de vagas — o comportamento anterior continua valendo para runtime
+antigo. O desempate final segue sendo jitter, só quando a nota é idêntica.
+
+**Duas instâncias do Control Plane não dividem a mesma vaga.** `dispatchPending` lê os candidatos
+com trava de linha pessimista (`findCandidatesForUpdate`, ordenada por id para evitar deadlock) até o
+commit: a segunda instância espera a primeira confirmar os claims e relê a ocupação já gravada em vez
+de partir do mesmo heartbeat antigo. A ordem estável por id e a trava só na transação de despacho
+(leitura de painel/modo continua sem trava) evitam deadlock e não bloqueiam heartbeat por muito
+tempo.
+
+**Designação em voo ocupa vaga.** Além do que a rodada corrente reservou, o scheduler desconta os
+claims `DISPATCHED` ainda vivos abertos **depois do último heartbeat** do nó (`dispatched_at >
+last_seen_at`): o nó ainda não teve como reportá-los em `observed_running_tasks`, e ler só o número
+antigo permitia rodadas seguidas antes do próximo heartbeat multiplicarem a mesma vaga declarada.
+Claims anteriores ao último contato já estão representados pelo número que o nó reportou (ou pelo
+slot que a conclusão liberou) e não são descontados duas vezes. O mesmo critério vale para a
+capacidade que o modo operacional usa em `NetworkModeService.availableCapacity`: vagas já
+comprometidas por claims ainda não reportados não contam como livres, então uma fila recém-designada
+não deixa a razão fila/vagas artificialmente baixa e não evita o `HIGH_LOAD`.
+
+**A capacidade do modo é por tipo pendente.** Quando há fila, `availableCapacity` conta apenas as
+vagas de nós que conseguem executar algum tipo pendente (perfil autorizado, capacidade do executor
+declarada em `executor_task_types` e, para tarefa que grava disco, disco não esgotado). Se algum
+tipo pendente não tem nenhum nó capaz com vaga, a capacidade é zero e a razão é infinita —
+`HIGH_LOAD` —, em vez de parecer folgada somando vagas de um perfil que não serve para aquela
+fila. Sem fila, todas as vagas saudáveis continuam contando como antes.
 
 Saúde é **medida**, não declarada, e mora em quatro colunas de `network_nodes` (V311):
 
@@ -214,10 +267,10 @@ do combinado — o container do nó estoura e a tarefa morre com ele.
 
 | limite declarado | como a rede respeita |
 |---|---|
-| `cpuCores` | vira `concurrencyLimit()`; o despacho desconta o que a rodada já entregou |
-| `memoryMb` | `memoryExhausted()`: memória observada ≥ teto declarado tira o nó do filtro e da conta de vagas |
-| `diskMb` | teto do estado de conteúdo no volume do nó (`edge/` + `replica/`); o runtime mede antes de gravar — ver a seção seguinte |
-| `bandwidthMbps` | teto de taxa das transferências de corpo do runtime (`--limit-rate` no curl, `Mbps × 125` kB/s) — ver §7.3 |
+| `cpuCores` | vira `concurrencyLimit()`; o despacho desconta o que a rodada já entregou e a CPU observada entra na nota de carga |
+| `memoryMb` | `memoryExhausted()`: memória observada ≥ teto declarado tira o nó do filtro e da conta de vagas; abaixo do teto, o uso reduz a nota de carga |
+| `bandwidthMbps` | teto de taxa das transferências no runtime (`--limit-rate`) e capacidade relativa da nota para tarefas de rede; não vira uso instantâneo porque o nó não mede banda livre por intervalo |
+| `diskMb` | teto do estado de conteúdo no volume do nó (`edge/` + `replica/`); o runtime mede antes de gravar — ver a seção seguinte; disco livre zero medido barra tarefa que grava disco e disco livre/velocidade proporcional do disco entram na nota |
 
 **Sem reporte, o nó continua elegível.** Não medir não é estar cheio: um nó que não manda
 `memoryMb` no heartbeat não tem o que comparar com o teto, e excluí-lo puniria o runtime antigo por

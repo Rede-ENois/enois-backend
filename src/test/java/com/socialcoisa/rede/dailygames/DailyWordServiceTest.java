@@ -1,6 +1,7 @@
 package com.socialcoisa.rede.dailygames;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,7 +33,8 @@ class DailyWordServiceTest {
 			"jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
 		new ResourceDatabasePopulator(new ClassPathResource("db/migration/V118__daily_word_games.sql"),
 			new ClassPathResource("db/migration/V119__daily_maze_games.sql"),
-			new ClassPathResource("db/migration/V247__daily_games_integrity_flag.sql")).execute(ds);
+			new ClassPathResource("db/migration/V247__daily_games_integrity_flag.sql"),
+			new ClassPathResource("db/migration/V412__daily_word_double_bet.sql")).execute(ds);
 		JdbcTemplate jdbc = new JdbcTemplate(ds);
 		jdbc.execute("create table users (id varchar(255), username varchar(80), name varchar(160))");
 		jdbc.update("insert into users values ('u1','ana','Ana'),('u2','bia','Bia')");
@@ -94,7 +96,11 @@ class DailyWordServiceTest {
 		verify(coins).recordPresence("u2");
 		assertEquals("WON", service.guess("u1", answer, "request_0003", null).status());
 		assertEquals(1, jdbc.queryForObject("select count(*) from daily_word_challenges", Integer.class));
-		assertEquals("bia", service.leaderboard().items().get(0).username());
+		var entry = service.leaderboard().items().get(0);
+		assertEquals("bia", entry.username());
+		assertFalse(entry.doubled());
+		assertNull(entry.doubleAttemptsA());
+		assertNull(entry.doubleAttemptsB());
 	}
 
 	@Test

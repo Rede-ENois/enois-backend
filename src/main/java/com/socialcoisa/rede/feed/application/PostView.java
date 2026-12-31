@@ -11,6 +11,7 @@ import com.socialcoisa.rede.feed.domain.Counters;
 import com.socialcoisa.rede.feed.domain.Post;
 import com.socialcoisa.rede.feed.domain.PostType;
 import com.socialcoisa.rede.feed.domain.ReactionType;
+import com.socialcoisa.rede.feed.domain.Visibility;
 import com.socialcoisa.rede.media.application.MediaSummaryView;
 import com.socialcoisa.rede.profile.application.ContributorTagView;
 import com.socialcoisa.rede.profile.application.NameStyleView;
@@ -89,7 +90,9 @@ public record PostView(String id, String authorId, String authorUsername, String
 		 * Fixado no topo do próprio perfil (#1139 do app): só a lista de posts do perfil marca; o
 		 * card mostra o selo e o front o mantém no topo, fora da ordem cronológica.
 		 */
-		boolean pinned) {
+		boolean pinned,
+		/** Visibilidade da publicação; consumidores externos (cache/continuidade) só compartilham PUBLIC. */
+		Visibility visibility) {
 
 	/** The question has an accepted answer (derived, so it can never disagree with the id). */
 	@JsonProperty
@@ -110,7 +113,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			counters, currentUserReaction, communityId, community, editedAt, expiresAt,
 			authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor, repostWithOpinion,
 			repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
-			authorContributor, communityNotes, myNote, acceptedCommentId, poll, by, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, pinned);
+			authorContributor, communityNotes, myNote, acceptedCommentId, poll, by, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, pinned, visibility);
 	}
 
 	/**
@@ -128,7 +131,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			post.type(), post.content(), null, null, post.tags(), post.mediaIds(), post.createdAt(), post.counters(),
 			null, post.communityId(), null, post.editedAt(), post.expiresAt(), post.authorIdentity(), null,
 			post.topic(), post.repostOf(), post.repostOfAuthor(), post.repostWithOpinion(), null, List.of(), null,
-			null, post.mediaSpoiler(), null, null, List.of(), null, post.acceptedCommentId(), null, null, false, List.of(), false, null, false, false, false);
+			null, post.mediaSpoiler(), null, null, List.of(), null, post.acceptedCommentId(), null, null, false, List.of(), false, null, false, false, false, post.visibility());
 	}
 
 	public static PostView from(Post post, String authorUsername, String authorName, String authorAvatar) {
@@ -155,7 +158,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			post.mediaIds(), post.createdAt(), post.counters(), null, post.communityId(), null, post.editedAt(),
 			post.expiresAt(), authorIdentity, null, post.topic(), post.repostOf(), post.repostOfAuthor(),
 			post.repostWithOpinion(), null, List.of(), null, null, post.mediaSpoiler(), null, null, List.of(), null,
-			post.acceptedCommentId(), null, null, false, List.of(), false, null, false, false, false);
+			post.acceptedCommentId(), null, null, false, List.of(), false, null, false, false, false, post.visibility());
 	}
 
 	/** Anexa a moldura do avatar do autor (cosmético) depois do enriquecimento do perfil. */
@@ -164,7 +167,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			content, pageHtml, articleBody, tags, mediaIds, createdAt, counters, currentUserReaction, communityId,
 			community, editedAt, expiresAt, authorIdentity, frame, topic, repostOf, repostOfAuthor, repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar,
 			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	public PostView withCurrentUserReaction(ReactionType reaction) {
@@ -172,7 +175,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			content, pageHtml, articleBody, tags, mediaIds, createdAt, counters, reaction, communityId, community,
 			editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor, repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar,
 			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa o HTML da pagina; so o post unico faz isso (ver {@link #from(Post)}). */
@@ -181,7 +184,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			content, pageHtml, articleBody, tags, mediaIds, createdAt, counters, currentUserReaction, communityId,
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor, repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar,
 			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa a comunidade (nome + participacao do leitor) depois do enriquecimento. */
@@ -190,7 +193,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			content, pageHtml, articleBody, tags, mediaIds, createdAt, counters, currentUserReaction, communityId,
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor, repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar,
 			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa a citação do original (só reposts com opinião precisam; a listagem busca em lote). */
@@ -200,7 +203,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, originalContent, originalMediaIds == null ? List.of() : originalMediaIds, originalAvatar,
 			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	public PostView withReactionSummary(Map<ReactionType, Long> summary) {
@@ -208,7 +211,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			content, pageHtml, articleBody, tags, mediaIds, createdAt, counters, currentUserReaction, communityId,
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, summary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa o corpo do artigo; so a leitura do post unico faz isso (mesma regra da pagina). */
@@ -219,7 +222,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, style,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa a tag de contribuinte do autor (cosmetica) depois de conferir os selos ativos. */
@@ -229,7 +232,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle, tag,
 			communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa o selo "Humanidade Comprovada" do autor (cosmetico; lote por pagina). */
@@ -239,7 +242,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media,
-			verified, authorHeadline, false, authorBirthdayToday, pinned);
+			verified, authorHeadline, false, authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa o selo "Apoiador" do autor (cosmetico; lote por pagina, como o de humanidade). */
@@ -249,7 +252,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media,
-			authorHumanityVerified, authorHeadline, apoiador, authorBirthdayToday, pinned);
+			authorHumanityVerified, authorHeadline, apoiador, authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa o titulo profissional do autor (headline do perfil; lote por pagina). */
@@ -259,7 +262,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media,
-			authorHumanityVerified, headline, authorApoiador, authorBirthdayToday, pinned);
+			authorHumanityVerified, headline, authorApoiador, authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa as notas de rodape aprovadas e a nota do leitor (cosmetico; lote por pagina). */
@@ -269,7 +272,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, notes == null ? List.of() : List.copyOf(notes), mine, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa o estado da enquete (lote por pagina nas leituras; resposta direta no voto). */
@@ -279,7 +282,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Marca se o leitor corrente já republicou este post (batch no enrich). */
@@ -287,7 +290,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 		return new PostView(id, authorId, authorUsername, authorName, authorAvatar, authorBadge, authorBadges, type,
 			content, pageHtml, articleBody, tags, mediaIds, createdAt, counters, currentUserReaction, communityId, community,
 			editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor, repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar,
-			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, value, media, authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, pinned);
+			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, value, media, authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Resolves {@code mediaIds} against a page-wide lookup (see GetMediaSummariesUseCase). */
@@ -297,7 +300,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted,
-			MediaSummaryView.inOrder(mediaIds, byId), authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, pinned);
+			MediaSummaryView.inOrder(mediaIds, byId), authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, pinned, visibility);
 	}
 
 	public PostView withArticleBody(String body) {
@@ -305,7 +308,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			content, pageHtml, body, tags, mediaIds, createdAt, counters, currentUserReaction, communityId, community,
 			editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor, repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar,
 			reactionSummary, mediaSpoiler, authorStyle, authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media, authorHumanityVerified, authorHeadline, authorApoiador,
-			authorBirthdayToday, pinned);
+			authorBirthdayToday, pinned, visibility);
 	}
 
 	/** Anexa a tag "Aniversariante" do autor (cosmetico; lote por pagina). */
@@ -315,7 +318,7 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media,
-			authorHumanityVerified, authorHeadline, authorApoiador, birthdayToday, pinned);
+			authorHumanityVerified, authorHeadline, authorApoiador, birthdayToday, pinned, visibility);
 	}
 
 	/** Marca o post como o fixado no topo do perfil; só a leitura de `GET /users/{username}/posts` faz isso. */
@@ -325,6 +328,6 @@ public record PostView(String id, String authorId, String authorUsername, String
 			community, editedAt, expiresAt, authorIdentity, authorAvatarFrame, topic, repostOf, repostOfAuthor,
 			repostWithOpinion, repostOfContent, repostOfMediaIds, repostOfAvatar, reactionSummary, mediaSpoiler, authorStyle,
 			authorContributor, communityNotes, myNote, acceptedCommentId, poll, repostedBy, currentUserReposted, media,
-			authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, value);
+			authorHumanityVerified, authorHeadline, authorApoiador, authorBirthdayToday, value, visibility);
 	}
 }

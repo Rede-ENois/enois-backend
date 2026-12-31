@@ -26,6 +26,7 @@ import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NetworkMode;
 import com.socialcoisa.rede.network.domain.NetworkRegions;
 import com.socialcoisa.rede.network.domain.NetworkTask;
+import com.socialcoisa.rede.network.domain.NodeLoadScorer;
 import com.socialcoisa.rede.network.domain.NodeProfile;
 import com.socialcoisa.rede.network.domain.TaskStatus;
 import com.socialcoisa.rede.network.domain.TaskType;
@@ -65,6 +66,8 @@ public class NetworkTaskService {
 	 * (fail-closed) — nunca "aceita porque nao deu para conferir".
 	 */
 	private final org.springframework.beans.factory.ObjectProvider<MediaResultVerifier> mediaResults;
+	/** Conferência da miniatura: job próprio (V422), mesmo critério do transcode. */
+	private final org.springframework.beans.factory.ObjectProvider<MediaThumbnailVerifier> thumbnailResults;
 	/*
 	 * Mesmo padrao da midia: a conferencia so vale para EDGE_DELIVER, e o provider permite que a
 	 * implementacao nao exista sem quebrar o scheduler. Ausente, a entrega NAO conclui.
@@ -89,6 +92,7 @@ public class NetworkTaskService {
 	private final Duration quarantineWindow;
 
 	NetworkTaskService(NetworkTaskRepository tasks, NetworkNodeRepository nodes, org.springframework.beans.factory.ObjectProvider<MediaResultVerifier> mediaResults,
+			org.springframework.beans.factory.ObjectProvider<MediaThumbnailVerifier> thumbnailResults,
 			org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.network.application.port.out.EdgeDeliverVerifier> edgeDeliveries,
 			org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.network.application.port.out.StorageResultVerifier> storageResults,
 			org.springframework.beans.factory.ObjectProvider<
@@ -102,6 +106,7 @@ public class NetworkTaskService {
 		this.tasks = tasks;
 		this.nodes = nodes;
 		this.mediaResults = mediaResults;
+		this.thumbnailResults = thumbnailResults;
 		this.edgeDeliveries = edgeDeliveries;
 		this.storageResults = storageResults;
 		this.observability = observability;
@@ -173,7 +178,10 @@ public class NetworkTaskService {
 		if (pending.isEmpty()) {
 			return 0;
 		}
-		List<NetworkNode> candidates = nodes.findCandidates(now.minus(nodeStaleAfter), MAX_LIST);
+		// Trava os candidatos até o commit: outra instância do Control Plane que despache no mesmo
+		// instante espera esta rodada confirmar os claims e relê a ocupação já gravada, em vez de
+		// reservar as mesmas vagas a partir do mesmo heartbeat antigo.
+		List<NetworkNode> candidates = nodes.findCandidatesForUpdate(now.minus(nodeStaleAfter), MAX_LIST);
 		// Regiões evacuadas são lidas UMA vez por rodada, como os candidatos: a escolha de cada tarefa
 		// consulta a mesma resposta, e uma declaração que chegue no meio da rodada vale na próxima.
 		List<String> evacuated = regions.outOfService();
@@ -181,11 +189,15 @@ public class NetworkTaskService {
 		// este contador, dez tarefas na fila iam todas para o mesmo nó de quatro núcleos: cada escolha
 		// relia a lista de candidatos, que ainda dizia "zero rodando", e a concorrência declarada pelo
 		// participante era ignorada justamente quando havia trabalho para distribuir. O mapa é local da
-		// rodada — quem de fato executa continua sendo o nó, e o próximo heartbeat dele corrige a conta.
-		Map<String, Integer> reserved = new HashMap<>();
+		// rodada e já nasce com as designações vivas feitas depois do último heartbeat (que o nó ainda
+		// não teve como reportar em observedRunningTasks) — sem isso, rodadas seguidas antes do
+		// próximo heartbeat multiplicavam a mesma vaga. Quem de fato executa continua sendo o nó, e o
+		// próximo heartbeat dele corrige a conta.
+		Map<String, Integer> reserved = unreportedReservations(candidates, now);
+		NodeLoadScorer.Context loadContext = NodeLoadScorer.Context.of(candidates);
 		int dispatched = 0;
 		for (NetworkTask task : pending) {
-			Optional<NetworkNode> chosen = choose(task, candidates, evacuated, now, reserved);
+			Optional<NetworkNode> chosen = choose(task, candidates, evacuated, now, reserved, loadContext);
 			if (chosen.isEmpty()) {
 				// Sem nó elegível a tarefa fica na fila: o próximo ciclo tenta de novo. Não é erro —
 				// é a rede sem capacidade agora, e matar a tarefa seria perder trabalho.
@@ -410,12 +422,8 @@ public class NetworkTaskService {
 			// Mídia não se aceita pela declaração do nó: o arquivo entregue é medido e comparado com
 			// o tamanho e o hash que o nó declarou. Os demais tipos não passam por aqui, e por isso
 			// continuam exatamente como estavam.
-			if (task.taskType() == TaskType.MEDIA_TRANSCODE) {
-				MediaResultVerifier verifier = mediaResults.getIfAvailable();
-				MediaResultVerifier.Verification verification = verifier == null
-					? MediaResultVerifier.Verification.refused("MEDIA_VERIFIER_UNAVAILABLE",
-						"Conferencia de midia indisponivel.", true)
-					: verifier.verify(task, command.output());
+			if (task.taskType() == TaskType.MEDIA_TRANSCODE || task.taskType() == TaskType.MEDIA_THUMBNAIL) {
+				MediaResultVerifier.Verification verification = verifyMediaResult(task, command.output());
 				if (!verification.ok()) {
 					audit.record(node.id(), "NETWORK_TASK_RESULT_REFUSED", task.id(),
 						"{\"status\":\"" + verification.status() + "\"}");
@@ -500,6 +508,12 @@ public class NetworkTaskService {
 				verifier.recordFailure(task, error, command.retryable());
 			}
 		}
+		else if (task.taskType() == TaskType.MEDIA_THUMBNAIL) {
+			MediaThumbnailVerifier verifier = thumbnailResults.getIfAvailable();
+			if (verifier != null) {
+				verifier.recordFailure(task, error, command.retryable());
+			}
+		}
 		if (command.retryable() && task.attempt() < maxAttempts) {
 			Instant next = now.plus(backoff(task.attempt()));
 			tasks.requeue(task.id(), command.attempt(), error, next, now);
@@ -507,6 +521,22 @@ public class NetworkTaskService {
 		}
 		tasks.fail(task.id(), command.attempt(), error, now);
 		return new ResultOutcome(task.id(), TaskStatus.FAILED.name(), true, null);
+	}
+
+	/** Conferência do resultado de mídia (transcode ou miniatura), fail-closed quando ausente. */
+	private MediaResultVerifier.Verification verifyMediaResult(NetworkTask task, String output) {
+		if (task.taskType() == TaskType.MEDIA_THUMBNAIL) {
+			MediaThumbnailVerifier verifier = thumbnailResults.getIfAvailable();
+			return verifier == null
+				? MediaResultVerifier.Verification.refused("MEDIA_THUMBNAIL_VERIFIER_UNAVAILABLE",
+					"Conferencia de miniatura indisponivel.", true)
+				: verifier.verify(task, output);
+		}
+		MediaResultVerifier verifier = mediaResults.getIfAvailable();
+		return verifier == null
+			? MediaResultVerifier.Verification.refused("MEDIA_VERIFIER_UNAVAILABLE",
+				"Conferencia de midia indisponivel.", true)
+			: verifier.verify(task, output);
 	}
 
 	/** Cancela uma tarefa que ainda não terminou. Cancelar o que já terminou é 409 confesso. */
@@ -577,13 +607,15 @@ public class NetworkTaskService {
 	 * Escolhe o nó para a tarefa.
 	 *
 	 * <p>Filtro primeiro (vivo, fora da janela de remoção, perfil cobre o tipo, classe de dado pode
-	 * ir para este nó, tem vaga, não está saturado, não esgotou a memória declarada), depois ordenação
-	 * por saúde, origem, região e folga: nó degradado (lento ou errando recentemente) perde prioridade
-	 * para todos os saudáveis; entre os saudáveis, o nó da infraestrutura do Énóis ({@code NODE_LOCAL})
-	 * vem antes dos demais; dentro do mesmo grupo de origem, o nó da região do pedido vem antes de nós
-	 * de outras regiões; e dentro do mesmo grupo de região quem tem mais vaga proporcional recebe.
-	 * Empate é resolvido por jitter — sem ele, todos os nós empatados receberiam sempre na mesma ordem
-	 * e o primeiro da lista viraria gargalo.</p>
+	 * ir para este nó, tem vaga, não está saturado, não esgotou a memória declarada e, para tarefa
+	 * que grava disco, não reportou disco livre zero), depois ordenação por saúde, origem, região e
+	 * nota de carga: nó degradado (lento ou errando recentemente) perde prioridade para todos os
+	 * saudáveis; entre os saudáveis, o nó da infraestrutura do Énóis ({@code NODE_LOCAL}) vem antes
+	 * dos demais; dentro do mesmo grupo de origem, o nó da região do pedido vem antes de nós de
+	 * outras regiões; e dentro do mesmo grupo de região quem tem a maior nota de carga
+	 * ({@link NodeLoadScorer}) recebe — a nota combina vagas, CPU, memória, disco e saúde com pesos
+	 * do tipo de tarefa. Empate é resolvido por jitter — sem ele, todos os nós empatados receberiam
+	 * sempre na mesma ordem e o primeiro da lista viraria gargalo.</p>
 	 *
 	 * <p>A remoção temporária é filtro, não penalidade: um nó que falhou
 	 * {@link NetworkNode#FAILURE_STREAK_LIMIT} vezes seguidas fica fora da lista até a janela vencer.
@@ -595,7 +627,7 @@ public class NetworkTaskService {
 	 * passa por cima do limite de concorrência que o participante declarou.</p>
 	 */
 	private Optional<NetworkNode> choose(NetworkTask task, List<NetworkNode> candidates, List<String> evacuated,
-			Instant now, Map<String, Integer> reserved) {
+			Instant now, Map<String, Integer> reserved, NodeLoadScorer.Context loadContext) {
 		List<NetworkNode> eligible = candidates.stream()
 			// Região evacuada é FILTRO, ao contrário da afinidade (ADR-012), e a diferença é o que
 			// "evacuar" significa: afinidade é preferência entre nós que podem executar; evacuação é
@@ -617,19 +649,51 @@ public class NetworkTaskService {
 			.filter(node -> hasRoom(node, reserved))
 			.filter(node -> !node.saturated())
 			.filter(node -> !node.memoryExhausted())
+			// Disco cheio (medido como zero) só barra quem grava no volume; tarefa que só consome
+			// rede/CPU continua elegível no mesmo nó.
+			.filter(node -> !task.taskType().needsDisk() || !node.diskExhausted())
 			.sorted(Comparator.comparing(NetworkTaskService::degraded)
 				.thenComparing(NetworkTaskService::localPriority)
 				.thenComparing(Comparator.comparingInt(node -> regionPenalty(task.region(), node)))
-				.thenComparing(Comparator.<NetworkNode>comparingDouble(node -> slack(node, reserved)).reversed())
+				.thenComparing(Comparator.<NetworkNode>comparingDouble(
+					node -> NodeLoadScorer.score(task, node, reserved, loadContext)).reversed())
 				.thenComparingDouble(node -> ThreadLocalRandom.current().nextDouble()))
 			.toList();
 		return eligible.stream().findFirst();
 	}
 
 	/**
-	 * O nó ainda tem vaga depois do que esta rodada já reservou. O nó que reporta em execução e o
-	 * que já recebeu nesta rodada são o mesmo tipo de ocupação — contá-los juntos é o que mantém a
-	 * designação dentro do limite declarado.
+	 * Reservas feitas depois do último heartbeat e ainda não observadas em {@code runningTasks}.
+	 * Claims novos demais para aparecer no heartbeat contam como ocupação; claims anteriores ao
+	 * último contato já estão representados pelo número que o nó reportou (ou pelo slot que a
+	 * conclusão liberou) e não podem ser descontados duas vezes.
+	 */
+	private Map<String, Integer> unreportedReservations(List<NetworkNode> candidates, Instant now) {
+		Map<String, Integer> reserved = new HashMap<>();
+		if (candidates.isEmpty()) {
+			return reserved;
+		}
+		Map<String, NetworkNode> byId = new HashMap<>();
+		for (NetworkNode node : candidates) {
+			byId.put(node.id(), node);
+		}
+		for (NetworkTaskRepository.InFlightClaim claim : tasks.listInFlightClaims(byId.keySet(), now)) {
+			NetworkNode node = byId.get(claim.nodeId());
+			if (node == null) {
+				continue;
+			}
+			if (node.lastSeenAt() == null || claim.dispatchedAt() == null
+				|| claim.dispatchedAt().isAfter(node.lastSeenAt())) {
+				reserved.merge(claim.nodeId(), 1, Integer::sum);
+			}
+		}
+		return reserved;
+	}
+
+	/**
+	 * O nó ainda tem vaga depois do que esta rodada já reservou. O nó que reporta em execução, o
+	 * claim ainda não observado pelo último heartbeat e o que já recebeu nesta rodada são o mesmo
+	 * tipo de ocupação — contá-los juntos é o que mantém a designação dentro do limite declarado.
 	 */
 	private static boolean hasRoom(NetworkNode node, Map<String, Integer> reserved) {
 		return node.runningTasks() + reserved.getOrDefault(node.id(), 0) < node.concurrencyLimit();
@@ -683,16 +747,6 @@ public class NetworkTaskService {
 			return 0;
 		}
 		return taskRegion.equalsIgnoreCase(node.region()) ? 0 : 1;
-	}
-
-	/**
-	 * Folga do nó: vagas livres sobre o limite, descontando o que esta rodada já entregou. Quem tem
-	 * mais folga recebe a próxima tarefa — e quem recebeu nesta rodada vai perdendo a preferência,
-	 * que é o que espalha a fila em vez de empilhar tudo no primeiro nó da ordem.
-	 */
-	private static double slack(NetworkNode node, Map<String, Integer> reserved) {
-		int free = node.concurrencyLimit() - node.runningTasks() - reserved.getOrDefault(node.id(), 0);
-		return (double) Math.max(0, free) / node.concurrencyLimit();
 	}
 
 	/**

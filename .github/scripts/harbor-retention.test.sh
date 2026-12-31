@@ -107,19 +107,19 @@ PY
 
 # --- cenários ------------------------------------------------------------------------------
 
-# 1. Três builds de produção: mantém os dois mais recentes (por push_time) e apaga o mais antigo.
-rodar_cenario "mantém a atual + 1 backup de produção" '[
+# 1. Três builds de produção: mantém só o mais recente (por push_time) e apaga os antigos.
+rodar_cenario "mantém apenas a produção atual" '[
   {"digest":"sha256:aatual","push_time":"2026-11-04T10:00:00Z","tags":[{"name":"main-aaa1111"}]},
   {"digest":"sha256:anterior","push_time":"2026-11-03T10:00:00Z","tags":[{"name":"main-bbb2222"}]},
   {"digest":"sha256:velha","push_time":"2026-11-01T10:00:00Z","tags":[{"name":"main-ccc3333"}]}
-]' "sha256:velha"
+]' "sha256:anterior sha256:velha"
 
 # 2. A tag flutuante `main` sobrevive mesmo apontando para um digest antigo.
 rodar_cenario "a tag flutuante main sobrevive" '[
   {"digest":"sha256:aatual","push_time":"2026-11-04T10:00:00Z","tags":[{"name":"main-aaa1111"}]},
   {"digest":"sha256:anterior","push_time":"2026-11-03T10:00:00Z","tags":[{"name":"main-bbb2222"}]},
   {"digest":"sha256:flutuante","push_time":"2026-10-01T10:00:00Z","tags":[{"name":"main"}]}
-]' ""
+]' "sha256:anterior"
 
 # 3. QA antiga sai; a mais nova da QA fica (é a que roda na QA).
 rodar_cenario "guarda só a QA mais recente" '[

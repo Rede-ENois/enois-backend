@@ -498,6 +498,11 @@ class NetworkConfigServiceTests {
 		}
 
 		@Override
+		public List<NetworkNode> findCandidatesForUpdate(Instant seenAfter, int limit) {
+			throw new AssertionError("nao usado");
+		}
+
+		@Override
 		public void recordOutcome(String id, boolean success, Long latencyMs) {
 			throw new AssertionError("nao usado");
 		}

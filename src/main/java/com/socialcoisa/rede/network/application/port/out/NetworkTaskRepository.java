@@ -45,6 +45,18 @@ public interface NetworkTaskRepository {
 	List<NetworkTask> findAssignedTo(String nodeId, Instant now, int limit);
 
 	/**
+	 * Tarefas designadas com claim vigente, só com nó e instante da designação. O despacho usa para
+	 * contar o que foi entregue depois do último heartbeat do nó e ainda não aparece em
+	 * {@code observedRunningTasks}; sem isso, rodadas seguidas antes do próximo heartbeat
+	 * multiplicavam a mesma vaga declarada.
+	 */
+	List<InFlightClaim> listInFlightClaims(Collection<String> nodeIds, Instant now);
+
+	/** Uma designação ainda viva: quem recebeu e quando o claim foi aberto. */
+	record InFlightClaim(String nodeId, Instant dispatchedAt) {
+	}
+
+	/**
 	 * Tarefas com alvo que ainda podem ser designadas — a leitura que rearma a aquisição periódica.
 	 *
 	 * <p>Existe para responder "já existe pedido em aberto para este nó?" sem varrer a fila: o alvo
@@ -148,6 +160,17 @@ public interface NetworkTaskRepository {
 
 	/** Uma célula do quadro: tipo (fila), estado e quantas tarefas. */
 	record QueueCount(TaskType taskType, TaskStatus status, long tasks) {
+	}
+
+	/**
+	 * Pendentes agrupadas por tipo e classe de dado: o insumo da capacidade efetiva. Tipo e classe
+	 * juntos porque um nó pode executar o tipo e não aceitar a classe (dado sensível só fica em nó
+	 * próprio), e a fila presa nessa combinação precisa aparecer como sem vaga.
+	 */
+	List<TypeClassCount> countPendingByTypeAndClass();
+
+	/** Uma célula da fila pendente: tipo, classe de dado e quantas tarefas esperam. */
+	record TypeClassCount(TaskType taskType, DataClass dataClass, long tasks) {
 	}
 
 	/** Tarefas terminais recentes, para o painel mostrar a DLQ e o histórico. */

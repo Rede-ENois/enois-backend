@@ -10,11 +10,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/daily-games/rewards")
 public class DailyGameRewardsController {
 
+	private final DailyGameRewardsService rewards;
+
+	DailyGameRewardsController(DailyGameRewardsService rewards) {
+		this.rewards = rewards;
+	}
+
 	public record PrizeTable(List<DailyGameRewardsService.PrizeTier> tiers) {
 	}
 
 	@GetMapping("/prizes")
 	public PrizeTable prizes() {
-		return new PrizeTable(DailyGameRewardsService.tiers());
+		return new PrizeTable(rewards.tiers());
 	}
 }

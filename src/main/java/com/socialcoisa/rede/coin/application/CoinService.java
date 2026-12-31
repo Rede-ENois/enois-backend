@@ -161,8 +161,9 @@ public class CoinService {
 	 * vigente, preservando o VALOR em reais.
 	 *
 	 * <p>NÃO é usada por recompensas passivas nem pela emissão automática (presença, sequência,
-	 * jogos, respostas, bônus de microprojeto): essas têm valor fixo em faíscas. Só serviço pago
-	 * cujo preço é definido em reais pode se converter. Nunca < 1 milésimo.</p>
+	 * respostas, bônus de microprojeto): essas têm valor fixo em faíscas. Jogos diários definem
+	 * o prêmio em reais e usam a regra própria em {@code DailyGameRewardsService}, com teto de
+	 * R$ 0,50 por faísca. Nunca < 1 milésimo.</p>
 	 */
 	public long scaledReward(long baseMf) {
 		return scaleReward(baseMf, rateService.currentBrlMicros());

@@ -80,6 +80,27 @@ class NetworkTaskPersistenceAdapter implements NetworkTaskRepository {
 	}
 
 	@Override
+	public List<InFlightClaim> listInFlightClaims(Collection<String> nodeIds, Instant now) {
+		if (nodeIds == null || nodeIds.isEmpty()) {
+			return List.of();
+		}
+		return repository.listInFlightClaims(nodeIds, now)
+			.stream()
+			.map(row -> new InFlightClaim((String) row[0], toInstant(row[1])))
+			.toList();
+	}
+
+	private static Instant toInstant(Object value) {
+		if (value instanceof Instant instant) {
+			return instant;
+		}
+		if (value instanceof java.sql.Timestamp timestamp) {
+			return timestamp.toInstant();
+		}
+		return null;
+	}
+
+	@Override
 	public List<NetworkTask> findPendingTargeted(String targetNodeId, Instant now, int limit) {
 		return repository.findPendingTargeted(targetNodeId, now, PageRequest.ofSize(limit))
 			.stream()
@@ -177,6 +198,15 @@ class NetworkTaskPersistenceAdapter implements NetworkTaskRepository {
 			.stream()
 			.map(row -> new QueueCount(TaskType.valueOf(row.getTaskType()), TaskStatus.valueOf(row.getStatus()),
 				row.getTasks()))
+			.toList();
+	}
+
+	@Override
+	public List<TypeClassCount> countPendingByTypeAndClass() {
+		return repository.countPendingGroupedByTypeAndClass()
+			.stream()
+			.map(row -> new TypeClassCount(TaskType.valueOf(row.getTaskType()),
+				DataClass.valueOf(row.getDataClass()), row.getTasks()))
 			.toList();
 	}
 

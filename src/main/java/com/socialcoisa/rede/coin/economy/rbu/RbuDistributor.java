@@ -24,6 +24,7 @@ import com.socialcoisa.rede.coin.application.CoinService;
 import com.socialcoisa.rede.coin.domain.EmissionSource;
 import com.socialcoisa.rede.coin.economy.PlatformClock;
 import com.socialcoisa.rede.moderation.adapters.out.persistence.UserSanctionJpaEntity;
+import com.socialcoisa.rede.presence.application.port.out.PresenceRepository;
 import com.socialcoisa.rede.profile.adapters.out.persistence.UserProfileJpaEntity;
 import com.socialcoisa.rede.shared.web.ApiException;
 
@@ -64,6 +65,7 @@ public class RbuDistributor {
 
 	private final RbuStore store;
 	private final SpringDataRbuAccounts accounts;
+	private final PresenceRepository presence;
 	private final RbuEligibilityPolicy eligibility;
 	private final CoinService coins;
 	private final PlatformClock clock;
@@ -109,7 +111,7 @@ public class RbuDistributor {
 	private final ReentrantLock running = new ReentrantLock();
 
 	public RbuDistributor(RbuStore store, SpringDataRbuAccounts accounts, RbuEligibilityPolicy eligibility,
-			CoinService coins, PlatformClock clock, @Value("${rede.coin.rbu.enabled:true}") boolean enabled,
+			PresenceRepository presence, CoinService coins, PlatformClock clock, @Value("${rede.coin.rbu.enabled:true}") boolean enabled,
 			@Value("${rede.coin.rbu.recovery-days:7}") int recoveryDays, CoinRateService rates,
 			CoinEconomyService economy, @Value("${rede.coin.rbu.dynamic.enabled:true}") boolean dynamicEnabled,
 			@Value("${rede.coin.rbu.dynamic.min-daily-mf:1000}") long minDailyMf,
@@ -122,6 +124,7 @@ public class RbuDistributor {
 		this.params = new RbuParams(dynamicEnabled, minDailyMf, maxDailyMf, runwayDays, reservePct, maxChangePct);
 		this.store = store;
 		this.accounts = accounts;
+		this.presence = presence;
 		this.eligibility = eligibility;
 		this.coins = coins;
 		this.clock = clock;
@@ -190,6 +193,7 @@ public class RbuDistributor {
 
 		// A varredura do dia serve para PLANEJAR (quem é elegível e quanto custa).
 		Set<String> credited = store.creditedUsers(day);
+		Set<String> activeToday = presence.usersSeenOn(day);
 		List<String> planned = new ArrayList<>();
 		Map<RbuEligibility, Integer> reasons = new EnumMap<>(RbuEligibility.class);
 		String cursor = "";
@@ -200,7 +204,7 @@ public class RbuDistributor {
 			}
 			Map<String, UserSanctionJpaEntity> sanctions = activeSanctions(page);
 			for (UserProfileJpaEntity profile : page) {
-				RbuEligibility verdict = eligibility.evaluate(snapshot(profile, sanctions), day);
+				RbuEligibility verdict = eligibility.evaluate(snapshot(profile, sanctions, activeToday), day);
 				reasons.merge(verdict, 1, Integer::sum);
 				if (verdict.payable() && !credited.contains(profile.id())) {
 					planned.add(profile.id());
@@ -467,6 +471,7 @@ public class RbuDistributor {
 	/** Preview para o admin: quem pode receber no dia e por quê, sem reservar nem pagar nada. */
 	public Map<String, RbuEligibility> preview(LocalDate day) {
 		Map<String, RbuEligibility> verdicts = new LinkedHashMap<>();
+		Set<String> activeToday = presence.usersSeenOn(day);
 		String cursor = "";
 		while (true) {
 			List<UserProfileJpaEntity> page = accounts.allAfter(cursor, PageRequest.of(0, PlatformClock.BATCH));
@@ -475,7 +480,7 @@ public class RbuDistributor {
 			}
 			Map<String, UserSanctionJpaEntity> sanctions = activeSanctions(page);
 			for (UserProfileJpaEntity profile : page) {
-				verdicts.put(profile.id(), eligibility.evaluate(snapshot(profile, sanctions), day));
+				verdicts.put(profile.id(), eligibility.evaluate(snapshot(profile, sanctions, activeToday), day));
 			}
 			cursor = page.get(page.size() - 1).id();
 		}
@@ -534,9 +539,9 @@ public class RbuDistributor {
 	}
 
 	private static RbuEligibilityPolicy.AccountSnapshot snapshot(UserProfileJpaEntity profile,
-			Map<String, UserSanctionJpaEntity> sanctions) {
+			Map<String, UserSanctionJpaEntity> sanctions, Set<String> activeToday) {
 		UserSanctionJpaEntity sanction = sanctions.get(profile.id());
 		return new RbuEligibilityPolicy.AccountSnapshot(profile.toDomain(),
-			sanction == null ? null : sanction.toDomain());
+			sanction == null ? null : sanction.toDomain(), activeToday.contains(profile.id()));
 	}
 }

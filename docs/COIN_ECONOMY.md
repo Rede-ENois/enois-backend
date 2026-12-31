@@ -48,8 +48,8 @@ continua fechado.
 2. Compara o giro com a **meta** (`target-turnover`, padrão 5% do estoque em circulação no
    período) e multiplica pela **escassez** do cofre: quanto menos faíscas restam no cofre em
    relação ao total, mais cada faísca vale. Emissão dilui e empurra para baixo.
-3. Aplica no máximo **1% de variação por publicação** (`max-step`) e respeita piso de 0,1 centavo
-   e teto de R$ 1,00 por faísca (`min-micros` / `max-micros`).
+3. Aplica no máximo **1% de variação por publicação** (`max-step`) e respeita piso de R$ 0,01
+   (1 centavo) e teto de R$ 1,00 por faísca (`min-micros` / `max-micros`).
 4. Se o valor mudou **e o período já fechou**, publica uma nova linha em `coin_rate_history` — a
    mini bolsa mostra o histórico. Sem mudança, nada é gravado.
 
@@ -206,7 +206,7 @@ permitir passos de 1%. A API expõe:
 | `rede.coin.economy.scarcity-weight` | `COIN_ECONOMY_SCARCITY_WEIGHT` | `0.5` |
 | `rede.coin.economy.sensitivity` | `COIN_ECONOMY_SENSITIVITY` | `0.25` |
 | `rede.coin.economy.max-step` | `COIN_ECONOMY_MAX_STEP` | `0.01` |
-| `rede.coin.economy.min-micros` | `COIN_ECONOMY_MIN_MICROS` | `1000` (0,1 centavo) |
+| `rede.coin.economy.min-micros` | `COIN_ECONOMY_MIN_MICROS` | `10000` (R$ 0,01) |
 | `rede.coin.economy.max-micros` | `COIN_ECONOMY_MAX_MICROS` | `1000000` (R$ 1,00) |
 | `rede.coin.purchase.enabled` | `COIN_PURCHASE_ENABLED` | `true` |
 | `rede.coin.purchase.fee-bps` | `COIN_PURCHASE_FEE_BPS` | `500` (5%) |

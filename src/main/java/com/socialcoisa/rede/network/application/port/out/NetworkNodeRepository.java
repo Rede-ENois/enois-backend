@@ -86,6 +86,14 @@ public interface NetworkNodeRepository {
 	List<NetworkNode> findCandidates(Instant seenAfter, int limit);
 
 	/**
+	 * Os mesmos candidatos, com trava de linha pessimista e ordem estável por id. O despacho usa
+	 * esta leitura para que duas instâncias do Control Plane não leiam o mesmo nó como vazio e
+	 * reservem, cada uma, a mesma vaga; a segunda espera a primeira confirmar os claims e enxerga
+	 * o que já foi ocupado. Ordem por id evita deadlock entre rodadas concorrentes.
+	 */
+	List<NetworkNode> findCandidatesForUpdate(Instant seenAfter, int limit);
+
+	/**
 	 * Grava o desfecho de uma tarefa no histórico de saúde do nó.
 	 *
 	 * <p>O streak de falha zera no sucesso e o de sucesso zera na falha: o que caracteriza nó doente

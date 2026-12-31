@@ -14,7 +14,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import com.socialcoisa.rede.coin.application.CoinService;
 
 /**
  * O fechamento do dia: as faíscas caem na carteira de quem completou, na ordem do placar,
@@ -48,6 +47,8 @@ class DailyGameRewardsSettlementTests {
 		LocalDate day = rewards.today().minusDays(3);
 		String champion = user("campea");
 		String runnerUp = user("vicedia");
+		String third = user("terceira");
+		String fourth = user("quarta");
 		String gaveUp = user("desistiu");
 		// Ranked first (same attempts, username sorts first), but the account is days old: no prize,
 		// and the prizes below it move up.
@@ -57,7 +58,7 @@ class DailyGameRewardsSettlementTests {
 			+ "where not exists (select 1 from daily_word_challenges where challenge_date=?)",
 			Date.valueOf(day), "AMORA", Date.valueOf(day));
 		Timestamp started = Timestamp.from(Instant.now().minusSeconds(600));
-		for (String id : new String[] { champion, runnerUp, gaveUp, newcomer }) {
+		for (String id : new String[] { champion, runnerUp, third, fourth, gaveUp, newcomer }) {
 			jdbc.update("insert into daily_word_sessions (challenge_date,user_id,status,started_at) values (?,?,'WON',?)",
 				Date.valueOf(day), id, started);
 		}
@@ -71,12 +72,22 @@ class DailyGameRewardsSettlementTests {
 			"req-r1-" + day, "AMIGO", "ABSENT,ABSENT,ABSENT,PRESENT,PRESENT");
 		jdbc.update("insert into daily_word_guesses values (?,?,?,?,?,?)", Date.valueOf(day), runnerUp, 2,
 			"req-r2-" + day, "AMORA", "CORRECT,CORRECT,CORRECT,CORRECT,CORRECT");
+		for (int attempt = 1; attempt <= 3; attempt++) {
+			jdbc.update("insert into daily_word_guesses values (?,?,?,?,?,?)", Date.valueOf(day), third,
+				attempt, "req-t" + attempt + "-" + day, "AMORA", "CORRECT,CORRECT,CORRECT,CORRECT,CORRECT");
+		}
+		for (int attempt = 1; attempt <= 4; attempt++) {
+			jdbc.update("insert into daily_word_guesses values (?,?,?,?,?,?)", Date.valueOf(day), fourth,
+				attempt, "req-q" + attempt + "-" + day, "AMORA", "CORRECT,CORRECT,CORRECT,CORRECT,CORRECT");
+		}
 
-		assertThat(rewards.settle(day)).isEqualTo(2);
+		assertThat(rewards.settle(day)).isEqualTo(4);
 
-		// Prêmio fixo: 1 faísca para qualquer posição (sem escala pela cotação, sem bônus de topo).
-		assertThat(prizeOf(day, champion)).isEqualTo(CoinService.FAIS(1L));
-		assertThat(prizeOf(day, runnerUp)).isEqualTo(CoinService.FAIS(1L));
+		// Prêmios em reais convertidos pela cotação: R$ 5, R$ 3, R$ 1 e R$ 0,50.
+		assertThat(prizeOf(day, champion)).isEqualTo(rewards.prizeFor(1));
+		assertThat(prizeOf(day, runnerUp)).isEqualTo(rewards.prizeFor(2));
+		assertThat(prizeOf(day, third)).isEqualTo(rewards.prizeFor(3));
+		assertThat(prizeOf(day, fourth)).isEqualTo(rewards.prizeFor(4));
 		assertThat(jdbc.queryForObject("select count(*) from coin_entries where ref_id like ?",
 			Integer.class, "jogos:palavras:" + day + ":" + gaveUp + "%")).isZero();
 		assertThat(jdbc.queryForObject("select count(*) from coin_entries where ref_id like ?",

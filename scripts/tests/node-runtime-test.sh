@@ -259,11 +259,11 @@ release_fixtures() {  # release_fixtures <tag> <versao> — nomes iguais aos do 
   dir="$TMP/rel-$tag"
   mkdir -p "$dir"
   printf '%s\n' "$versao" > "$dir/VERSION"
-  for f in docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh; do
+  for f in docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh node-gateway.py; do
     cp "$NODE_DIR/$f" "$dir/$f"
   done
   tar -C "$dir" -czf "$TMP/$asset" \
-    VERSION docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh
+    VERSION docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh node-gateway.py
   ( cd "$TMP" && sha256sum "$asset" > "$TMP/sums-${asset%.tar.gz}" )
 }
 release_fixtures 'slave-v1-qa@deadbeef' 'qa@deadbeef'
@@ -379,7 +379,7 @@ assert_contains 'sums sem a linha do asset recusa' "$out" 'não lista enois-node
 # é o que o painel usa para ver divergência de runtime entre nós.
 dirbad="$TMP/rel-bad"; mkdir -p "$dirbad"
 printf '%s\n' '0.1.0' > "$dirbad/VERSION"
-for f in docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh; do
+for f in docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh node-gateway.py; do
   cp "$NODE_DIR/$f" "$dirbad/$f"
 done
 # O asset tem NOME PRÓPRIO: `release_fixtures 'slave-v9'` já publicou um
@@ -388,7 +388,7 @@ done
 # confere" em vez de chegar ao VERSION, em 2 de 12 rodadas. Reusar um caminho publicado é a
 # corrida; um asset novo é a correção.
 tar -C "$dirbad" -czf "$TMP/enois-node-runtime-slave-v9-badversion.tar.gz" \
-  VERSION docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh
+  VERSION docker-compose.yml Dockerfile install.sh bootstrap.sh node-runtime.sh node-doctor.sh node-gateway.py
 ( cd "$TMP" && sha256sum 'enois-node-runtime-slave-v9-badversion.tar.gz' > "$TMP/sums-enois-node-runtime-slave-v9-badversion" )
 # REL_DOWNLOAD_OK precisa voltar a 1: o cenário do pacote adulterado o deixou em 0 e, como
 # `bootstrap_curl` regrava o mock com os valores ATUAIS das variáveis, todo cenário depois dele
@@ -725,6 +725,55 @@ auto_run >/dev/null 2>&1 && rc=0 || rc=$?
 assert_eq 'runtime-version inválida recusa' '1' "$rc"
 assert_not_contains 'e não chama o bootstrap' "$(cat "$TMP/bsp")" '--update'
 printf 'qa@11111111\n' > "$NHA/runtime-version"
+
+# ------------------------------------------------- gateway HTTP (install)
+# Gateway habilitado exige TLS do nó; sem node.crt no disco, --start pede o certificado
+# na rota de renovação usando a chave que o nó já tem, e sobe o profile `gateway`.
+GW="$TMP/node-home-gw"; mkdir -p "$GW"; chmod 711 "$GW"
+printf '%s\n' '{"nodeId":"nd_gw1"}' > "$GW/node.json"
+printf 'enk_gw0123\n' > "$GW/api-key"
+printf 'CP-PUBLIC-KEY\n' > "$GW/pinning-key"
+openssl genpkey -algorithm ED25519 -out "$GW/node.key" 2>/dev/null
+openssl req -new -key "$GW/node.key" -subj '/CN=ENOIS-NODE-ENROLL' -out "$GW/node.csr" 2>/dev/null
+openssl x509 -req -in "$GW/node.csr" -signkey "$GW/node.key" -days 1 -out "$TMP/gw-cert.pem" 2>/dev/null
+printf '{"certificatePem":"%s"}' "$(awk '{printf "%s\\n", $0}' "$TMP/gw-cert.pem")" > "$TMP/gw-cert.json"
+out=$(NODE_HOME="$GW" PATH="$TMP" /bin/bash "$NODE_DIR/install.sh" --enable-gateway 2>&1)
+assert_contains 'enable-gateway grava a escolha' "$out" 'Gateway HTTP habilitado'
+assert_eq 'gateway-enabled fica ligado' 'on' "$(tr -d '\n' < "$GW/gateway-enabled")"
+printf '%s\n' '{"nodeId":"nd_gw1","status":"ACTIVE","profiles":["NODE_EDGE"],"serverTime":"now","mode":"NORMAL","acceptTasks":true}' > "$TMP/gw-hb.json"
+cat > "$TMP/curl" <<MOCK
+#!/bin/bash
+url="\${@: -1}"
+case "\$url" in
+  */network/nodes/heartbeat) cat "$TMP/gw-hb.json" ;;
+  */network/nodes/me/certificate) cat "$TMP/gw-cert.json" ;;
+  *) exit 22 ;;
+esac
+MOCK
+chmod +x "$TMP/curl"
+cat > "$TMP/docker" <<MOCK
+#!/bin/bash
+case "\$*" in
+  *"ps --format"*) exit 1 ;;
+  compose*) printf '%s | bind=%s | port=%s\n' "\$*" "\${NODE_GATEWAY_BIND:-}" "\${NODE_GATEWAY_PORT:-}" >> "$TMP/gw-compose"; exit 0 ;;
+esac
+exit 0
+MOCK
+chmod +x "$TMP/docker"
+: > "$TMP/gw-compose"
+out=$(NODE_HOME="$GW" PATH="$TMP" /bin/bash "$NODE_DIR/install.sh" --start --control-plane https://cp.test 2>&1)
+assert_contains 'gateway sem certificado pede o certificado na rota de renovação' "$out" 'Certificado do nó obtido para o gateway TLS'
+assert_eq 'node.crt gravado com 640' '640' "$(stat -c '%a' "$GW/node.crt")"
+assert_contains 'start sobe o profile gateway' "$(cat "$TMP/gw-compose")" '--profile gateway'
+assert_contains 'gateway fica em loopback por padrão' "$(cat "$TMP/gw-compose")" 'bind=127.0.0.1'
+assert_contains 'gateway usa a porta TLS 8443 por padrão' "$(cat "$TMP/gw-compose")" 'port=8443'
+out=$(NODE_HOME="$GW" PATH="$TMP" /bin/bash "$NODE_DIR/install.sh" --disable-gateway 2>&1)
+assert_contains 'disable-gateway desliga o gateway' "$out" 'Gateway HTTP desabilitado'
+assert_eq 'gateway-enabled fica desligado' 'off' "$(tr -d '\n' < "$GW/gateway-enabled")"
+# Sem gateway habilitado o --start volta a subir só o nó (sem profile).
+: > "$TMP/gw-compose"
+out=$(NODE_HOME="$GW" PATH="$TMP" /bin/bash "$NODE_DIR/install.sh" --start --control-plane https://cp.test 2>&1)
+assert_not_contains 'start desligado não sobe o profile gateway' "$(cat "$TMP/gw-compose")" '--profile gateway'
 
 trap - EXIT
 

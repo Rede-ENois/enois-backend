@@ -32,10 +32,10 @@ class CoinEconomyCalculatorTests {
 
 	@Test
 	void noPisoOPrecoNaoDesceMais() {
-		var result = CoinEconomyCalculator.evaluate(1_000,
+		var result = CoinEconomyCalculator.evaluate(10_000,
 			metrics(0, 0, 0, 10_000_000, 1_000_000, 1_000_000), params);
 
-		assertThat(result.suggestedMicros()).isEqualTo(1_000);
+		assertThat(result.suggestedMicros()).isEqualTo(10_000); // piso: 1 centavo
 	}
 
 	@Test
@@ -160,6 +160,6 @@ class CoinEconomyCalculatorTests {
 		var resultNoPiso = CoinEconomyCalculator.absoluteEvaluate(10_000,
 			metrics(0, 0, 0, 0, 1_000_000, 2_000_000), params);
 
-		assertThat(resultNoPiso.suggestedMicros()).isEqualTo(1_000); // piso: 0,1 centavo
+		assertThat(resultNoPiso.suggestedMicros()).isEqualTo(10_000); // piso: 1 centavo
 	}
 }
