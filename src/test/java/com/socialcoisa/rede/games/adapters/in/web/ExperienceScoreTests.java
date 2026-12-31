@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDate;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
+import com.socialcoisa.rede.shared.web.TestDatabase;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -69,5 +71,66 @@ class ExperienceScoreTests {
 		mockMvc.perform(post("/experiences/scores").contentType(MediaType.APPLICATION_JSON)
 				.content(objectMapper.writeValueAsString(Map.of("game", "senha", "score", 100))))
 			.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void pagaUmaVezPorJogoAoDiaParaContaEstabelecida() throws Exception {
+		var helper = new TestAuthHelper(mockMvc, objectMapper);
+		var session = helper.authenticate("score_reward");
+		TestDatabase.setCreatedAt(session.userId(), LocalDate.now().minusDays(30));
+		jdbc.update("delete from coin_entries where ref_id like ?", "experiencias:%:" + session.userId());
+		jdbc.update("delete from experience_scores where user_id = ?", session.userId());
+
+		mockMvc.perform(post("/experiences/scores").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("game", "senha", "score", 400))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.reward.granted").value(true))
+			.andExpect(jsonPath("$.reward.status").value("GRANTED"))
+			.andExpect(jsonPath("$.reward.amount").isNumber());
+
+		mockMvc.perform(post("/experiences/scores").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("game", "senha", "score", 500))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.reward.granted").value(false))
+			.andExpect(jsonPath("$.reward.status").value("ALREADY_CLAIMED"));
+
+		mockMvc.perform(post("/experiences/scores").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("game", "ritmo", "score", 400))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.reward.granted").value(true));
+
+		mockMvc.perform(post("/experiences/scores").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("game", "quente", "score", 50))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.reward.granted").value(false))
+			.andExpect(jsonPath("$.reward.status").value("BELOW_GOAL"));
+
+		Integer grants = jdbc.queryForObject(
+			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
+			Integer.class, session.userId(), "experiencias:%:" + session.userId());
+		org.junit.jupiter.api.Assertions.assertEquals(2, grants);
+	}
+
+	@Test
+	void naoPagaParaContaNova() throws Exception {
+		var session = new TestAuthHelper(mockMvc, objectMapper).authenticate("score_newbie");
+		mockMvc.perform(post("/experiences/scores").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("game", "senha", "score", 500))))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.reward.granted").value(false))
+			.andExpect(jsonPath("$.reward.status").value("INELIGIBLE"));
+	}
+
+	@Test
+	void expoeTabelaDePremiacaoPelaCotacao() throws Exception {
+		mockMvc.perform(get("/experiences/rewards"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.tiers[0].amount").isNumber())
+			.andExpect(jsonPath("$.rule").isString());
 	}
 }

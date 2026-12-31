@@ -44,7 +44,7 @@ public enum EmissionSource {
 		if (ref.startsWith("presenca:")) {
 			return PRESENCE;
 		}
-		if (ref.startsWith("jogos:")) {
+		if (ref.startsWith("jogos:") || ref.startsWith("experiencias:")) {
 			return GAMES;
 		}
 		if (ref.startsWith("resposta:")) {
