@@ -1,19 +1,26 @@
 package com.socialcoisa.rede.games.adapters.in.web;
 
+import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.socialcoisa.rede.coin.application.CoinService;
@@ -26,39 +33,52 @@ import com.socialcoisa.rede.shared.web.ApiException;
 import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 
 /**
- * Resultado das brincadeiras de /experiencias: prêmio diário pequeno em faíscas e, nos jogos
- * com risco, devolução de faíscas ao cofre por erro.
+ * Resultado das brincadeiras de /experiencias: prêmio diário pequeno em faíscas, perda devolvida
+ * ao cofre nos jogos com risco, rodada emitida pelo servidor e ranking com ordenação estável.
  *
- * <p>O prêmio é fixo por jogo (5 faíscas = R$ 0,05 pela cotação inicial), pago uma vez por jogo
- * ao dia apenas para conta verificada e estabelecida; a referência no ledger é
- * {@code experiencias:<jogo>:<dia>:<conta>}. Jogos com perda (hoje o Eco) devolvem ao cofre
- * {@code lossPerMistakeFais} por erro, limitado ao saldo disponível, com referência
- * {@code experiencias:<jogo>:perda:<conta>:<rodada>} para o retry da mesma rodada não cobrar
- * duas vezes.</p>
+ * <p>Cada partida começa em {@code POST /rodada}: o servidor cria a rodada com horário próprio e
+ * um id único. No envio do resultado a rodada precisa existir, ser da mesma pessoa/jogo e ainda
+ * estar aberta; a duração informada precisa bater com o tempo do servidor (tolerância de rede) e a
+ * pontuação passa por uma checagem de plausibilidade (ritmo máximo de pontos no Na Mosca; no Eco,
+ * só somas de níveis válidas e tempo mínimo para reproduzir a sequência). A rodada é marcada como
+ * usada na mesma transação do resultado, então retry não paga nem pontua duas vezes.</p>
  */
 @RestController
 @RequestMapping("/experiencias")
 class ExperienciasController {
 
 	private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
+	private static final int DAILY_RUN_LIMIT = 80;
+	private static final int RANKING_LIMIT = 20;
+	private static final long DURATION_TOLERANCE_MS = 10_000L;
+	private static final long ECO_MIN_TIME_TOLERANCE_MS = 1_000L;
 
 	private final CoinService coins;
 	private final UserProfileRepository profiles;
 	private final CurrentUserResolver currentUserResolver;
+	private final JdbcTemplate jdbc;
 	private final Clock clock;
 
 	ExperienciasController(CoinService coins, UserProfileRepository profiles,
-			CurrentUserResolver currentUserResolver, Clock clock) {
+			CurrentUserResolver currentUserResolver, JdbcTemplate jdbc, Clock clock) {
 		this.coins = coins;
 		this.profiles = profiles;
 		this.currentUserResolver = currentUserResolver;
+		this.jdbc = jdbc;
 		this.clock = clock;
+	}
+
+	record RodadaRequest(String game) {
+	}
+
+	record RodadaView(String runId, String game, long seed, long startedAt) {
 	}
 
 	record ResultadoRequest(String game, Integer score, Long durationMs, Integer mistakes, String runId) {
 	}
 
-	record ResultadoView(String game, int score, int goal, long rewardMf, String status, long lostMf) {
+	record ResultadoView(String game, int score, int goal, long rewardMf, String status, long lostMf, int bestScore,
+			int rank) {
 	}
 
 	record RegraView(String id, int goal, long rewardMf, long minDurationMs, int maxScore, long lossPerMistakeMf) {
@@ -67,12 +87,49 @@ class ExperienciasController {
 	record RegrasView(List<RegraView> games) {
 	}
 
+	record RankingEntryView(int position, String username, String name, int score) {
+	}
+
+	record RankingView(String game, List<RankingEntryView> entries) {
+	}
+
+	private record RunRow(String userId, String game, String status, Instant startedAt, Integer score, Long durationMs,
+			Integer mistakes, long lostMf, String rewardStatus) {
+	}
+
 	@GetMapping("/regras")
 	RegrasView regras() {
 		return new RegrasView(Arrays.stream(Experiencia.values())
 			.map(jogo -> new RegraView(jogo.id(), jogo.goal(), rewardPerDay(jogo), jogo.minDurationMs(),
 				jogo.maxScore(), CoinService.FAIS(jogo.lossPerMistakeFais())))
 			.toList());
+	}
+
+	@PostMapping("/rodada")
+	RodadaView rodada(@RequestHeader(value = "X-Session-Token", required = false) String token,
+			@RequestBody(required = false) RodadaRequest request) {
+		String userId = currentUserResolver.resolve(token).id().value();
+		if (request == null || request.game() == null) {
+			throw new ApiException(400, "EXPERIENCIA_INVALIDA", "Informe a brincadeira.");
+		}
+		Experiencia jogo = Experiencia.from(request.game())
+			.orElseThrow(() -> new ApiException(400, "EXPERIENCIA_DESCONHECIDA",
+				"Brincadeira desconhecida."));
+		Instant now = clock.instant();
+		Integer recent = jdbc.queryForObject(
+			"select count(*) from experiencia_runs where user_id = ? and game = ? and started_at >= ?",
+			Integer.class, userId, jogo.id(), Timestamp.from(now.minus(Duration.ofHours(24))));
+		if (recent != null && recent >= DAILY_RUN_LIMIT) {
+			throw new ApiException(429, "EXPERIENCIA_LIMITE_RODADAS",
+				"Muitas rodadas em 24 horas; tente de novo mais tarde.");
+		}
+		String runId = UUID.randomUUID().toString();
+		long seed = ThreadLocalRandom.current().nextLong(1, Integer.MAX_VALUE);
+		jdbc.update("""
+			insert into experiencia_runs (id, user_id, game, seed, started_at, status, mistakes, lost_mf)
+			values (?, ?, ?, ?, ?, 'STARTED', 0, 0)
+			""", runId, userId, jogo.id(), seed, Timestamp.from(now));
+		return new RodadaView(runId, jogo.id(), seed, now.toEpochMilli());
 	}
 
 	@PostMapping("/resultado")
@@ -100,11 +157,175 @@ class ExperienciasController {
 			throw new ApiException(400, "EXPERIENCIA_ERROS_INVALIDOS",
 				"Quantidade de erros fora da faixa desta brincadeira.");
 		}
+		String runId = request.runId() == null ? "" : request.runId().trim();
+		if (!runId.matches("[A-Za-z0-9_-]{8,80}")) {
+			throw new ApiException(400, "EXPERIENCIA_RODADA_INVALIDA", "Identificador da rodada invalido.");
+		}
+		RunRow run = loadRun(runId);
+		if (run == null || !run.userId().equals(userId) || !run.game().equals(jogo.id())) {
+			throw new ApiException(400, "EXPERIENCIA_RODADA_INVALIDA", "Rodada desconhecida para esta brincadeira.");
+		}
+		if ("SUBMITTED".equals(run.status())) {
+			int storedScore = run.score() == null ? 0 : run.score();
+			long storedDuration = run.durationMs() == null ? duration : run.durationMs();
+			int storedMistakes = run.mistakes() == null ? 0 : run.mistakes();
+			if (storedScore != score || storedDuration != duration || storedMistakes != mistakes) {
+				throw new ApiException(409, "EXPERIENCIA_RODADA_JA_USADA", "Esta rodada ja foi concluida.");
+			}
+			long rewardMf = rewardPerDay(jogo);
+			String storedStatus = run.rewardStatus() == null ? "ALREADY_CLAIMED" : run.rewardStatus();
+			int bestScore = updateScore(userId, jogo.id(), storedScore, clock.instant());
+			return new ResultadoView(jogo.id(), storedScore, jogo.goal(), rewardMf, storedStatus, run.lostMf(),
+				bestScore, rankOf(jogo.id(), userId));
+		}
+		if (!"STARTED".equals(run.status())) {
+			throw new ApiException(409, "EXPERIENCIA_RODADA_JA_USADA", "Esta rodada ja foi concluida.");
+		}
+		Instant now = clock.instant();
+		long serverElapsed = Math.max(0L, Duration.between(run.startedAt(), now).toMillis());
+		if (serverElapsed > jogo.maxDurationMs() + 60_000L
+				|| Math.abs(serverElapsed - duration) > DURATION_TOLERANCE_MS) {
+			throw new ApiException(400, "EXPERIENCIA_DURACAO_INVALIDA",
+				"Duracao da partida nao corresponde a rodada.");
+		}
+		long effectiveMs = Math.max(1L, Math.min(serverElapsed, duration));
+		if (!scorePlausible(jogo, score, effectiveMs)) {
+			throw new ApiException(400, "EXPERIENCIA_PONTUACAO_INVALIDA",
+				"Pontuacao fora do plausivel para esta rodada.");
+		}
+		int claimed = jdbc.update("""
+			update experiencia_runs
+			set status = 'SUBMITTED', submitted_at = ?, score = ?, duration_ms = ?, mistakes = ?
+			where id = ? and user_id = ? and status = 'STARTED'
+			""", Timestamp.from(now), score, duration, mistakes, runId, userId);
+		if (claimed != 1) {
+			throw new ApiException(409, "EXPERIENCIA_RODADA_JA_USADA", "Esta rodada ja foi concluida.");
+		}
 		LocalDate day = LocalDate.now(clock.withZone(ZONE));
-		long lostMf = applyLoss(userId, jogo, mistakes, day, request.runId());
+		long lostMf = applyLoss(userId, jogo, mistakes, day, runId);
+		if (lostMf > 0) {
+			jdbc.update("update experiencia_runs set lost_mf = ? where id = ?", lostMf, runId);
+		}
 		long rewardMf = rewardPerDay(jogo);
-		return new ResultadoView(jogo.id(), score, jogo.goal(), rewardMf,
-			grantDailyReward(userId, jogo, score, rewardMf, day), lostMf);
+		String status = grantDailyReward(userId, jogo, score, rewardMf, day);
+		jdbc.update("update experiencia_runs set reward_status = ? where id = ?", status, runId);
+		int bestScore = updateScore(userId, jogo.id(), score, now);
+		int rank = rankOf(jogo.id(), userId);
+		return new ResultadoView(jogo.id(), score, jogo.goal(), rewardMf, status, lostMf, bestScore, rank);
+	}
+
+	private RunRow loadRun(String runId) {
+		List<RunRow> rows = jdbc.query(
+			"select user_id, game, status, started_at, score, duration_ms, mistakes, lost_mf, reward_status "
+				+ "from experiencia_runs where id = ?",
+			(rs, rowNum) -> new RunRow(rs.getString("user_id"), rs.getString("game"), rs.getString("status"),
+				rs.getTimestamp("started_at").toInstant(), (Integer) rs.getObject("score"),
+				rs.getObject("duration_ms") == null ? null : rs.getLong("duration_ms"), rs.getInt("mistakes"),
+				rs.getLong("lost_mf"), rs.getString("reward_status")),
+			runId);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	/** Placar plausível para o tempo efetivo da rodada (servidor x cliente, o menor dos dois). */
+	private boolean scorePlausible(Experiencia jogo, int score, long effectiveMs) {
+		if (jogo == Experiencia.ECO) {
+			if (ecoLevelsForScore(score) < 0) {
+				return false;
+			}
+			int levels = ecoLevelsForScore(score);
+			if (levels == 0) {
+				return true;
+			}
+			return effectiveMs + ECO_MIN_TIME_TOLERANCE_MS >= ecoMinimumMs(levels);
+		}
+		long cap = 500L + (effectiveMs * 1_200L) / 1_000L;
+		return score <= Math.min(jogo.maxScore(), cap);
+	}
+
+	/** Soma triangular de 100 por nível (0, 100, 300, 600, ..., 7800); -1 quando não é placar válido. */
+	private static int ecoLevelsForScore(int score) {
+		if (score == 0) {
+			return 0;
+		}
+		if (score % 100 != 0) {
+			return -1;
+		}
+		int units = score / 100;
+		long disc = 1L + 8L * units;
+		long root = (long) Math.sqrt(disc);
+		if (root * root != disc || (root - 1) % 2 != 0) {
+			return -1;
+		}
+		int levels = (int) ((root - 1) / 2);
+		return levels >= 1 && levels <= 12 ? levels : -1;
+	}
+
+	/** Tempo mínimo para o motor mostrar todos os níveis completados (sem contar o tempo de resposta). */
+	private static long ecoMinimumMs(int levels) {
+		long total = 0;
+		for (int level = 1; level <= levels; level++) {
+			long interval = Math.max(360L, 620L - (level - 1L) * 20L);
+			long pads = level + 2L;
+			total += (level == 1 ? 450L : 650L) + pads * interval + 160L;
+		}
+		return total;
+	}
+
+	@GetMapping("/ranking")
+	RankingView ranking(@RequestParam(name = "game", required = false) String game) {
+		Experiencia jogo = Experiencia.from(game)
+			.orElseThrow(() -> new ApiException(400, "EXPERIENCIA_DESCONHECIDA",
+				"Brincadeira desconhecida."));
+		List<RankingEntryView> entries = jdbc.query("""
+			select u.username, u.name, s.best_score
+			from experiencia_scores s join users u on u.id = s.user_id
+			where s.game = ? and s.best_score > 0
+			order by s.best_score desc, s.achieved_at asc, s.user_id asc
+			limit ?
+			""", (rs, rowNum) -> new RankingEntryView(rowNum + 1, rs.getString("username"), rs.getString("name"),
+				rs.getInt("best_score")), jogo.id(), RANKING_LIMIT);
+		return new RankingView(jogo.id(), entries);
+	}
+
+	private int updateScore(String userId, String game, int score, Instant now) {
+		List<Integer> existing = jdbc.query(
+			"select best_score from experiencia_scores where user_id = ? and game = ?",
+			(rs, rowNum) -> rs.getInt(1), userId, game);
+		if (existing.isEmpty()) {
+			if (score <= 0) {
+				return 0;
+			}
+			try {
+				jdbc.update("""
+					insert into experiencia_scores (user_id, game, best_score, achieved_at, updated_at)
+					values (?, ?, ?, ?, ?)
+					""", userId, game, score, Timestamp.from(now), Timestamp.from(now));
+				return score;
+			}
+			catch (DataIntegrityViolationException raced) {
+				existing = jdbc.query("select best_score from experiencia_scores where user_id = ? and game = ?",
+					(rs, rowNum) -> rs.getInt(1), userId, game);
+			}
+		}
+		int current = existing.isEmpty() ? 0 : existing.get(0);
+		if (score > current) {
+			jdbc.update("""
+				update experiencia_scores set best_score = ?, achieved_at = ?, updated_at = ?
+				where user_id = ? and game = ? and best_score < ?
+				""", score, Timestamp.from(now), Timestamp.from(now), userId, game, score);
+			return score;
+		}
+		return current;
+	}
+
+	private int rankOf(String game, String userId) {
+		List<String> ordered = jdbc.queryForList("""
+			select user_id from experiencia_scores
+			where game = ? and best_score > 0
+			order by best_score desc, achieved_at asc, user_id asc
+			""", String.class, game);
+		int index = ordered.indexOf(userId);
+		return index < 0 ? 0 : index + 1;
 	}
 
 	/** Devolve ao cofre as faíscas dos erros; o retry da mesma rodada devolve o valor já debitado. */
@@ -112,10 +333,7 @@ class ExperienciasController {
 		if (jogo.lossPerMistakeFais() <= 0 || mistakes <= 0) {
 			return 0L;
 		}
-		if (runId == null || !runId.trim().matches("[A-Za-z0-9_-]{8,80}")) {
-			throw new ApiException(400, "EXPERIENCIA_RODADA_INVALIDA", "Identificador da rodada invalido.");
-		}
-		String ref = "experiencias:" + jogo.id() + ":perda:" + userId + ":" + runId.trim();
+		String ref = "experiencias:" + jogo.id() + ":perda:" + userId + ":" + runId;
 		long already = coins.lossOf(userId, ref);
 		if (already > 0) {
 			return already;
