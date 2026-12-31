@@ -224,6 +224,13 @@ capacidade que o modo operacional usa em `NetworkModeService.availableCapacity`:
 comprometidas por claims ainda não reportados não contam como livres, então uma fila recém-designada
 não deixa a razão fila/vagas artificialmente baixa e não evita o `HIGH_LOAD`.
 
+**A capacidade do modo é por tipo pendente.** Quando há fila, `availableCapacity` conta apenas as
+vagas de nós que conseguem executar algum tipo pendente (perfil autorizado, capacidade do executor
+declarada em `executor_task_types` e, para tarefa que grava disco, disco não esgotado). Se algum
+tipo pendente não tem nenhum nó capaz com vaga, a capacidade é zero e a razão é infinita —
+`HIGH_LOAD` —, em vez de parecer folgada somando vagas de um perfil que não serve para aquela
+fila. Sem fila, todas as vagas saudáveis continuam contando como antes.
+
 Saúde é **medida**, não declarada, e mora em quatro colunas de `network_nodes` (V311):
 
 | coluna | o que é | quem escreve |

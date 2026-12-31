@@ -20,6 +20,7 @@ import com.socialcoisa.rede.network.domain.NetworkMode;
 import com.socialcoisa.rede.network.domain.NetworkNode;
 import com.socialcoisa.rede.network.domain.NetworkRegions;
 import com.socialcoisa.rede.network.domain.TaskStatus;
+import com.socialcoisa.rede.network.domain.TaskType;
 import com.socialcoisa.rede.shared.audit.AuditTrail;
 import com.socialcoisa.rede.shared.web.ApiException;
 
@@ -119,7 +120,7 @@ public class NetworkModeService {
 			return current;
 		}
 		long pending = tasks.countByStatus(TaskStatus.PENDING);
-		long capacity = availableCapacity(now);
+		long capacity = availableCapacity(now, pendingByType());
 		double ratio = capacity == 0 ? (pending == 0 ? 0 : Double.MAX_VALUE) : (double) pending / capacity;
 		NetworkMode next = current;
 		if (current == NetworkMode.NORMAL && ratio >= enterRatio) {
@@ -204,23 +205,82 @@ public class NetworkModeService {
 	 * receber a próxima tarefa faria a razão fila/vagas parecer folgada e a rede nunca entrar em
 	 * {@code HIGH_LOAD} justamente quando está com menos capacidade do que aparenta.
 	 */
-	private long availableCapacity(Instant now) {
+	private Map<TaskType, Long> pendingByType() {
+		List<NetworkTaskRepository.QueueCount> cells = tasks.countByQueueAndStatus();
+		if (cells == null || cells.isEmpty()) {
+			return Map.of();
+		}
+		Map<TaskType, Long> byType = new HashMap<>();
+		for (NetworkTaskRepository.QueueCount cell : cells) {
+			if (cell.status() == TaskStatus.PENDING && cell.tasks() > 0) {
+				byType.merge(cell.taskType(), cell.tasks(), Long::sum);
+			}
+		}
+		return byType;
+	}
+
+	/**
+	 * Capacidade que consegue atender a fila atual. Quando há tarefa pendente, só contam as vagas de
+	 * nós que aceitam algum tipo pendente (perfil + capacidade do executor + disco para quem grava);
+	 * e se algum tipo pendente não tem nenhum nó capaz com vaga, a capacidade é zero — a fila está
+	 * presa e a rede precisa entrar em {@code HIGH_LOAD} em vez de parecer folgada com vagas de um
+	 * perfil que não serve para nada naquela fila. Sem fila (ou sem quadro por tipo), conta todas as
+	 * vagas como antes.
+	 */
+	private long availableCapacity(Instant now, Map<TaskType, Long> pendingByType) {
 		List<NetworkNode> candidates = nodes.findCandidates(now.minusSeconds(180), 200);
 		// Região evacuada não promete vaga: o nó dela está ACTIVE e manda heartbeat, mas não executa
 		// enquanto a região estiver fora. Contá-lo faria a razão fila/vagas parecer folgada justamente
 		// durante o incidente — o mesmo defeito que excluir nó saturado e em quarentena já corrigiu.
 		List<String> evacuated = regions.outOfService();
 		Map<String, Integer> unreported = unreportedClaims(candidates, now);
-		long total = 0;
+		Map<String, Integer> freeByNode = new HashMap<>();
 		for (NetworkNode node : candidates) {
 			if (node.saturated() || node.memoryExhausted() || node.quarantined(now)
 					|| NetworkRegions.outOfService(evacuated, node.region())) {
 				continue;
 			}
 			int free = node.concurrencyLimit() - node.runningTasks() - unreported.getOrDefault(node.id(), 0);
-			total += Math.max(0, free);
+			if (free > 0) {
+				freeByNode.put(node.id(), free);
+			}
+		}
+		if (pendingByType.isEmpty()) {
+			return freeByNode.values().stream().mapToLong(Integer::longValue).sum();
+		}
+		for (Map.Entry<TaskType, Long> entry : pendingByType.entrySet()) {
+			if (entry.getValue() <= 0) {
+				continue;
+			}
+			boolean someNodeCanServe = candidates.stream()
+				.anyMatch(node -> canServe(node, entry.getKey())
+					&& freeByNode.getOrDefault(node.id(), 0) > 0);
+			if (!someNodeCanServe) {
+				return 0;
+			}
+		}
+		long total = 0;
+		for (NetworkNode node : candidates) {
+			int free = freeByNode.getOrDefault(node.id(), 0);
+			if (free <= 0) {
+				continue;
+			}
+			TaskType pendingType = pendingByType.keySet().stream()
+				.filter(type -> pendingByType.getOrDefault(type, 0L) > 0 && canServe(node, type))
+				.findFirst()
+				.orElse(null);
+			if (pendingType != null) {
+				total += free;
+			}
 		}
 		return total;
+	}
+
+	private static boolean canServe(NetworkNode node, TaskType type) {
+		if (!type.allowedFor(node.profiles()) || !node.able(type.name())) {
+			return false;
+		}
+		return !type.needsDisk() || !node.diskExhausted();
 	}
 
 	/**

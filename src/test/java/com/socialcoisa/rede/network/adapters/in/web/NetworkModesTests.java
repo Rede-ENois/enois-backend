@@ -334,6 +334,41 @@ class NetworkModesTests {
 	}
 
 	@Test
+	void highLoadQuandoAFilaTemTipoQueNenhumNoConsegueExecutar() throws Exception {
+		var admin = adminSession();
+		// Há 4 vagas no nó WORKER, mas nenhuma para MEDIA_TRANSCODE: 2 tarefas de mídia não podem
+		// ser atendidas. Contar as vagas do worker daria razão 2/4 = 0.5 e deixaria NORMAL.
+		activeNode(admin.token(), "no-worker", List.of("NODE_WORKER"), 4);
+		for (int i = 0; i < 2; i++) {
+			tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.MEDIA_TRANSCODE, "capacidade-midia-" + i,
+				"{}", DataClass.PUBLIC, null));
+		}
+
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=0");
+	}
+
+	@Test
+	void capacidadeDoModoUsaSoNosCapazesParaOTipoPendente() throws Exception {
+		var admin = adminSession();
+		activeNode(admin.token(), "no-media-capaz", List.of("NODE_MEDIA"), 4);
+		// Nó com perfil de mídia, mas que declarou não conseguir executar o tipo: não conta vaga.
+		Node incapaz = activeNode(admin.token(), "no-media-incapaz", List.of("NODE_MEDIA"), 4);
+		jdbc.update("update network_nodes set executor_task_types = '[]' where id = ?", incapaz.id());
+		for (int i = 0; i < 6; i++) {
+			tasks.enqueue(new NetworkTaskService.EnqueueCommand(TaskType.MEDIA_TRANSCODE, "capacidade-media-ok-" + i,
+				"{}", DataClass.PUBLIC, null));
+		}
+
+		// 6 pendentes sobre as 4 vagas do único nó capaz => razão 1.5, HIGH_LOAD. Contar as 4 vagas do
+		// nó incapaz daria 8 e deixaria a razão 0.75 em NORMAL.
+		assertThat(modes.evaluate()).isEqualTo(NetworkMode.HIGH_LOAD);
+		String reason = jdbc.queryForObject("select reason from network_state where id = 'global'", String.class);
+		assertThat(reason).contains("vagas=4");
+	}
+
+	@Test
 	void highLoadConsideraVagasComprometidasPorClaimsAindaNaoReportados() throws Exception {
 		var admin = adminSession();
 		activeNode(admin.token(), "no-claims", List.of("NODE_LOCAL"), 4);
