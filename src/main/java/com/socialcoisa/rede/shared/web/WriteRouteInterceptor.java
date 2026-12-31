@@ -62,6 +62,9 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/webhooks/didit",
 		// RFC 8058 one-click unsubscribe: the mail client POSTs without a session. The encrypted
 		// token in the URL is the authorization and the only effect is turning e-mails off.
+		// Tradução de post sob demanda: o post é público para leitura e a rota só devolve texto
+		// traduzido; o limite é por IP e o motor (LibreTranslate) é interno.
+		"/feed/posts/*/translations",
 		"/blogs/descadastrar",
 		"/notifications/digest/unsubscribe",
 		// Servidor de reunião perguntando se alguém pode entrar numa chamada ou numa sessão de

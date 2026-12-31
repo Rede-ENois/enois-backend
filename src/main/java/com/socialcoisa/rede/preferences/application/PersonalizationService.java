@@ -44,26 +44,33 @@ public class PersonalizationService {
 	public record Personalization(List<String> likedTopics, List<String> blockedTopics,
 			List<String> disabledModules, boolean nightRestReminder, LocalDate nightRestDismissedOn,
 			boolean liteMode, boolean batataMode, boolean hideReposts, boolean whatsNewEnabled,
-			String whatsNewLastSeen) {
+			String whatsNewLastSeen, String preferredLocale, boolean autoTranslatePosts) {
 	}
 
 	public Personalization of(String userId) {
 		return repository.find(userId)
 			.map(p -> new Personalization(parse(p.likedTopics()), parse(p.blockedTopics()),
 				parse(p.disabledModules()), p.nightRestReminder(), p.nightRestDismissedOn(),
-				p.liteMode(), p.batataMode(), p.hideReposts(), p.whatsNewEnabled(), p.whatsNewLastSeen()))
-			.orElseGet(() -> new Personalization(List.of(), List.of(), List.of(), true, null, false, false, false, false, null));
+				p.liteMode(), p.batataMode(), p.hideReposts(), p.whatsNewEnabled(), p.whatsNewLastSeen(),
+				p.preferredLocale(), p.autoTranslatePosts()))
+			.orElseGet(() -> new Personalization(List.of(), List.of(), List.of(), true, null, false, false, false, false, null, null, false));
 	}
 
 	public Personalization update(String userId, List<String> likedTopics, List<String> blockedTopics,
 			List<String> disabledModules, Boolean nightRestReminder, Boolean liteMode, Boolean batataMode) {
-		return update(userId, likedTopics, blockedTopics, disabledModules, nightRestReminder, liteMode, batataMode, null, null);
+		return update(userId, likedTopics, blockedTopics, disabledModules, nightRestReminder, liteMode, batataMode, null, null, null, null);
 	}
 
 	public Personalization update(String userId, List<String> likedTopics, List<String> blockedTopics,
 			List<String> disabledModules, Boolean nightRestReminder, Boolean liteMode, Boolean batataMode,
 			Boolean whatsNewEnabled) {
-		return update(userId, likedTopics, blockedTopics, disabledModules, nightRestReminder, liteMode, batataMode, whatsNewEnabled, null);
+		return update(userId, likedTopics, blockedTopics, disabledModules, nightRestReminder, liteMode, batataMode, whatsNewEnabled, null, null, null);
+	}
+
+	public Personalization update(String userId, List<String> likedTopics, List<String> blockedTopics,
+			List<String> disabledModules, Boolean nightRestReminder, Boolean liteMode, Boolean batataMode,
+			Boolean whatsNewEnabled, Boolean hideReposts) {
+		return update(userId, likedTopics, blockedTopics, disabledModules, nightRestReminder, liteMode, batataMode, whatsNewEnabled, hideReposts, null, null);
 	}
 
 	/**
@@ -73,7 +80,7 @@ public class PersonalizationService {
 	 */
 	public Personalization update(String userId, List<String> likedTopics, List<String> blockedTopics,
 			List<String> disabledModules, Boolean nightRestReminder, Boolean liteMode, Boolean batataMode,
-			Boolean whatsNewEnabled, Boolean hideReposts) {
+			Boolean whatsNewEnabled, Boolean hideReposts, String preferredLocale, Boolean autoTranslatePosts) {
 		UserPreference existing = repository.find(userId).orElse(null);
 		String liked = validateAndJoin(likedTopics, ContentTaxonomy.TOPIC_SET, "assunto");
 		String blocked = validateAndJoin(blockedTopics, ContentTaxonomy.TOPIC_SET, "assunto");
@@ -97,11 +104,35 @@ public class PersonalizationService {
 		boolean whatsNew = whatsNewEnabled != null ? whatsNewEnabled : (existing != null && existing.whatsNewEnabled());
 		// Nulo = não altera: o padrão (sem preferência gravada) é mostrar reposts.
 		boolean hide = hideReposts != null ? hideReposts : (existing != null && existing.hideReposts());
+		String locale = preferredLocale == null ? (existing == null ? null : existing.preferredLocale())
+			: normalizeLocale(preferredLocale);
+		boolean autoTranslate = autoTranslatePosts != null ? autoTranslatePosts
+			: (existing != null && existing.autoTranslatePosts());
 		repository.save(new UserPreference(userId,
 			existing == null ? null : existing.themeId(), liked, blocked, modules, reminder,
 			existing == null ? null : existing.nightRestDismissedOn(), lite, batata, hide, whatsNew,
-			existing == null ? null : existing.whatsNewLastSeen(), clock.instant()));
+			existing == null ? null : existing.whatsNewLastSeen(), locale, autoTranslate, clock.instant()));
 		return of(userId);
+	}
+
+	/** Normaliza o idioma da conta; vazio limpa a escolha (volta a detectar no aparelho). */
+	private static String normalizeLocale(String locale) {
+		if (locale == null || locale.isBlank()) {
+			return null;
+		}
+		String normalized = locale.trim().replace('_', '-');
+		if (normalized.equalsIgnoreCase("pt") || normalized.equalsIgnoreCase("pt-BR")) {
+			return "pt-BR";
+		}
+		if (normalized.equalsIgnoreCase("en") || normalized.equalsIgnoreCase("en-US")
+				|| normalized.equalsIgnoreCase("en-GB")) {
+			return "en";
+		}
+		if (normalized.equalsIgnoreCase("es") || normalized.equalsIgnoreCase("es-ES")) {
+			return "es";
+		}
+		throw new ApiException(400, "INVALID_LOCALE",
+			"Idioma não suportado. Use pt-BR, en ou es.");
 	}
 
 	/**
@@ -130,6 +161,8 @@ public class PersonalizationService {
 			existing != null && existing.hideReposts(),
 			existing != null && existing.whatsNewEnabled(),
 			existing == null ? null : existing.whatsNewLastSeen(),
+			existing == null ? null : existing.preferredLocale(),
+			existing != null && existing.autoTranslatePosts(),
 			clock.instant()));
 		return of(userId);
 	}
@@ -158,6 +191,8 @@ public class PersonalizationService {
 			existing != null && existing.hideReposts(),
 			existing != null && existing.whatsNewEnabled(),
 			cleanVersion,
+			existing == null ? null : existing.preferredLocale(),
+			existing != null && existing.autoTranslatePosts(),
 			clock.instant()));
 		return of(userId);
 	}

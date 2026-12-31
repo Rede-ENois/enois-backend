@@ -60,7 +60,8 @@ class AuthAttemptRateLimitTests {
 		return new IpRateLimiter(clock, 5, 60, 20, 15, 5, 15, 5, 15, 10, 15, 20, 15, 5, 60,
 			120, 15, 30, 60, 3, 60, 10, 15,
 			/* nodeAuth */ 3, 5, /* s3Auth */ 20, 5, /* s3Request */ 4, 1,
-			/* browser */ 30, 15, 20, 5, 120, 5, 300, 5, 600, 5);
+			/* browser */ 30, 15, 20, 5, 120, 5, 300, 5, 600, 5,
+			/* translation */ 60, 15);
 	}
 
 	private static IpRateLimiter limiter() {
@@ -159,7 +160,7 @@ class AuthAttemptRateLimitTests {
 		// 0 é a forma de desligar sem uma flag própria — a operação que confia na borda pode querer.
 		IpRateLimiter semTeto = new IpRateLimiter(new Relogio(Instant.parse("2026-11-19T12:00:00Z")),
 			5, 60, 20, 15, 5, 15, 5, 15, 10, 15, 20, 15, 5, 60, 120, 15, 30, 60, 3, 60, 10, 15,
-			0, 5, 0, 5, 0, 1, 30, 15, 20, 5, 120, 5, 300, 5, 0, 5);
+			0, 5, 0, 5, 0, 1, 30, 15, 20, 5, 120, 5, 300, 5, 0, 5, 60, 15);
 		for (int i = 0; i < 100; i++) {
 			semTeto.registraFalhaDeAutenticacao(IpRateLimiter.NODE_AUTH, "nd_1");
 		}

@@ -15,6 +15,7 @@ import com.socialcoisa.rede.feed.domain.Visibility;
 import com.socialcoisa.rede.media.application.MediaSummaryView;
 import com.socialcoisa.rede.profile.application.ContributorTagView;
 import com.socialcoisa.rede.profile.application.NameStyleView;
+import com.socialcoisa.rede.traducao.domain.LanguageDetector;
 
 public record PostView(String id, String authorId, String authorUsername, String authorName, String authorAvatar,
 		String authorBadge, List<String> authorBadges,
@@ -98,6 +99,12 @@ public record PostView(String id, String authorId, String authorUsername, String
 	@JsonProperty
 	public boolean resolved() {
 		return acceptedCommentId != null;
+	}
+
+	/** Idioma predominante do conteúdo (pt-BR, en, es ou und), derivado na leitura. */
+	@JsonProperty
+	public String language() {
+		return LanguageDetector.detect(content);
 	}
 
 	/** Comunidade onde o post foi publicado (nome para o texto "publicou em ...") + se quem le participa. */

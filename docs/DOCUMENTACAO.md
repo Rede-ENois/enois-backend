@@ -51,6 +51,7 @@
 | 34 | blog | ✅ |
 | 35 | importlinkedin + importresume + linkedin | ✅ |
 | 36 | calendar (agenda central) | ✅ |
+| 44 | traducao (tradução de postagens com LibreTranslate) | ✅ |
 
 ## Backend — features recentes
 
@@ -58,6 +59,7 @@
 |------|-----|--------|
 | Agenda central (compromissos, convites, recorrência, `.ics`, lembretes) | `CALENDAR.md` | ✅ |
 | Portfólio profissional (página HTML sanitizada + peças, rascunho/publicado) | `PORTFOLIO.md` | ✅ (fase 1: modelo e API) |
+| Tradução de postagens (LibreTranslate interno, preferência de idioma) | `TRADUCAO.md` | ✅ |
 | Processo seletivo (etapas, board, notas internas) | `SELECTION_PROCESS.md` | ✅ |
 | Gitflow (feature → qa → main) | `GITFLOW.md` | ✅ |
 | Concurrency and hot rows (isolation level, counters, lock order) | `CONCURRENCY.md` | ✅ |

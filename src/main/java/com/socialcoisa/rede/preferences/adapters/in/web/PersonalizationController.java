@@ -37,7 +37,7 @@ class PersonalizationController {
 	record PersonalizationResponse(List<String> likedTopics, List<String> blockedTopics,
 			List<String> disabledModules, boolean nightRestReminder, LocalDate nightRestDismissedOn,
 			boolean liteMode, boolean batataMode, boolean hideReposts, boolean whatsNewEnabled,
-			String whatsNewLastSeen) {
+			String whatsNewLastSeen, String preferredLocale, boolean autoTranslatePosts) {
 	}
 
 	record DismissNightRestRequest(String night) {
@@ -48,7 +48,7 @@ class PersonalizationController {
 
 	record UpdateRequest(List<String> likedTopics, List<String> blockedTopics, List<String> disabledModules,
 			Boolean nightRestReminder, Boolean liteMode, Boolean batataMode, Boolean hideReposts,
-			Boolean whatsNewEnabled) {
+			Boolean whatsNewEnabled, String preferredLocale, Boolean autoTranslatePosts) {
 	}
 
 	@GetMapping("/me/preferences")
@@ -70,7 +70,9 @@ class PersonalizationController {
 			request == null ? null : request.liteMode(),
 			request == null ? null : request.batataMode(),
 			request == null ? null : request.whatsNewEnabled(),
-			request == null ? null : request.hideReposts());
+			request == null ? null : request.hideReposts(),
+			request == null ? null : request.preferredLocale(),
+			request == null ? null : request.autoTranslatePosts());
 		return view(updated);
 	}
 
@@ -104,6 +106,7 @@ class PersonalizationController {
 			personalization.disabledModules(), personalization.nightRestReminder(),
 			personalization.nightRestDismissedOn(), personalization.liteMode(),
 			personalization.batataMode(), personalization.hideReposts(),
-			personalization.whatsNewEnabled(), personalization.whatsNewLastSeen());
+			personalization.whatsNewEnabled(), personalization.whatsNewLastSeen(),
+			personalization.preferredLocale(), personalization.autoTranslatePosts());
 	}
 }

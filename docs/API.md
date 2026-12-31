@@ -207,6 +207,7 @@ Cidade e UF (`city`, `state`) são estruturadas e separadas do `location` livre,
 | POST | `/api/feed/posts/{postId}/saves` | Salvar post | Sim |
 | DELETE | `/api/feed/posts/{postId}/saves` | Remover post salvo | Sim |
 | POST | `/api/feed/posts/{postId}/shares` | Compartilhar post | Sim |
+| POST | `/api/feed/posts/{postId}/translations` | Traduzir conteúdo do post (LibreTranslate interno; ver `TRADUCAO.md`) | Não (sessão opcional) |
 | GET | `/api/feed/saved` | Posts salvos | Sim |
 | POST | `/api/feed/posts/{postId}/comments/{commentId}/reactions` | Reagir a comentário | Sim |
 | GET | `/api/feed/posts/{postId}/comments/{commentId}/reactions` | Reações do comentário | Sim |
@@ -314,6 +315,8 @@ Sem sessão: 401. A resposta é o estado atualizado da enquete:
 
 Todo `PostView` de um post `POLL` traz o campo `poll` (nas leituras de feed e de post único); a
 contagem é derivada de `poll_votes`, nunca um contador acumulado.
+
+Todo `PostView` traz também `language` (`pt-BR`, `en`, `es` ou `und`), detectado na leitura a partir do conteúdo; é o que o front usa para oferecer ou não a tradução do post.
 
 ### GET / PUT / DELETE /api/feed/draft
 

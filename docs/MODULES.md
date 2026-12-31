@@ -2156,3 +2156,22 @@ publicação); despublicar apaga a cópia e nunca toca na ficha — ela continua
 Persistência V326 (`roleplay_published_sheets`), uma linha por cópia, sem FK. A busca é por nome do
 personagem ou pelo sistema de jogo, em JPQL sobre colunas curtas — o corpo da cópia fica em
 `longtext` e não participa de `lower()` JPQL.
+
+## 44. Tradução (LibreTranslate)
+
+Tradução de postagens sob demanda para `pt-BR`, `en` e `es`. O idioma da interface vem dos
+catálogos do front; o backend traduz apenas conteúdo de post, quando o cliente pede pelo botão
+**Traduzir** ou pela preferência **Ativar tradução automática de postagens** (opt-in, desligada
+por padrão). O navegador nunca fala com o motor: o backend chama um LibreTranslate na rede
+interna, desligado por padrão (`rede.traducao.enabled=false`; `REDE_TRADUCAO_ENABLED=true` e
+`LIBRETRANSLATE_URL` para ligar).
+
+`POST /feed/posts/{postId}/translations` é rota pública de escrita (sessão opcional para respeitar
+visibilidade e bloqueios), limitada por IP. `PostView.language` é derivado na leitura. O cache fica
+em `content_translations` (V427) por hash de `content` + `articleBody` e idioma de destino; editar
+o post gera nova chave. Blocos de código cercados ou inline, HTML, URLs, menções e marcações são
+preservados fora do texto enviado ao motor, e a tradução é recusada se algum trecho protegido não
+voltar idêntico. `pageHtml` e citação de repost não são traduzidos nesta versão.
+
+`/me/preferences` ganhou `preferredLocale` (`pt-BR`, `en`, `es` ou nulo = detectar no aparelho) e
+`autoTranslatePosts`. Detalhes em [`TRADUCAO.md`](TRADUCAO.md).

@@ -86,6 +86,8 @@ public class IpRateLimiter {
 	 * mais frequentes que permissões enquanto uma conexão está sendo negociada.
 	 */
 	public static final String BROWSER_SIGNAL = "browser-signal";
+	/** Tradução de post: sai para o LibreTranslate interno e custa CPU; teto por IP. */
+	public static final String TRANSLATION = "translation";
 
 	/** Teto de chaves guardadas: passou disso, a limpeza roda na hora (evita crescer sem limite). */
 	private static final int MAX_KEYS = 20_000;
@@ -112,6 +114,7 @@ public class IpRateLimiter {
 	private final int browserHeartbeatLimit;
 	private final int browserPermissionLimit;
 	private final int browserSignalLimit;
+	private final int translationLimit;
 	private final long signupWindowMs;
 	private final long loginWindowMs;
 	private final long passwordWindowMs;
@@ -131,6 +134,7 @@ public class IpRateLimiter {
 	private final long browserHeartbeatWindowMs;
 	private final long browserPermissionWindowMs;
 	private final long browserSignalWindowMs;
+	private final long translationWindowMs;
 
 	public IpRateLimiter(Clock clock,
 			@Value("${rede.security.rate-limit.signup.limit:5}") int signupLimit,
@@ -176,7 +180,9 @@ public class IpRateLimiter {
 			@Value("${rede.security.rate-limit.browser-permission.limit:300}") int browserPermissionLimit,
 			@Value("${rede.security.rate-limit.browser-permission.window-minutes:5}") long browserPermissionWindowMinutes,
 			@Value("${rede.security.rate-limit.browser-signal.limit:600}") int browserSignalLimit,
-			@Value("${rede.security.rate-limit.browser-signal.window-minutes:5}") long browserSignalWindowMinutes) {
+			@Value("${rede.security.rate-limit.browser-signal.window-minutes:5}") long browserSignalWindowMinutes,
+			@Value("${rede.security.rate-limit.translation.limit:60}") int translationLimit,
+			@Value("${rede.security.rate-limit.translation.window-minutes:15}") long translationWindowMinutes) {
 		this.clock = clock;
 		this.signupLimit = signupLimit;
 		this.loginLimit = loginLimit;
@@ -216,6 +222,8 @@ public class IpRateLimiter {
 		this.browserPermissionWindowMs = browserPermissionWindowMinutes * 60_000L;
 		this.browserSignalLimit = browserSignalLimit;
 		this.browserSignalWindowMs = browserSignalWindowMinutes * 60_000L;
+		this.translationLimit = translationLimit;
+		this.translationWindowMs = translationWindowMinutes * 60_000L;
 	}
 
 	/**
@@ -267,6 +275,7 @@ public class IpRateLimiter {
 			case BROWSER_HEARTBEAT -> browserHeartbeatWindowMs;
 			case BROWSER_PERMISSION -> browserPermissionWindowMs;
 			case BROWSER_SIGNAL -> browserSignalWindowMs;
+			case TRANSLATION -> translationWindowMs;
 			default -> 0L;
 		};
 	}
@@ -292,6 +301,7 @@ public class IpRateLimiter {
 			case BROWSER_HEARTBEAT -> browserHeartbeatLimit;
 			case BROWSER_PERMISSION -> browserPermissionLimit;
 			case BROWSER_SIGNAL -> browserSignalLimit;
+			case TRANSLATION -> translationLimit;
 			default -> 0;
 		};
 	}
