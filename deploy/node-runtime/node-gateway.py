@@ -34,6 +34,9 @@ REQUESTS_PER_SECOND = float(os.environ.get("NODE_GATEWAY_RATE_PER_SEC", "20"))
 RATE_BURST = float(os.environ.get("NODE_GATEWAY_RATE_BURST", "40"))
 
 ALLOWED_KINDS = {"PROFILE", "COMMUNITY"}
+# Cabeçalho e diretório saem de constantes, nunca do texto recebido na URL.
+KIND_HEADER = {"PROFILE": "PROFILE", "COMMUNITY": "COMMUNITY"}
+KIND_DIR = {"PROFILE": "PROFILE", "COMMUNITY": "COMMUNITY"}
 ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$")
 VERSION_PATTERN = re.compile(r"^[1-9][0-9]{0,18}$")
 
@@ -156,7 +159,8 @@ class GatewayHandler(http.server.BaseHTTPRequestHandler):
         if kind not in ALLOWED_KINDS or not valid_content_id(content_id):
             self._json(404, {"code": "CONTENT_NOT_FOUND", "message": "Conteudo nao encontrado."}, head_only)
             return
-        entry = read_confirmed_entry(kind, content_id)
+        safe_kind = KIND_HEADER[kind]
+        entry = read_confirmed_entry(safe_kind, content_id)
         if entry is None:
             self._json(404, {"code": "CONTENT_NOT_CACHED", "message": "Conteudo nao disponivel neste no."},
                 head_only)
@@ -176,7 +180,7 @@ class GatewayHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("ETag", etag)
         self.send_header("X-Content-Version", str(version))
-        self.send_header("X-Content-Kind", kind)
+        self.send_header("X-Content-Kind", safe_kind)
         self.send_header("Cache-Control", "public, max-age=60")
         security_headers(self)
         self.end_headers()
@@ -236,8 +240,19 @@ def read_small_text(path):
 
 def read_confirmed_entry(kind, content_id):
     """Só serve entrada cuja confirmação do Control Plane bate com a versão guardada."""
-    directory = os.path.join(EDGE_DIR, kind)
-    base = os.path.join(directory, content_id)
+    directory = os.path.join(EDGE_DIR, KIND_DIR[kind])
+    # O caminho é montado a partir do nome lido do diretório (não do texto da URL): o id só
+    # escolhe uma entrada existente e nunca vira segmento de caminho novo.
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return None
+    suffix = ".json"
+    expected = content_id + suffix
+    matched = next((name for name in names if name == expected), None)
+    if matched is None or not matched.endswith(suffix):
+        return None
+    base = os.path.join(directory, matched[: -len(suffix)])
     version = read_small_text(base + ".version")
     confirmed = read_small_text(base + ".confirmed")
     if not version or not confirmed or version != confirmed or not VERSION_PATTERN.match(version):
