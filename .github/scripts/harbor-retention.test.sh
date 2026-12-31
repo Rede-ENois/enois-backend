@@ -128,12 +128,28 @@ rodar_cenario "guarda só a QA mais recente" '[
   {"digest":"sha256:qa3","push_time":"2026-11-02T10:00:00Z","tags":[{"name":"qa-ccc3333"}]}
 ]' "sha256:qa2 sha256:qa3"
 
-# 4. O build que acabou de sair nunca é apagado, mesmo sendo o mais antigo por push_time.
-rodar_cenario "preserva o build atual" '[
+# 4. Build de QA com a imagem atual já publicada: a atual fica e as QAs antigas saem todas.
+rodar_cenario "preserva o build atual de QA" '[
   {"digest":"sha256:atual","push_time":"2026-11-01T00:00:00Z","tags":[{"name":"qa-aaa1111"}]},
   {"digest":"sha256:qa2","push_time":"2026-11-04T10:00:00Z","tags":[{"name":"qa-bbb2222"}]},
   {"digest":"sha256:qa3","push_time":"2026-11-03T10:00:00Z","tags":[{"name":"qa-ccc3333"}]}
-]' "sha256:qa3" "qa-aaa1111"
+]' "sha256:qa2 sha256:qa3" "qa-aaa1111"
+
+# 4b. Antes do push de QA (tag nova ainda ausente): a QA antiga sai para reservar a vaga; as
+# duas produções (atual + backup) ficam.
+rodar_cenario "build de QA novo apaga a QA antiga antes do push" '[
+  {"digest":"sha256:prod-atual","push_time":"2026-11-04T10:00:00Z","tags":[{"name":"main-aaa1111"},{"name":"main"}]},
+  {"digest":"sha256:prod-backup","push_time":"2026-11-03T10:00:00Z","tags":[{"name":"main-bbb2222"}]},
+  {"digest":"sha256:qa-antiga","push_time":"2026-11-02T10:00:00Z","tags":[{"name":"qa-ccc3333"}]}
+]' "sha256:qa-antiga" "qa-ddd4444"
+
+# 4c. Antes do push de produção: o backup mais velho sai para reservar a vaga; a produção atual e
+# a QA ficam (depois do push ficam nova atual + anterior backup + QA).
+rodar_cenario "build de produção novo apaga o backup mais velho antes do push" '[
+  {"digest":"sha256:prod-atual","push_time":"2026-11-04T10:00:00Z","tags":[{"name":"main-aaa1111"},{"name":"main"}]},
+  {"digest":"sha256:prod-backup","push_time":"2026-11-03T10:00:00Z","tags":[{"name":"main-bbb2222"}]},
+  {"digest":"sha256:qa","push_time":"2026-11-02T10:00:00Z","tags":[{"name":"qa-ccc3333"}]}
+]' "sha256:prod-backup" "main-ddd4444"
 
 # 5. Imagem sem tag (sobra de push interrompido) é apagada.
 rodar_cenario "imagem sem tag é apagada" '[

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Retenção do registro: mantém só o que está em uso e apaga o resto.
 #
-# O projeto no Harbor tem cota fixa (4 GiB) e cada build deixava mais uma imagem parada até o
-# teto estourar e TODOS os pushes passarem a ser recusados. O que fica:
+# O projeto no Harbor tem cota fixa (4 GiB) e cada build adiciona uma camada nova (jar + apt),
+# então a poda precisa reservar a vaga do build ANTES do push — senão o registro chega a 3
+# imagens, o push da quarta estoura a cota e falha, mesmo que a quarta fosse substituir a QA
+# antiga. Depois deste passo o registro fica no máximo com:
 #
-#   • as KEEP_PROD imagens de produção mais recentes (a atual + uma de backup);
+#   • KEEP_PROD imagens de produção (a atual + uma de backup) quando o build é de QA;
+#   • KEEP_PROD - 1 imagens de produção quando o build é de produção (a vaga fica para a nova);
+#   • a QA em uso: a atual quando o build é de QA (a antiga sai antes do push), ou a mais recente
+#     quando o build é de produção;
 #   • a tag flutuante `main` (para quem referencia por ela);
-#   • a imagem mais recente da QA (a que está rodando lá — sem ela, a QA não reinicia);
 #   • a imagem deste build (CURRENT_TAG), para nunca apagar o que acabou de ser publicado.
 #
 # Todo o resto é apagado por digest: as tags antigas de produção, as tags de QA antigas e as
@@ -107,11 +111,27 @@ qa = sorted(
     key=lambda a: a.get("push_time", ""),
     reverse=True,
 )
+# A vaga do build atual é reservada antes do push: o push adiciona uma imagem que ainda não está
+# na lista acima. Em QA, a QA antiga é o que sai para abrir espaço (a nova entra no lugar dela);
+# em produção, sai o backup mais velho (o novo vira o atual e o que era atual vira o backup).
+build_qa = CURRENT_TAG.startswith("qa-")
+build_prod = CURRENT_TAG.startswith("main-") or CURRENT_TAG == "main"
+current = [a for a in artefatos if CURRENT_TAG and CURRENT_TAG in tags_de(a)]
 
-manter = {a["digest"] for a in prod[:KEEP_PROD]}
-manter |= {a["digest"] for a in qa[:1]}
+if build_prod and not current:
+    keep_prod = prod[: max(0, KEEP_PROD - 1)]
+else:
+    keep_prod = prod[:KEEP_PROD]
+
+if build_qa:
+    keep_qa = current[:1]
+else:
+    keep_qa = qa[:1]
+
+manter = {a["digest"] for a in keep_prod}
+manter |= {a["digest"] for a in keep_qa}
 manter |= {a["digest"] for a in artefatos if "main" in tags_de(a)}
-manter |= {a["digest"] for a in artefatos if CURRENT_TAG and CURRENT_TAG in tags_de(a)}
+manter |= {a["digest"] for a in current}
 
 for artefato in artefatos:
     digest = artefato["digest"]
