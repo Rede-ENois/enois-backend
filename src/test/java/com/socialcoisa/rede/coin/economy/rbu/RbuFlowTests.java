@@ -428,6 +428,8 @@ class RbuFlowTests {
 		Instant quando = clock.startOfDay(clock.today().minusDays(10));
 		jdbc.update("insert into users (id, username, name, email, open_to_work, is_mentor, created_at, updated_at) "
 			+ "values (?, ?, ?, ?, false, false, ?, ?)", id, id, id, id + "@teste.local", quando, quando);
+		jdbc.update("insert into user_presence_days (user_id, presence_day) values (?, ?) "
+			+ "on duplicate key update presence_day = values(presence_day)", id, java.sql.Date.valueOf(clock.today()));
 	}
 
 	/**
@@ -610,7 +612,9 @@ class RbuFlowTests {
 	}
 
 	private TestAuthHelper.AuthSession auth() throws Exception {
-		return new TestAuthHelper(mockMvc, objectMapper).authenticate("group-admin");
+		var session = new TestAuthHelper(mockMvc, objectMapper).authenticate("group-admin");
+		marcarPresenca(session.userId());
+		return session;
 	}
 
 	/** Uma conta nova, criada "há 10 dias" (passa a idade mínima do RBU). */
@@ -618,7 +622,17 @@ class RbuFlowTests {
 		var session = new TestAuthHelper(mockMvc, objectMapper).authenticate("rbu_" + System.nanoTime());
 		jdbc.update("update users set created_at = ? where id = ?",
 			clock.startOfDay(clock.today().minusDays(10)), session.userId());
+		marcarPresenca(session.userId());
 		return session;
+	}
+
+	/** Marca presença (login) nos últimos 10 dias para os cenários de RBU. */
+	private void marcarPresenca(String userId) {
+		for (int d = 0; d <= 10; d++) {
+			jdbc.update("insert into user_presence_days (user_id, presence_day) values (?, ?) "
+				+ "on duplicate key update presence_day = values(presence_day)",
+				userId, java.sql.Date.valueOf(clock.today().minusDays(d)));
+		}
 	}
 
 	private long valorPago(String userId, LocalDate dia) {

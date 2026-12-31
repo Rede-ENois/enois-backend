@@ -82,6 +82,12 @@ class RbuEligibilityPolicyTests {
 	}
 
 	@Test
+	void quemNaoLogaNoDiaNaoRecebe() {
+		assertThat(policy.evaluate(new RbuEligibilityPolicy.AccountSnapshot(profile("u11", CREATED_LONG_AGO, true),
+			null, false), DAY)).isEqualTo(RbuEligibility.INACTIVE);
+	}
+
+	@Test
 	void tallyContaCadaMotivo() {
 		var tally = RbuEligibilityPolicy.tally(java.util.Map.of("a", RbuEligibility.ELIGIBLE, "b",
 			RbuEligibility.ELIGIBLE, "c", RbuEligibility.BANNED));

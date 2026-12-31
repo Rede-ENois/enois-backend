@@ -15,9 +15,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.socialcoisa.rede.coin.application.CoinEconomyService;
 import com.socialcoisa.rede.coin.application.CoinService;
 import com.socialcoisa.rede.coin.domain.EmissionSource;
 import com.socialcoisa.rede.coin.economy.PlatformClock;
+import com.socialcoisa.rede.presence.application.port.out.PresenceRepository;
 
 /**
  * O núcleo do RPA: abre o ciclo, pergunta a cada avaliador, escolhe pela regra
@@ -48,7 +50,12 @@ public class RpaDistributor {
 
 	private final RpaStore store;
 	private final CoinService coins;
+	private final CoinEconomyService economy;
+	private final PresenceRepository presence;
 	private final PlatformClock clock;
+	private final long budgetTreasuryBps;
+	private final long budgetFloorMf;
+	private final long budgetCeilingMf;
 	private final List<RpaDomainEvaluator> evaluators;
 	private final TransactionTemplate payments;
 	private final boolean enabled;
@@ -59,12 +66,21 @@ public class RpaDistributor {
 	 */
 	private final ReentrantLock running = new ReentrantLock();
 
-	public RpaDistributor(RpaStore store, CoinService coins, PlatformClock clock, List<RpaDomainEvaluator> evaluators,
+	public RpaDistributor(RpaStore store, CoinService coins, CoinEconomyService economy, PresenceRepository presence,
+			PlatformClock clock, List<RpaDomainEvaluator> evaluators,
 			org.springframework.transaction.PlatformTransactionManager transactionManager,
-			@Value("${rede.coin.rpa.enabled:true}") boolean enabled) {
+			@Value("${rede.coin.rpa.enabled:true}") boolean enabled,
+			@Value("${rede.coin.rpa.budget-treasury-bps:25}") long budgetTreasuryBps,
+			@Value("${rede.coin.rpa.budget-floor-mf:2000000}") long budgetFloorMf,
+			@Value("${rede.coin.rpa.budget-ceiling-mf:20000000}") long budgetCeilingMf) {
 		this.store = store;
 		this.coins = coins;
+		this.economy = economy;
+		this.presence = presence;
 		this.clock = clock;
+		this.budgetTreasuryBps = Math.max(0, budgetTreasuryBps);
+		this.budgetFloorMf = Math.max(1, budgetFloorMf);
+		this.budgetCeilingMf = Math.max(this.budgetFloorMf, budgetCeilingMf);
 		this.evaluators = List.copyOf(evaluators);
 		this.enabled = enabled;
 		this.payments = new TransactionTemplate(transactionManager);
@@ -138,7 +154,7 @@ public class RpaDistributor {
 			return outcome(done, 0, 0, Map.of());
 		}
 		Instant now = clock.now();
-		RpaParams params = store.params();
+		RpaParams params = activeParams();
 		RpaStore.CycleRow cycle = store.current().filter(c -> c.id().equals(cycleId))
 			.orElseGet(() -> store.cycle(cycleId).orElseGet(() -> store.open(cycleId, params.cycleBudgetMf(), now)));
 		if ("OPEN".equals(cycle.state()) && store.cycle(cycleId).map(RpaStore.CycleRow::reservedMf).orElse(0L) > 0) {
@@ -147,9 +163,11 @@ public class RpaDistributor {
 			store.resetUnsettled(cycleId);
 		}
 
-		Instant to = clock.today().atStartOfDay(PlatformClock.ZONE).toInstant();
+		LocalDate toDay = clock.today();
+		Instant to = toDay.atStartOfDay(PlatformClock.ZONE).toInstant();
 		Instant from = to.minus(RpaStore.CYCLE_DAYS, ChronoUnit.DAYS);
 		RpaDomainEvaluator.RpaWindow window = new RpaDomainEvaluator.RpaWindow(from, to);
+		java.util.Set<String> active = presence.usersSeenBetween(toDay.minusDays(RpaStore.CYCLE_DAYS), toDay);
 
 		// Sinais de risco por domínio (ping-pong, auto-interação, bloco, domínio fabricado): o
 		// avaliador descreve o contexto; o resultado entra no sinal e no registro do candidato.
@@ -158,6 +176,9 @@ public class RpaDistributor {
 			List<RpaDomainEvaluator.Contribution> contributions = evaluator.evaluate(window);
 			Map<String, RpaRisk.Signal> context = new LinkedHashMap<>();
 			for (RpaDomainEvaluator.Contribution c : contributions) {
+				if (!active.contains(c.authorId())) {
+					continue;
+				}
 				RpaDomainEvaluator.Signal s = c.context();
 				context.put(c.originId(), new RpaRisk.Signal(s.authorId(), s.interactedAuthors(),
 					s.createdAtEpochSecond(), s.sameAuthorShare()));
@@ -270,6 +291,19 @@ public class RpaDistributor {
 
 	private static String titleMessage(String cycleId, RpaSelection.Entry entry, long amountMf) {
 		return "RPA " + cycleId + " — " + entry.domain().slug() + " (" + entry.originId() + ")";
+	}
+
+	/** Orçamento padrão = 0,25% do cofre por semana (piso/teto); admin pode sobrescrever nos parâmetros. */
+	private RpaParams activeParams() {
+		RpaParams stored = store.params();
+		if (store.paramsCustomized()) {
+			return stored;
+		}
+		long treasury = Math.max(0, economy.treasuryBalanceMf());
+		long budget = Math.max(budgetFloorMf,
+			Math.min(budgetCeilingMf, treasury * budgetTreasuryBps / 10_000));
+		long base = Math.max(1, budget / 20);
+		return new RpaParams(budget, base, stored.minScore(), stored.defaultMaxTitlesPerUser(), stored.perDomain());
 	}
 
 	private static CycleOutcome outcome(RpaStore.CycleRow row, int paid, int rejected, Map<String, Long> perDomain) {
