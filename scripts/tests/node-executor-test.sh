@@ -550,6 +550,94 @@ assert_eq 'um único resultado postado' '1' "$(results_posted)"
 # O diretório de trabalho do nó não sobrevive ao ciclo.
 assert_eq 'temporários do transcode apagados' '0' "$(find "$NH" -maxdepth 1 -name 'work-task-*' | wc -l | tr -d ' ')"
 
+# ------------------------------------------------- cenário 8b: MEDIA_THUMBNAIL executado de verdade
+# Mesmo contrato do transcode: baixa a origem designada, roda a receita do
+# MediaThumbnailSpec (JPEG 320 px, primeiro quadro, demuxer fixo por mime) e envia o
+# resultado; declara as medidas que o Control Plane devolveu ao medir o arquivo.
+TASK_THUMB='{"tasks":[{"taskId":"tk_10","type":"MEDIA_THUMBNAIL","attempt":1,"deadline":"2026-11-12T13:00:00Z","idempotencyKey":"thumb:abc","payload":"{\"mediaId\":\"md_2\",\"sourceKey\":\"u/md_2/file.png\",\"mimeType\":\"image/png\",\"sourceBytes\":1234,\"sourceSha256\":\"aa11\",\"resultKey\":\"md_2/file.thumb.jpg\",\"resultBudgetBytes\":2097152}","dataClass":"PUBLIC_MEDIA"}],"mode":"NORMAL","serverTime":"now"}'
+
+CONFIG_THUMB='{"nodeId":"nd_exec1","status":"ACTIVE","operable":true,"formatVersion":6,"ttlSeconds":300,"configVersion":5,"profiles":["NODE_MEDIA"],"limits":{"cpuCores":4,"memoryMb":8192,"diskMb":51200,"bandwidthMbps":100},"allowedTasks":["MEDIA_THUMBNAIL"],"allowedRoutes":[],"region":"sudeste","country":"BR","issuedAt":"2026-11-12T12:00:00Z","term":2,"signed":true,"signature":"'"$(sign_limits_config 5 '["NODE_MEDIA"]' 4 8192 51200 100 '["MEDIA_THUMBNAIL"]' 2)"'","algorithm":"Ed25519","publicKey":"'"$CP_PUB"'"}'
+
+: > "$TMP/curl-calls"; : > "$MP/ffmpeg-args"
+cat > "$TMP/curl" <<MOCK
+#!/bin/bash
+printf '%s\n' "\$*" >> "$TMP/curl-calls"
+url="\${@: -1}"
+case "\$url" in
+  */network/nodes/heartbeat) printf '%s' '$HEARTBEAT_OK' ;;
+  */network/nodes/me/config) printf '%s' '$CONFIG_THUMB' ;;
+  */network/tasks/next) printf '%s' '$TASK_THUMB' ;;
+  */network/media/md_2/thumbnail/source) printf '%s' 'SOURCE-PNG' ;;
+  */network/media/md_2/thumbnail/result) printf '%s' '{"status":"STORED","resultKey":"md_2/file.thumb.jpg","resultBytes":9,"resultSha256":"dd44ee55"}' ;;
+  */network/tasks/*/result) printf '%s' '{"taskId":"x","status":"DONE","applied":true,"reason":"ok"}' ;;
+  *) exit 22 ;;
+esac
+MOCK
+chmod +x "$TMP/curl"
+out=$(run_custom)
+assert_contains 'miniatura baixa a origem designada' "$(cat "$TMP/curl-calls")" '/network/media/md_2/thumbnail/source'
+assert_contains 'miniatura envia o resultado ao Control Plane' "$(cat "$TMP/curl-calls")" '/network/media/md_2/thumbnail/result'
+assert_contains 'miniatura usa demuxer fixo do tipo (png_pipe)' "$(cat "$MP/ffmpeg-args")" '-f png_pipe'
+assert_contains 'miniatura usa o filtro de 320 px do Control Plane' "$(cat "$MP/ffmpeg-args")" "min(320,iw)"
+assert_contains 'miniatura extrai um único quadro' "$(cat "$MP/ffmpeg-args")" '-frames:v 1'
+assert_contains 'miniatura codifica JPEG fixo (mjpeg q 5)' "$(cat "$MP/ffmpeg-args")" '-c:v mjpeg -q:v 5'
+assert_contains 'miniatura confina protocolo a arquivo local' "$(cat "$MP/ffmpeg-args")" '-protocol_whitelist file'
+assert_contains 'miniatura usa muxer mjpeg' "$(cat "$MP/ffmpeg-args")" '-f mjpeg'
+assert_contains 'resultado da miniatura declara as medidas do Control Plane' "$(cat "$TMP/curl-calls")" '\"resultSha256\":\"dd44ee55\"'
+assert_contains 'resultado da miniatura declara o tamanho medido' "$(cat "$TMP/curl-calls")" '\"resultBytes\":9'
+assert_contains 'miniatura é concluída' "$out" 'thumbnail DONE tk_10'
+assert_eq 'um único resultado postado pela miniatura' '1' "$(results_posted)"
+assert_eq 'temporários da miniatura apagados' '0' "$(find "$NH" -maxdepth 1 -name 'work-thumb-*' | wc -l | tr -d ' ')"
+
+# ------------------------------------------------- cenário 8c: tipo autorizado sem executor falha explícito
+# Antes o `*)` respondia DONE com eco do idempotencyKey para qualquer tipo — a tarefa
+# parecia concluída sem efeito. Só ASYNC_JOB mantém o eco de ciclo de vida.
+TASK_UNSUPPORTED='{"tasks":[{"taskId":"tk_11","type":"OBJECT_GET","attempt":1,"deadline":"2026-11-12T13:00:00Z","idempotencyKey":"get:abc","payload":"{}","dataClass":"INTERNAL"}],"mode":"NORMAL","serverTime":"now"}'
+CONFIG_UNSUP='{"nodeId":"nd_exec1","status":"ACTIVE","operable":true,"formatVersion":6,"ttlSeconds":300,"configVersion":6,"profiles":["NODE_STORAGE"],"limits":{"cpuCores":4,"memoryMb":8192,"diskMb":51200,"bandwidthMbps":100},"allowedTasks":["OBJECT_GET"],"allowedRoutes":[],"region":"sudeste","country":"BR","issuedAt":"2026-11-12T12:00:00Z","term":2,"signed":true,"signature":"'"$(sign_limits_config 6 '["NODE_STORAGE"]' 4 8192 51200 100 '["OBJECT_GET"]' 2)"'","algorithm":"Ed25519","publicKey":"'"$CP_PUB"'"}'
+: > "$TMP/curl-calls"
+cat > "$TMP/curl" <<MOCK
+#!/bin/bash
+printf '%s\n' "\$*" >> "$TMP/curl-calls"
+url="\${@: -1}"
+case "\$url" in
+  */network/nodes/heartbeat) printf '%s' '$HEARTBEAT_OK' ;;
+  */network/nodes/me/config) printf '%s' '$CONFIG_UNSUP' ;;
+  */network/tasks/next) printf '%s' '$TASK_UNSUPPORTED' ;;
+  */network/tasks/*/result) printf '%s' '{"taskId":"x","status":"FAILED","applied":true,"reason":"ok"}' ;;
+  *) exit 22 ;;
+esac
+MOCK
+chmod +x "$TMP/curl"
+out=$(run_custom)
+assert_contains 'tipo sem executor falha com código próprio' "$out" 'FAILED tk_11 (TASK_EXECUTOR_UNSUPPORTED)'
+assert_contains 'resultado postado como FAILED TASK_EXECUTOR_UNSUPPORTED' "$(cat "$TMP/curl-calls")" '"code":"TASK_EXECUTOR_UNSUPPORTED"'
+assert_not_contains 'tipo sem executor não posta DONE' "$(cat "$TMP/curl-calls")" '\"echo\"'
+assert_eq 'um único resultado postado na falha explícita' '1' "$(results_posted)"
+# O ciclo seguinte já lê a config nova e declara a capacidade honesta: OBJECT_GET não roda aqui.
+out=$(run_custom)
+assert_contains 'tipo sem executor não é declarado como capacidade' \
+  "$(/bin/grep '/network/nodes/me/config' "$TMP/curl-calls" | head -n 1)" 'executorTaskTypes=[]'
+# Limpa a janela de declaração para o cenário 9 (que espera a mudança de capacidade do ffmpeg).
+rm -f "$NH/executor-capabilities.json"
+
+# O cenário 9 reaproveita o stub do transcode (CONFIG_MEDIA/TASK_MEDIA), que os cenários
+# 8b/8c substituíram: restaura o stub padrão de mídia antes de removê-lo.
+cat > "$TMP/curl" <<MOCK
+#!/bin/bash
+printf '%s\n' "\$*" >> "$TMP/curl-calls"
+url="\${@: -1}"
+case "\$url" in
+  */network/nodes/heartbeat) printf '%s' '$HEARTBEAT_OK' ;;
+  */network/nodes/me/config) printf '%s' '$CONFIG_MEDIA' ;;
+  */network/tasks/next) printf '%s' '$TASK_MEDIA' ;;
+  */network/media/md_1/source) printf '%s' 'SOURCE-BYTES' ;;
+  */network/media/md_1/result) printf '%s' '{"status":"STORED","resultKey":"md_1/file.transcoded.mp4","resultBytes":13,"resultSha256":"bb22cc33"}' ;;
+  */network/tasks/*/result) printf '%s' '{"taskId":"x","status":"DONE","applied":true,"reason":"ok"}' ;;
+  *) exit 22 ;;
+esac
+MOCK
+chmod +x "$TMP/curl"
+
 # ------------------------------------------------- cenário 9: sem ffmpeg, recusa explícita
 rm -f "$TMP/ffmpeg"
 : > "$TMP/curl-calls"

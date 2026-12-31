@@ -11,8 +11,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.socialcoisa.rede.network.application.MediaThumbnailService;
 import com.socialcoisa.rede.network.application.MediaTranscodeService;
 import com.socialcoisa.rede.network.domain.MediaJobStatus;
+import com.socialcoisa.rede.network.domain.MediaThumbnailJob;
 import com.socialcoisa.rede.network.domain.MediaTranscodeJob;
 import com.socialcoisa.rede.shared.web.AdminGuard;
 import com.socialcoisa.rede.shared.web.CurrentUser;
@@ -29,12 +31,14 @@ import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 class AdminNetworkMediaController {
 
 	private final MediaTranscodeService media;
+	private final MediaThumbnailService thumbnails;
 	private final CurrentUserResolver currentUserResolver;
 	private final AdminGuard adminGuard;
 
-	AdminNetworkMediaController(MediaTranscodeService media, CurrentUserResolver currentUserResolver,
-			AdminGuard adminGuard) {
+	AdminNetworkMediaController(MediaTranscodeService media, MediaThumbnailService thumbnails,
+			CurrentUserResolver currentUserResolver, AdminGuard adminGuard) {
 		this.media = media;
+		this.thumbnails = thumbnails;
 		this.currentUserResolver = currentUserResolver;
 		this.adminGuard = adminGuard;
 	}
@@ -51,6 +55,17 @@ class AdminNetworkMediaController {
 	}
 
 	record MediaOverview(long pending, long verified, long rejected) {
+	}
+
+	record ThumbnailJobView(String mediaId, String mimeType, long sourceBytes, String sourceSha256,
+			String resultKey, Long resultBytes, String resultSha256, String status, String taskId, String lastError,
+			Instant createdAt, Instant verifiedAt) {
+
+		static ThumbnailJobView of(MediaThumbnailJob job) {
+			return new ThumbnailJobView(job.mediaId(), job.mimeType(), job.sourceBytes(), job.sourceSha256(),
+				job.resultKey(), job.resultBytes(), job.resultSha256(), job.status().name(), job.taskId(),
+				job.lastError(), job.createdAt(), job.verifiedAt());
+		}
 	}
 
 	@GetMapping
@@ -77,6 +92,32 @@ class AdminNetworkMediaController {
 		CurrentUser admin = admin(sessionToken);
 		MediaTranscodeJob job = media.request(mediaId);
 		return JobView.of(job);
+	}
+
+	@GetMapping("/thumbnails")
+	List<ThumbnailJobView> listThumbnails(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@RequestParam(defaultValue = "200") int limit) {
+		admin(sessionToken);
+		return thumbnails.list(limit).stream().map(ThumbnailJobView::of).toList();
+	}
+
+	@GetMapping("/thumbnails/overview")
+	MediaOverview thumbnailsOverview(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken) {
+		admin(sessionToken);
+		return new MediaOverview(thumbnails.countByStatus(MediaJobStatus.PENDING),
+			thumbnails.countByStatus(MediaJobStatus.VERIFIED),
+			thumbnails.countByStatus(MediaJobStatus.REJECTED));
+	}
+
+	/** Enfileira a miniatura de uma mídia. O resultado entra em staging e só é usado depois de conferir. */
+	@PostMapping("/{mediaId}/thumbnail")
+	ThumbnailJobView requestThumbnail(
+			@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+			@PathVariable String mediaId) {
+		admin(sessionToken);
+		return ThumbnailJobView.of(thumbnails.request(mediaId));
 	}
 
 	private CurrentUser admin(String sessionToken) {
