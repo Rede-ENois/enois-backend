@@ -6,7 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -17,9 +20,9 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 import com.socialcoisa.rede.coin.application.CoinService;
-
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
 import com.socialcoisa.rede.shared.web.TestDatabase;
 
@@ -43,58 +46,88 @@ class ExperienciasTests {
 	@BeforeEach
 	void setUp() {
 		auth = new TestAuthHelper(mockMvc, objectMapper);
+		jdbc.update("delete from experiencia_scores");
+		jdbc.update("delete from experiencia_runs");
 	}
 
-	private String body(String game, Integer score, Long durationMs) throws Exception {
-		Map<String, Object> payload = new java.util.HashMap<>();
+	private String body(String game, Integer score, Long durationMs, Integer mistakes, String runId) throws Exception {
+		Map<String, Object> payload = new HashMap<>();
 		payload.put("game", game);
 		payload.put("score", score);
 		payload.put("durationMs", durationMs);
+		payload.put("mistakes", mistakes);
+		payload.put("runId", runId);
 		return objectMapper.writeValueAsString(payload);
 	}
 
+	private String body(String game, int score, long durationMs) throws Exception {
+		return body(game, score, durationMs, 0, null);
+	}
+
+	private String iniciarRodada(TestAuthHelper.AuthSession session, String game, long elapsedMs) throws Exception {
+		MvcResult result = mockMvc.perform(post("/experiencias/rodada")
+				.header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(Map.of("game", game))))
+			.andExpect(status().isOk())
+			.andReturn();
+		Map<?, ?> response = objectMapper.readValue(result.getResponse().getContentAsString(), Map.class);
+		String runId = response.get("runId").toString();
+		jdbc.update("update experiencia_runs set started_at = ? where id = ?",
+			Timestamp.from(Instant.now().minusMillis(elapsedMs)), runId);
+		return runId;
+	}
+
+	private void submit(TestAuthHelper.AuthSession session, String game, int score, long durationMs, int mistakes,
+			String runId) throws Exception {
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body(game, score, durationMs, mistakes, runId)))
+			.andExpect(status().isOk());
+	}
+
 	@Test
-	void regrasExpoemNaMoscaComMetaETeto() throws Exception {
+	void regrasExpoemOsDoisJogosComMetaTetoPremioEPerda() throws Exception {
 		mockMvc.perform(get("/experiencias/regras"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.games[0].id").value("na_mosca"))
 			.andExpect(jsonPath("$.games[0].goal").value(1000))
-			.andExpect(jsonPath("$.games[0].rewardMf").isNumber())
+			.andExpect(jsonPath("$.games[0].rewardMf").value(5000))
 			.andExpect(jsonPath("$.games[0].minDurationMs").value(3000))
 			.andExpect(jsonPath("$.games[0].maxScore").value(50000))
-			.andExpect(jsonPath("$.games[0].rewardMf").value(5000))
 			.andExpect(jsonPath("$.games[0].lossPerMistakeMf").value(0))
 			.andExpect(jsonPath("$.games[1].id").value("eco"))
 			.andExpect(jsonPath("$.games[1].goal").value(600))
-			.andExpect(jsonPath("$.games[1].rewardMf").isNumber())
+			.andExpect(jsonPath("$.games[1].rewardMf").value(5000))
 			.andExpect(jsonPath("$.games[1].minDurationMs").value(2000))
 			.andExpect(jsonPath("$.games[1].maxScore").value(10000))
-			.andExpect(jsonPath("$.games[1].rewardMf").value(5000))
 			.andExpect(jsonPath("$.games[1].lossPerMistakeMf").value(2000));
 	}
 
 	@Test
-	void resultadoDoEcoValidaFaixaEDuracaoProprias() throws Exception {
-		var session = auth.authenticate("exp_eco_invalid");
-		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 10001, 30000L)))
+	void rodadaExigeSessaoEValidaJogo() throws Exception {
+		mockMvc.perform(post("/experiencias/rodada").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"game\":\"eco\"}"))
+			.andExpect(status().isUnauthorized());
+		var session = auth.authenticate("exp_rodada");
+		mockMvc.perform(post("/experiencias/rodada").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"game\":\"nao_existe\"}"))
 			.andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.code").value("EXPERIENCIA_PONTUACAO_INVALIDA"));
-		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 600, 1999L)))
-			.andExpect(status().isBadRequest())
-			.andExpect(jsonPath("$.code").value("EXPERIENCIA_DURACAO_INVALIDA"));
-		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 600, 30000L)))
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_DESCONHECIDA"));
+		mockMvc.perform(post("/experiencias/rodada").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"game\":\"eco\"}"))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.game").value("eco"))
-			.andExpect(jsonPath("$.score").value(600))
-			.andExpect(jsonPath("$.goal").value(600))
-			.andExpect(jsonPath("$.rewardMf").isNumber());
+			.andExpect(jsonPath("$.runId").isNotEmpty())
+			.andExpect(jsonPath("$.seed").isNumber())
+			.andExpect(jsonPath("$.startedAt").isNumber());
+		Integer runs = jdbc.queryForObject(
+			"select count(*) from experiencia_runs where user_id = ? and status = 'STARTED'", Integer.class,
+			session.userId());
+		assertThat(runs).isEqualTo(1);
 	}
 
 	@Test
-	void resultadoExigeSessaoEValidaJogoPontuacaoEDuracao() throws Exception {
+	void resultadoExigeSessaoEValidaCamposERodada() throws Exception {
 		mockMvc.perform(post("/experiencias/resultado").contentType(MediaType.APPLICATION_JSON)
 				.content(body("na_mosca", 1200, 20000L)))
 			.andExpect(status().isUnauthorized());
@@ -113,35 +146,122 @@ class ExperienciasTests {
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("EXPERIENCIA_DURACAO_INVALIDA"));
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L)))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.game").value("na_mosca"))
-			.andExpect(jsonPath("$.lostMf").value(0))
-			.andExpect(jsonPath("$.score").value(1200))
-			.andExpect(jsonPath("$.goal").value(1000))
-			.andExpect(jsonPath("$.rewardMf").isNumber());
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L, 1, null)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_ERROS_INVALIDOS"));
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L, 0, null)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_RODADA_INVALIDA"));
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L, 0, "rodada-inexistente")))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_RODADA_INVALIDA"));
+
+		String ecoRun = iniciarRodada(session, "eco", 20_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L, 0, ecoRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_RODADA_INVALIDA"));
+		var other = auth.authenticate("exp_other");
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", other.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 0, 20000L, 0, ecoRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_RODADA_INVALIDA"));
 	}
 
 	@Test
-	void pagaUmaVezPorJogoAoDiaEPoeReferenciaNoLedger() throws Exception {
+	void resultadoFelizRetornaRankingEBestScore() throws Exception {
+		var session = auth.authenticate("exp_rank");
+		TestDatabase.setCreatedAt(session.userId(), LocalDate.now().minusDays(30));
+		jdbc.update("delete from coin_entries where ref_id like ?", "experiencias:%:" + session.userId());
+		String runId = iniciarRodada(session, "na_mosca", 10_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 10_000L, 0, runId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.game").value("na_mosca"))
+			.andExpect(jsonPath("$.score").value(1200))
+			.andExpect(jsonPath("$.goal").value(1000))
+			.andExpect(jsonPath("$.rewardMf").value(5000))
+			.andExpect(jsonPath("$.status").value("GRANTED"))
+			.andExpect(jsonPath("$.lostMf").value(0))
+			.andExpect(jsonPath("$.bestScore").value(1200))
+			.andExpect(jsonPath("$.rank").value(1));
+
+		mockMvc.perform(get("/experiencias/ranking").param("game", "na_mosca"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.game").value("na_mosca"))
+			.andExpect(jsonPath("$.entries[0].position").value(1))
+			.andExpect(jsonPath("$.entries[0].score").value(1200))
+			.andExpect(jsonPath("$.entries[0].username").isNotEmpty())
+			.andExpect(jsonPath("$.entries[0].name").isNotEmpty());
+		mockMvc.perform(get("/experiencias/ranking").param("game", "nao_existe"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_DESCONHECIDA"));
+
+		// Retry idempotente da mesma rodada: mesmo resultado e sem pagar duas vezes.
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 10_000L, 0, runId)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("GRANTED"))
+			.andExpect(jsonPath("$.bestScore").value(1200))
+			.andExpect(jsonPath("$.rank").value(1));
+		Integer rewards = jdbc.queryForObject(
+			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
+			Integer.class, session.userId(), "experiencias:na_mosca:%:" + session.userId());
+		assertThat(rewards).isEqualTo(1);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1300, 10_000L, 0, runId)))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_RODADA_JA_USADA"));
+
+		// Placar maior de outra pessoa assume o topo; recorde menor não rebaixa o próprio.
+		var second = auth.authenticate("exp_rank_2");
+		TestDatabase.setCreatedAt(second.userId(), LocalDate.now().minusDays(30));
+		submit(second, "na_mosca", 1500, 10_000, 0, iniciarRodada(second, "na_mosca", 10_000));
+		String lowerRun = iniciarRodada(session, "na_mosca", 10_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1100, 10_000L, 0, lowerRun)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"))
+			.andExpect(jsonPath("$.bestScore").value(1200))
+			.andExpect(jsonPath("$.rank").value(2));
+		mockMvc.perform(get("/experiencias/ranking").param("game", "na_mosca"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.entries[0].score").value(1500))
+			.andExpect(jsonPath("$.entries[1].score").value(1200));
+
+		// Duração que não bate com o relógio do servidor e placar rápido demais são recusados.
+		String mismatchRun = iniciarRodada(session, "na_mosca", 5_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20_000L, 0, mismatchRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_DURACAO_INVALIDA"));
+		String fastRun = iniciarRodada(session, "na_mosca", 10_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 50000, 10_000L, 0, fastRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_PONTUACAO_INVALIDA"));
+	}
+
+	@Test
+	void pagaUmaVezPorJogoAoDia() throws Exception {
 		var session = auth.authenticate("exp_reward");
 		TestDatabase.setCreatedAt(session.userId(), LocalDate.now().minusDays(30));
 		jdbc.update("delete from coin_entries where ref_id like ?", "experiencias:%:" + session.userId());
 
+		submit(session, "na_mosca", 1200, 10_000, 0, iniciarRodada(session, "na_mosca", 10_000));
+		String secondRun = iniciarRodada(session, "na_mosca", 10_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L)))
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1500, 10_000L, 0, secondRun)))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("GRANTED"));
+			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"))
+			.andExpect(jsonPath("$.bestScore").value(1500));
 
-		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1500, 20000L)))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"));
-
-		Integer grants = jdbc.queryForObject(
+		Integer runs = jdbc.queryForObject(
 			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
 			Integer.class, session.userId(), "experiencias:na_mosca:%:" + session.userId());
-		assertThat(grants).isEqualTo(1);
+		assertThat(runs).isEqualTo(1);
 	}
 
 	@Test
@@ -150,20 +270,16 @@ class ExperienciasTests {
 		TestDatabase.setCreatedAt(session.userId(), LocalDate.now().minusDays(30));
 		jdbc.update("delete from coin_entries where ref_id like ?", "experiencias:%:" + session.userId());
 
+		submit(session, "na_mosca", 1200, 10_000, 0, iniciarRodada(session, "na_mosca", 10_000));
+		submit(session, "eco", 600, 30_000, 0, iniciarRodada(session, "eco", 30_000));
+		String ecoAgain = iniciarRodada(session, "eco", 30_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20000L)))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("GRANTED"));
-		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 600, 30000L)))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("GRANTED"));
-		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 900, 30000L)))
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 1000, 30_000L, 0, ecoAgain)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"));
+		String ecoBelow = iniciarRodada(session, "eco", 20_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 599, 30000L)))
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 100, 20_000L, 0, ecoBelow)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("BELOW_GOAL"));
 
@@ -187,28 +303,29 @@ class ExperienciasTests {
 		long before = coins.walletSnapshot(session.userId(), "exp_eco_loss", 10).balance();
 		assertThat(before).isEqualTo(CoinService.FAIS(10));
 
-		String body = objectMapper.writeValueAsString(Map.of("game", "eco", "score", 600, "durationMs", 30000L,
-			"mistakes", 2, "runId", "eco-run-0001"));
+		String runId = iniciarRodada(session, "eco", 30_000);
+		String payload = body("eco", 600, 30_000L, 2, runId);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body))
+				.contentType(MediaType.APPLICATION_JSON).content(payload))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("GRANTED"))
 			.andExpect(jsonPath("$.rewardMf").value(5000))
-			.andExpect(jsonPath("$.lostMf").value(4000));
+			.andExpect(jsonPath("$.lostMf").value(4000))
+			.andExpect(jsonPath("$.bestScore").value(600))
+			.andExpect(jsonPath("$.rank").value(1));
 		long afterFirst = coins.walletSnapshot(session.userId(), "exp_eco_loss", 10).balance();
 		assertThat(afterFirst).isEqualTo(before - 4000 + 5000);
 
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body))
+				.contentType(MediaType.APPLICATION_JSON).content(payload))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"))
+			.andExpect(jsonPath("$.status").value("GRANTED"))
 			.andExpect(jsonPath("$.lostMf").value(4000));
 		assertThat(coins.walletSnapshot(session.userId(), "exp_eco_loss", 10).balance()).isEqualTo(afterFirst);
 
-		String secondRun = objectMapper.writeValueAsString(Map.of("game", "eco", "score", 0, "durationMs", 20000L,
-			"mistakes", 1, "runId", "eco-run-0002"));
+		String secondRun = iniciarRodada(session, "eco", 20_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(secondRun))
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 0, 20_000L, 1, secondRun)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("BELOW_GOAL"))
 			.andExpect(jsonPath("$.lostMf").value(2000));
@@ -228,10 +345,9 @@ class ExperienciasTests {
 	@Test
 	void ecoLimitaPerdaAoSaldoEDepoisZera() throws Exception {
 		var session = auth.authenticate("exp_eco_nobalance");
-		String body = objectMapper.writeValueAsString(Map.of("game", "eco", "score", 0, "durationMs", 20000L,
-			"mistakes", 3, "runId", "eco-run-0003"));
+		String runId = iniciarRodada(session, "eco", 20_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body))
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 0, 20_000L, 3, runId)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("BELOW_GOAL"))
 			.andExpect(jsonPath("$.lostMf").value(0));
@@ -239,21 +355,33 @@ class ExperienciasTests {
 	}
 
 	@Test
+	void ecoRecusaPlacarEPercursoImplausiveis() throws Exception {
+		var session = auth.authenticate("exp_eco_plausivel");
+		String runId = iniciarRodada(session, "eco", 30_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 250, 30_000L, 0, runId)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_PONTUACAO_INVALIDA"));
+		String fastRun = iniciarRodada(session, "eco", 3_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 600, 3_000L, 0, fastRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_PONTUACAO_INVALIDA"));
+	}
+
+	@Test
 	void recusaErrosOuRodadaInvalidos() throws Exception {
 		var session = auth.authenticate("exp_eco_validation");
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
-					"game", "eco", "score", 600, "durationMs", 20000L, "mistakes", 4, "runId", "eco-run-0004"))))
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 600, 30_000L, 4, "eco-run-0004")))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("EXPERIENCIA_ERROS_INVALIDOS"));
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
-					"game", "eco", "score", 600, "durationMs", 20000L, "mistakes", 1))))
+				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 600, 30_000L, 1, null)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("EXPERIENCIA_RODADA_INVALIDA"));
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
-				.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of(
-					"game", "na_mosca", "score", 1200, "durationMs", 20000L, "mistakes", 1, "runId", "mosca-run-1"))))
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1200, 20_000L, 1, "mosca-run-1")))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("EXPERIENCIA_ERROS_INVALIDOS"));
 	}
@@ -262,14 +390,16 @@ class ExperienciasTests {
 	void naoPagaAbaixoDaMetaNemParaContaNova() throws Exception {
 		var below = auth.authenticate("exp_below");
 		TestDatabase.setCreatedAt(below.userId(), LocalDate.now().minusDays(30));
+		String belowRun = iniciarRodada(below, "na_mosca", 10_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", below.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 999, 20000L)))
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 999, 10_000L, 0, belowRun)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("BELOW_GOAL"));
 
 		var newbie = auth.authenticate("exp_newbie");
+		String newbieRun = iniciarRodada(newbie, "na_mosca", 10_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", newbie.token())
-				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1500, 20000L)))
+				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1500, 10_000L, 0, newbieRun)))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("INELIGIBLE"));
 	}
