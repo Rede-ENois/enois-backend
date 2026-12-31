@@ -26,7 +26,8 @@ set -euo pipefail
 export HARBOR_API="${HARBOR_SCHEME:-https}://${HARBOR_REGISTRY}/api/v2.0"
 export HARBOR_REPO="${HARBOR_PROJECT}/${IMAGE_NAME}"
 export CURRENT_TAG="${CURRENT_TAG:-}"
-export KEEP_PROD="${KEEP_PROD:-2}"
+# Cota do projeto (4 GiB) não comporta backup de produção: cada imagem do backend tem ~756 MB.
+export KEEP_PROD=1
 export DRY_RUN="${DRY_RUN:-0}"
 
 python3 - <<'PY'
