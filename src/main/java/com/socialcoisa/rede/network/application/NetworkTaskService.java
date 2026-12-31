@@ -66,6 +66,8 @@ public class NetworkTaskService {
 	 * (fail-closed) — nunca "aceita porque nao deu para conferir".
 	 */
 	private final org.springframework.beans.factory.ObjectProvider<MediaResultVerifier> mediaResults;
+	/** Conferência da miniatura: job próprio (V422), mesmo critério do transcode. */
+	private final org.springframework.beans.factory.ObjectProvider<MediaThumbnailVerifier> thumbnailResults;
 	/*
 	 * Mesmo padrao da midia: a conferencia so vale para EDGE_DELIVER, e o provider permite que a
 	 * implementacao nao exista sem quebrar o scheduler. Ausente, a entrega NAO conclui.
@@ -90,6 +92,7 @@ public class NetworkTaskService {
 	private final Duration quarantineWindow;
 
 	NetworkTaskService(NetworkTaskRepository tasks, NetworkNodeRepository nodes, org.springframework.beans.factory.ObjectProvider<MediaResultVerifier> mediaResults,
+			org.springframework.beans.factory.ObjectProvider<MediaThumbnailVerifier> thumbnailResults,
 			org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.network.application.port.out.EdgeDeliverVerifier> edgeDeliveries,
 			org.springframework.beans.factory.ObjectProvider<com.socialcoisa.rede.network.application.port.out.StorageResultVerifier> storageResults,
 			org.springframework.beans.factory.ObjectProvider<
@@ -103,6 +106,7 @@ public class NetworkTaskService {
 		this.tasks = tasks;
 		this.nodes = nodes;
 		this.mediaResults = mediaResults;
+		this.thumbnailResults = thumbnailResults;
 		this.edgeDeliveries = edgeDeliveries;
 		this.storageResults = storageResults;
 		this.observability = observability;
@@ -418,12 +422,8 @@ public class NetworkTaskService {
 			// Mídia não se aceita pela declaração do nó: o arquivo entregue é medido e comparado com
 			// o tamanho e o hash que o nó declarou. Os demais tipos não passam por aqui, e por isso
 			// continuam exatamente como estavam.
-			if (task.taskType() == TaskType.MEDIA_TRANSCODE) {
-				MediaResultVerifier verifier = mediaResults.getIfAvailable();
-				MediaResultVerifier.Verification verification = verifier == null
-					? MediaResultVerifier.Verification.refused("MEDIA_VERIFIER_UNAVAILABLE",
-						"Conferencia de midia indisponivel.", true)
-					: verifier.verify(task, command.output());
+			if (task.taskType() == TaskType.MEDIA_TRANSCODE || task.taskType() == TaskType.MEDIA_THUMBNAIL) {
+				MediaResultVerifier.Verification verification = verifyMediaResult(task, command.output());
 				if (!verification.ok()) {
 					audit.record(node.id(), "NETWORK_TASK_RESULT_REFUSED", task.id(),
 						"{\"status\":\"" + verification.status() + "\"}");
@@ -508,6 +508,12 @@ public class NetworkTaskService {
 				verifier.recordFailure(task, error, command.retryable());
 			}
 		}
+		else if (task.taskType() == TaskType.MEDIA_THUMBNAIL) {
+			MediaThumbnailVerifier verifier = thumbnailResults.getIfAvailable();
+			if (verifier != null) {
+				verifier.recordFailure(task, error, command.retryable());
+			}
+		}
 		if (command.retryable() && task.attempt() < maxAttempts) {
 			Instant next = now.plus(backoff(task.attempt()));
 			tasks.requeue(task.id(), command.attempt(), error, next, now);
@@ -515,6 +521,22 @@ public class NetworkTaskService {
 		}
 		tasks.fail(task.id(), command.attempt(), error, now);
 		return new ResultOutcome(task.id(), TaskStatus.FAILED.name(), true, null);
+	}
+
+	/** Conferência do resultado de mídia (transcode ou miniatura), fail-closed quando ausente. */
+	private MediaResultVerifier.Verification verifyMediaResult(NetworkTask task, String output) {
+		if (task.taskType() == TaskType.MEDIA_THUMBNAIL) {
+			MediaThumbnailVerifier verifier = thumbnailResults.getIfAvailable();
+			return verifier == null
+				? MediaResultVerifier.Verification.refused("MEDIA_THUMBNAIL_VERIFIER_UNAVAILABLE",
+					"Conferencia de miniatura indisponivel.", true)
+				: verifier.verify(task, output);
+		}
+		MediaResultVerifier verifier = mediaResults.getIfAvailable();
+		return verifier == null
+			? MediaResultVerifier.Verification.refused("MEDIA_VERIFIER_UNAVAILABLE",
+				"Conferencia de midia indisponivel.", true)
+			: verifier.verify(task, output);
 	}
 
 	/** Cancela uma tarefa que ainda não terminou. Cancelar o que já terminou é 409 confesso. */

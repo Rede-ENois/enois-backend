@@ -109,6 +109,7 @@ class AutomatedWritePathsTests {
 		"/network/content/reconcile",
 		// Fase 3: entrega do arquivo transcodificado pelo nó de mídia.
 		"/network/media/*/result",
+		"/network/media/*/thumbnail/result",
 		// Storage (fase 1): o nó grava o corpo de um objeto. Mesma credencial de nó e perfil
 		// NODE_STORAGE conferido no controller — sem sessão de navegador, como as demais.
 		"/network/storage/objects/*",

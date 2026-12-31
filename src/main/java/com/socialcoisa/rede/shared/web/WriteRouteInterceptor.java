@@ -114,6 +114,9 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		// Fase 3: o nó de mídia devolve o arquivo transcodificado. Mesma credencial de nó; além
 		// dela o controller exige o perfil NODE_MEDIA e a tarefa designada a este nó.
 		"/network/media/*/result",
+		// Fase 3: o nó de mídia devolve o JPEG da miniatura. Mesma credencial de nó e mesmas
+		// checagens de perfil/designação do transcode.
+		"/network/media/*/thumbnail/result",
 		// Storage (fase 1): o nó grava o corpo de um objeto do catálogo. Mesma credencial de nó
 		// (X-Node-Id + X-Node-Key), e o controller exige o perfil NODE_STORAGE — disco não dá
 		// permissão. Os GET de leitura não passam por aqui.
