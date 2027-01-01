@@ -15,11 +15,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
+import com.socialcoisa.rede.coin.application.port.out.CoinEconomyStateRepository;
 import com.socialcoisa.rede.coin.application.port.out.CoinLedgerRepository;
+import com.socialcoisa.rede.coin.domain.CoinEconomyState;
 import com.socialcoisa.rede.coin.domain.CoinEntry;
 import org.junit.jupiter.api.Tag;
 import com.socialcoisa.rede.coin.domain.CoinRate;
@@ -37,6 +40,8 @@ class CoinEconomyServiceTests {
 
 	private final AtomicReference<CoinRate> latest =
 		new AtomicReference<>(new CoinRate("rate_1", 1, 20_000, null, START.minus(Duration.ofDays(2))));
+
+	private final AtomicReference<CoinEconomyState> floorState = new AtomicReference<>();
 
 	private final AtomicReference<Instant> now = new AtomicReference<>(START);
 
@@ -68,7 +73,7 @@ class CoinEconomyServiceTests {
 
 		var first = service.recalculate();
 		assertThat(first.published()).isTrue();
-		assertThat(first.currentMicros()).isEqualTo(19_800);
+		assertThat(first.currentMicros()).isEqualTo(19_000);
 		assertThat(first.due()).isFalse();
 
 		// O caso do histórico da QA: uma publicação por segundo, cada clique mexendo no mercado.
@@ -76,7 +81,7 @@ class CoinEconomyServiceTests {
 			now.set(now.get().plus(Duration.ofSeconds(1)));
 			var again = service.recalculate();
 			assertThat(again.published()).isFalse();
-			assertThat(again.currentMicros()).isEqualTo(19_800);
+			assertThat(again.currentMicros()).isEqualTo(19_000);
 			assertThat(again.due()).isFalse();
 		}
 		verify(rates, times(1)).publish(anyLong(), anyString());
@@ -93,7 +98,7 @@ class CoinEconomyServiceTests {
 
 		assertThat(next.elapsedFraction()).isEqualTo(1.0);
 		assertThat(next.published()).isTrue();
-		assertThat(next.currentMicros()).isEqualTo(19_602);
+		assertThat(next.currentMicros()).isEqualTo(18_050);
 		assertThat(next.due()).isFalse();
 	}
 
@@ -121,9 +126,9 @@ class CoinEconomyServiceTests {
 		var snapshot = service.snapshot();
 
 		assertThat(snapshot.published()).isFalse();
-		assertThat(snapshot.currentMicros()).isEqualTo(19_800);
+		assertThat(snapshot.currentMicros()).isEqualTo(19_000);
 		assertThat(snapshot.elapsedFraction()).isEqualTo(0.5);
-		assertThat(snapshot.result().suggestedMicros()).isEqualTo(19_602);
+		assertThat(snapshot.result().suggestedMicros()).isEqualTo(18_050);
 		assertThat(snapshot.due()).isFalse();
 		assertThat(snapshot.nextEvaluationAt()).isEqualTo(now.get().plus(Duration.ofHours(12)));
 	}
@@ -188,6 +193,66 @@ class CoinEconomyServiceTests {
 		verify(rates, times(0)).publish(anyLong(), anyString());
 	}
 
+	@Test
+	void aoAtingirUmRealPublicaNoTetoEAtivaOPisoReforcadoPor30Dias() {
+		latest.set(new CoinRate("rate_1", 98, 980_000, null, START.minus(Duration.ofDays(2))));
+		CoinEconomyService service = service(200_000_000L);
+
+		var result = service.recalculate();
+
+		assertThat(result.published()).isTrue();
+		assertThat(result.currentMicros()).isEqualTo(1_000_000);
+		assertThat(result.floor().boosted()).isTrue();
+		assertThat(result.floor().effectiveMicros()).isEqualTo(100_000);
+		assertThat(result.floor().normalMicros()).isEqualTo(50_000);
+		assertThat(result.floor().peakMicros()).isEqualTo(1_000_000);
+		assertThat(floorState.get()).isNotNull();
+		assertThat(floorState.get().boostUntil()).isEqualTo(START.plus(Duration.ofDays(30)));
+		assertThat(floorState.get().floorMicros()).isEqualTo(50_000);
+	}
+
+	@Test
+	void pisoReforcadoSeguraAQuedaAteExpirarEVoltaAoPisoEvolutivo() {
+		floorState.set(new CoinEconomyState(50_000, 1_000_000,
+			START.plus(Duration.ofDays(10)), START.minus(Duration.ofDays(1))));
+		latest.set(new CoinRate("rate_1", 1, 102_000, null, START.minus(Duration.ofDays(2))));
+		CoinEconomyService service = service(0L);
+
+		var held = service.recalculate();
+		assertThat(held.published()).isTrue();
+		// 102.000 × 0,95 = 96.900, mas o piso reforçado de R$ 0,10 segura em 100.000.
+		assertThat(held.currentMicros()).isEqualTo(100_000);
+		assertThat(held.floor().boosted()).isTrue();
+		assertThat(held.floor().effectiveMicros()).isEqualTo(100_000);
+
+		// 11 dias depois o reforço de 30 dias expirou: vale o piso evolutivo normal (5% do pico).
+		now.set(START.plus(Duration.ofDays(11)));
+		latest.set(new CoinRate("rate_2", 1, 102_000, null, now.get().minus(Duration.ofDays(2))));
+		var free = service.recalculate();
+		assertThat(free.published()).isTrue();
+		assertThat(free.currentMicros()).isEqualTo(96_900);
+		assertThat(free.floor().boosted()).isFalse();
+		assertThat(free.floor().normalMicros()).isEqualTo(50_000);
+		assertThat(free.floor().peakMicros()).isEqualTo(1_000_000);
+		assertThat(floorState.get().boostUntil()).isNull();
+	}
+
+	@Test
+	void pisoEvoluiComOPicoESalvaOEstado() {
+		latest.set(new CoinRate("rate_1", 100, 500_000, null, START.minus(Duration.ofDays(2))));
+		CoinEconomyService service = service(0L);
+
+		var result = service.recalculate();
+
+		assertThat(result.published()).isTrue();
+		assertThat(result.currentMicros()).isEqualTo(475_000);
+		assertThat(result.floor().normalMicros()).isEqualTo(25_000);
+		assertThat(result.floor().peakMicros()).isEqualTo(500_000);
+		assertThat(result.floor().effectiveMicros()).isEqualTo(25_000);
+		assertThat(floorState.get().floorMicros()).isEqualTo(25_000);
+		assertThat(floorState.get().peakMicros()).isEqualTo(500_000);
+	}
+
 	private CoinEconomyService service() {
 		return service(0L);
 	}
@@ -222,8 +287,16 @@ class CoinEconomyServiceTests {
 			.thenReturn(new CoinService.SupplyView(2_000_000_000, 1_000_000_000, 1_000_000_000,
 				1_000_000_000, true));
 
-		return new CoinEconomyService(ledger, rates, coins, clock, true, 24, 10_000, 30, 0.05, 0.5, 1.0,
-			0.5, 0.25, 0.01, 10_000, 1_000_000);
+		CoinEconomyStateRepository states = mock(CoinEconomyStateRepository.class);
+		when(states.find()).thenAnswer(invocation -> Optional.ofNullable(floorState.get()));
+		when(states.save(any())).thenAnswer(invocation -> {
+			CoinEconomyState state = invocation.getArgument(0);
+			floorState.set(state);
+			return state;
+		});
+
+		return new CoinEconomyService(ledger, rates, coins, states, clock, true, 24, 10_000, 30,
+			0.05, 0.5, 1.0, 0.5, 0.5, 0.08, 0.05, 10_000, 1_000_000, 0.05, 1_000_000, 100_000, 30);
 	}
 
 }

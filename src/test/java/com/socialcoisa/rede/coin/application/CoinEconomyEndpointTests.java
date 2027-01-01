@@ -57,6 +57,11 @@ class CoinEconomyEndpointTests {
 			.andExpect(jsonPath("$.cotacaoAtualMicros").value(10_000))
 			.andExpect(jsonPath("$.cotacaoSugeridaMicros").exists())
 			.andExpect(jsonPath("$.publicavelAgora").exists())
+			.andExpect(jsonPath("$.pisoMicros").value(10_000))
+			.andExpect(jsonPath("$.pisoNormalMicros").value(10_000))
+			.andExpect(jsonPath("$.picoMicros").exists())
+			.andExpect(jsonPath("$.pisoReforcado").value(false))
+			.andExpect(jsonPath("$.pisoReforcadoAte").exists())
 			.andExpect(jsonPath("$.proximaAvaliacaoEm").exists());
 
 		mockMvc.perform(post("/admin/carteira/economia/recalcular").header("X-Session-Token", admin))
@@ -67,6 +72,8 @@ class CoinEconomyEndpointTests {
 			.andExpect(jsonPath("$.publicavelAgora").exists())
 			.andExpect(jsonPath("$.proximaAvaliacaoEm").exists())
 			.andExpect(jsonPath("$.retornoCofre").exists())
-			.andExpect(jsonPath("$.escassez").exists());
+			.andExpect(jsonPath("$.escassez").exists())
+			.andExpect(jsonPath("$.pisoMicros").value(10_000))
+			.andExpect(jsonPath("$.pisoReforcado").value(false));
 	}
 }

@@ -98,6 +98,7 @@ class CoinPurchaseTests {
 		// A compra publica a cotação efetiva paga; os outros cenários da suíte compartilham o banco
 		// H2 e esperam a cotação inicial de R$ 0,01 por faísca.
 		jdbc.update("delete from coin_rate_history");
+		jdbc.update("delete from coin_economy_state");
 		rates.latest();
 	}
 
