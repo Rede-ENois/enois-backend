@@ -305,6 +305,13 @@ class ExperienciasController {
 			long cap = 300L + (effectiveMs * 220L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
+		if (jogo == Experiencia.PULA) {
+			// Pula soma 10 pts/s de distância e 100 por moeda (moedas espaçadas em ~1 s); o teto
+			// teórico fica bem abaixo de 120 pts/s, então 220 pts/s (mais 300 de folga) cobre jogo
+			// rápido legítimo e barra saltos instantâneos no ranking.
+			long cap = 300L + (effectiveMs * 220L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
 				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
