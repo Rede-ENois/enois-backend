@@ -68,6 +68,8 @@ class AutomatedWritePathsTests {
 		"/webhooks/edraw/payments",
 		"/webhooks/coin/purchases/payments",
 		"/webhooks/didit",
+		// Tradução de post sob demanda (rota pública, limitada por IP; o motor é interno).
+		"/feed/posts/*/translations",
 		"/blogs/descadastrar",
 		"/notifications/digest/unsubscribe",
 		"/calls/*/gateway/entry/*",

@@ -56,6 +56,14 @@ class UserPreferenceJpaEntity {
 	@Column(name = "whats_new_last_seen", length = 64)
 	private String whatsNewLastSeen;
 
+	/** Idioma preferido da conta (pt-BR, en, es); nulo = detectar no aparelho. */
+	@Column(name = "preferred_locale", length = 16)
+	private String preferredLocale;
+
+	/** Tradução automática das postagens: opt-in, consome recursos do servidor. */
+	@Column(name = "auto_translate_posts", nullable = false)
+	private boolean autoTranslatePosts;
+
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
@@ -81,12 +89,14 @@ class UserPreferenceJpaEntity {
 		entity.hideReposts = preference.hideReposts();
 		entity.whatsNewEnabled = preference.whatsNewEnabled();
 		entity.whatsNewLastSeen = preference.whatsNewLastSeen();
+		entity.preferredLocale = preference.preferredLocale();
+		entity.autoTranslatePosts = preference.autoTranslatePosts();
 		return entity;
 	}
 
 	UserPreference toDomain() {
 		return new UserPreference(userId, themeId, likedTopics, blockedTopics, disabledModules,
 			nightRestReminder, nightRestDismissedOn, liteMode, batataMode, hideReposts, whatsNewEnabled, whatsNewLastSeen,
-			updatedAt);
+			preferredLocale, autoTranslatePosts, updatedAt);
 	}
 }
