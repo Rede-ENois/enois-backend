@@ -2162,9 +2162,10 @@ personagem ou pelo sistema de jogo, em JPQL sobre colunas curtas — o corpo da 
 Tradução de postagens sob demanda para `pt-BR`, `en` e `es`. O idioma da interface vem dos
 catálogos do front; o backend traduz apenas conteúdo de post, quando o cliente pede pelo botão
 **Traduzir** ou pela preferência **Ativar tradução automática de postagens** (opt-in, desligada
-por padrão). O navegador nunca fala com o motor: o backend chama um LibreTranslate na rede
-interna, desligado por padrão (`rede.traducao.enabled=false`; `REDE_TRADUCAO_ENABLED=true` e
-`LIBRETRANSLATE_URL` para ligar).
+por padrão). O navegador nunca fala com o motor: o backend chama o LibreTranslate da
+`enois-node3` atrás de uma rota TLS do Traefik restrita aos IPs dos backends. O código segue
+desligado por padrão (`rede.traducao.enabled=false`; `REDE_TRADUCAO_ENABLED=true` e
+`LIBRETRANSLATE_URL` para ligar) e os deploys de QA e produção já ligam as duas variáveis.
 
 `POST /feed/posts/{postId}/translations` é rota pública de escrita (sessão opcional para respeitar
 visibilidade e bloqueios), limitada por IP. `PostView.language` é derivado na leitura. O cache fica
