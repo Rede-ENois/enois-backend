@@ -221,7 +221,7 @@ class ExperienciasTests {
 			.andExpect(jsonPath("$.rank").value(1));
 		Integer rewards = jdbc.queryForObject(
 			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
-			Integer.class, session.userId(), "experiencias:na_mosca:%:" + session.userId());
+			Integer.class, session.userId(), "experiencias:na_mosca:partida:" + session.userId() + ":%");
 		assertThat(rewards).isEqualTo(1);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1300, 10_000L, 0, runId)))
@@ -236,7 +236,7 @@ class ExperienciasTests {
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1100, 10_000L, 0, lowerRun)))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"))
+			.andExpect(jsonPath("$.status").value("GRANTED"))
 			.andExpect(jsonPath("$.bestScore").value(1200))
 			.andExpect(jsonPath("$.rank").value(2));
 		mockMvc.perform(get("/experiencias/ranking").param("game", "na_mosca"))
@@ -258,7 +258,7 @@ class ExperienciasTests {
 	}
 
 	@Test
-	void pagaUmaVezPorJogoAoDia() throws Exception {
+	void pagaUmaVezPorPartidaAceitaVariasPartidasNoMesmoDia() throws Exception {
 		var session = auth.authenticate("exp_reward");
 		TestDatabase.setCreatedAt(session.userId(), LocalDate.now().minusDays(30));
 		jdbc.update("delete from coin_entries where ref_id like ?", "experiencias:%:" + session.userId());
@@ -268,13 +268,13 @@ class ExperienciasTests {
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON).content(body("na_mosca", 1500, 10_000L, 0, secondRun)))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"))
+			.andExpect(jsonPath("$.status").value("GRANTED"))
 			.andExpect(jsonPath("$.bestScore").value(1500));
 
-		Integer runs = jdbc.queryForObject(
+		Integer rewards = jdbc.queryForObject(
 			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
-			Integer.class, session.userId(), "experiencias:na_mosca:%:" + session.userId());
-		assertThat(runs).isEqualTo(1);
+			Integer.class, session.userId(), "experiencias:na_mosca:partida:" + session.userId() + ":%");
+		assertThat(rewards).isEqualTo(2);
 	}
 
 	@Test
@@ -289,7 +289,7 @@ class ExperienciasTests {
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 1000, 30_000L, 0, ecoAgain)))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("ALREADY_CLAIMED"));
+			.andExpect(jsonPath("$.status").value("GRANTED"));
 		String ecoBelow = iniciarRodada(session, "eco", 20_000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON).content(body("eco", 100, 20_000L, 0, ecoBelow)))
@@ -298,11 +298,12 @@ class ExperienciasTests {
 
 		Integer eco = jdbc.queryForObject(
 			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
-			Integer.class, session.userId(), "experiencias:eco:%:" + session.userId());
+			Integer.class, session.userId(), "experiencias:eco:partida:" + session.userId() + ":%");
 		Integer mosca = jdbc.queryForObject(
 			"select count(*) from coin_entries where account_id = ? and kind = 'REWARD' and ref_id like ?",
-			Integer.class, session.userId(), "experiencias:na_mosca:%:" + session.userId());
-		assertThat(eco).isEqualTo(1);
+			Integer.class, session.userId(), "experiencias:na_mosca:partida:" + session.userId() + ":%");
+		// Eco jogou duas partidas vencedoras (600 e 1000) e uma abaixo da meta; Na Mosca uma.
+		assertThat(eco).isEqualTo(2);
 		assertThat(mosca).isEqualTo(1);
 	}
 
