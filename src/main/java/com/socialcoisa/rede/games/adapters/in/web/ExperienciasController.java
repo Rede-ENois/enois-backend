@@ -286,6 +286,13 @@ class ExperienciasController {
 			long cap = 500L + (effectiveMs * 180L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
+		if (jogo == Experiencia.LABIRINTO) {
+			// Labirinto paga 300 por sala concluída e 100 por estrela; uma sala leva pelo menos ~2 s
+			// rolando de verdade, então 250 pts/s (mais 400 de folga) cobre jogo rápido legítimo e
+			// barra saltos instantâneos no ranking.
+			long cap = 400L + (effectiveMs * 250L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
 				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
