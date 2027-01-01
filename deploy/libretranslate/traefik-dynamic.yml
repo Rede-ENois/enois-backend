@@ -1,5 +1,6 @@
 # Copiar para /opt/epapo-edge-traefik/dynamic/libretranslate.yml na enois-node3.
-# O Traefik le o diretorio inteiro; o arquivo separado evita mexer no dynamic.yml do Epapo.
+# O Traefik de borda (stack 370, nome historico epapo-edge-traefik) le o diretorio inteiro;
+# este arquivo separado mantem a rota de traducao fora do dynamic.yml principal.
 http:
   middlewares:
     enois-traducao-allow:
@@ -13,7 +14,7 @@ http:
           - "/libretranslate"
   routers:
     enois-traducao:
-      rule: "Host(`meet.enois.ia.br`) && PathPrefix(`/libretranslate`)"
+      rule: "Host(`enois.ia.br`) && PathPrefix(`/libretranslate`)"
       entryPoints:
         - websecure
       service: enois-traducao

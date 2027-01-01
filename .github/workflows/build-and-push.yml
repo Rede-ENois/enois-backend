@@ -695,7 +695,7 @@ jobs:
               "REDE_ORIGINS_ENFORCE=true",
               "REDE_DECEPTION_ENABLED=true",
               "REDE_TRADUCAO_ENABLED=true",
-              "LIBRETRANSLATE_URL=https://meet.enois.ia.br/libretranslate",
+              "LIBRETRANSLATE_URL=https://enois.ia.br/libretranslate",
               "PANIC_MODE=" + os.environ.get("PANIC_MODE", ""),
               "REDE_SECURITY_ENCRYPTION_KEY=" + os.environ.get("REDE_SECURITY_ENCRYPTION_KEY", ""),
               "REDE_MEDIA_ATTACHMENTS_SECRET=" + os.environ.get("REDE_MEDIA_ATTACHMENTS_SECRET", ""),
@@ -1133,7 +1133,7 @@ jobs:
                 # Traducao de posts: servico na enois-node3 atras do Traefik, com TLS e liberado
                 # so para os IPs de saida do backend de QA e de producao (deploy/libretranslate/).
                 REDE_TRADUCAO_ENABLED: "true"
-                LIBRETRANSLATE_URL: https://meet.enois.ia.br/libretranslate
+                LIBRETRANSLATE_URL: https://enois.ia.br/libretranslate
                 REDE_SECURITY_ENCRYPTION_KEY: __VARIAVEL:REDE_SECURITY_ENCRYPTION_KEY__
                 REDE_MEDIA_ATTACHMENTS_SECRET: ""
                 TURNSTILE_SITE_KEY: __VARIAVEL:TURNSTILE_SITE_KEY__
