@@ -72,8 +72,6 @@ class AutomatedWritePathsTests {
 		"/feed/posts/*/translations",
 		"/blogs/descadastrar",
 		"/notifications/digest/unsubscribe",
-		"/calls/*/gateway/entry/*",
-		"/mentoring/*/gateway/entry/*",
 		"/internal/novidades-deploy",
 		// Nó BROWSER (V409): desafio, renovação por prova de posse e heartbeat por credencial bearer
 		// curta são conferidos no BrowserNodeService; o runtime pode estar sem sessão restaurada.

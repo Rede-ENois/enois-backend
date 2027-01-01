@@ -69,7 +69,7 @@ class MentorJpaEntity {
 		e.banner = mentor.banner();
 		e.meetingUrl = mentor.meetingUrl();
 		e.sparksPrice = mentor.sparksPrice();
-		e.roomMode = mentor.roomMode() == null ? RoomMode.EPAPO_SESSION.name() : mentor.roomMode().name();
+		e.roomMode = mentor.roomMode() == null ? RoomMode.ENOIS_SESSION.name() : mentor.roomMode().name();
 		e.roomSlug = mentor.roomSlug();
 		e.createdAt = mentor.createdAt();
 		e.updatedAt = mentor.updatedAt();

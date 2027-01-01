@@ -40,6 +40,8 @@ public class UserRateLimiter {
 	public static final String SEND_MESSAGE = "send_message";
 	public static final String SYNC_GITHUB = "sync_github";
 	public static final String START_CALL = "start_call";
+	/** Sinalizacao WebRTC (offer/answer/ICE) entre participantes de uma chamada. */
+	public static final String CALL_SIGNAL = "call_signal";
 	/** Publicação de figurinha da comunidade (cada uma passa por envio de imagem conferido). */
 	public static final String CREATE_FIGURINHA = "create_figurinha";
 
@@ -66,6 +68,8 @@ public class UserRateLimiter {
 	private final long githubSyncWindowMs;
 	private final int callStartLimit;
 	private final long callStartWindowMs;
+	private final int callSignalLimit;
+	private final long callSignalWindowMs;
 	private final int figurinhaLimit;
 	private final long figurinhaWindowMs;
 
@@ -84,6 +88,8 @@ public class UserRateLimiter {
 			@Value("${rede.rate.github-sync-window-minutes:60}") long githubSyncWindowMinutes,
 			@Value("${rede.rate.call-start-limit:20}") int callStartLimit,
 			@Value("${rede.rate.call-start-window-minutes:60}") long callStartWindowMinutes,
+			@Value("${rede.rate.call-signal-limit:600}") int callSignalLimit,
+			@Value("${rede.rate.call-signal-window-minutes:1}") long callSignalWindowMinutes,
 			@Value("${rede.rate.figurinha-limit:20}") int figurinhaLimit,
 			@Value("${rede.rate.figurinha-window-minutes:60}") double figurinhaWindowMinutes) {
 		this.clock = clock;
@@ -102,6 +108,8 @@ public class UserRateLimiter {
 		this.githubSyncWindowMs = githubSyncWindowMinutes * 60_000L;
 		this.callStartLimit = callStartLimit;
 		this.callStartWindowMs = callStartWindowMinutes * 60_000L;
+		this.callSignalLimit = callSignalLimit;
+		this.callSignalWindowMs = callSignalWindowMinutes * 60_000L;
 		this.figurinhaLimit = figurinhaLimit;
 		// Fração de minuto é aceita: a janela do teste não precisa ser de minutos inteiros.
 		this.figurinhaWindowMs = (long) (figurinhaWindowMinutes * 60_000d);

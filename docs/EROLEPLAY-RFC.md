@@ -42,7 +42,7 @@ Levantamento feito no repositório do back-end (`/home/mel/Documentos/rede`) e n
 | `NotificationService` + `NotificationCategory` + `NotificationModule` | Avisos de campanha, pedido de entrada, convite, transferência de mestria |
 | Módulo `groups` | Padrão de isolamento estrutural por tabelas próprias + capability/permission switch |
 | `MessageStreamHub` (SSE) | Presença e rolagem em tempo real nas salas de chat |
-| Épapo (Jitsi fork) com `auth-gateway` | Voz da mesa, sem vídeo |
+| Chamadas P2P nativas (`CHAMADAS.md`) | Voz da mesa (sala nativa "Tamo junto", sem Epapo) |
 | Design system `@rede-enois/design-system` | Componentes de UI; nada de markup cru no front |
 
 ### 2.2 O que **não** existe (e portanto precisa ser construído)

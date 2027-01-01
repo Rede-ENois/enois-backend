@@ -86,7 +86,7 @@ rede.security.rate-limit.translation.window-minutes=15
 ```
 
 O padrão desligado mantém deploys existentes intactos. No deploy atual o motor roda na
-`enois-node3` (endpoint `12` do Portainer), na rede `epapo-prod_epapo`, com a imagem fixa
+`enois-node3` (endpoint `12` do Portainer), na rede `libretranslate`, com a imagem fixa
 `libretranslate/libretranslate:v1.11.0` e o volume `enois-libretranslate-models`. O contêiner não
 publica porta: o Traefik de borda publica `https://meet.enois.ia.br/libretranslate` (TLS Let's
 Encrypt, prefixo removido) e só aceita os IPs de saída `154.12.230.222` (backend de QA) e

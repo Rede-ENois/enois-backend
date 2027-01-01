@@ -39,34 +39,9 @@ import tools.jackson.databind.ObjectMapper;
  * entrou, e não "todo mundo que faz parte do grupo agora". Quem entra depois de a chamada começar
  * não recebe o aviso de que ela terminou.
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://chamadas.example.test",
-		"spring.task.scheduling.enabled=false"
-})
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
 @AutoConfigureMockMvc
 class CallNotificationIsolationTests {
-
-	private static final int GATEWAY_PORT = freePort();
-
-	static final FakeEpapoGateway GATEWAY = startGateway(GATEWAY_PORT);
-
-	static final String BRIDGE = java.util.UUID.randomUUID() + "" + java.util.UUID.randomUUID();
-
-	static {
-		System.setProperty("call.isolation.bridge", BRIDGE);
-	}
-
-	@DynamicPropertySource
-	static void gateway(DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> GATEWAY.url());
-		registry.add("rede.calls.epapo.internal-token", () -> "epapo-" + BRIDGE);
-		registry.add("rede.calls.gateway.authorize-token", () -> "${call.isolation.bridge}");
-	}
-
-	@AfterAll
-	static void shutGateway() {
-		GATEWAY.stop();
-	}
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -283,23 +258,5 @@ class CallNotificationIsolationTests {
 		String content = result.getResponse().getContentAsString();
 		return content == null || content.isBlank() ? objectMapper.createObjectNode()
 			: objectMapper.readTree(content);
-	}
-
-	private static int freePort() {
-		try (ServerSocket socket = new ServerSocket(0)) {
-			return socket.getLocalPort();
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("sem porta livre para o gateway falso", failure);
-		}
-	}
-
-	private static FakeEpapoGateway startGateway(int port) {
-		try {
-			return new FakeEpapoGateway(port);
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("gateway falso nao subiu", failure);
-		}
 	}
 }

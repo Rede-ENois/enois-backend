@@ -3,26 +3,26 @@ package com.socialcoisa.rede.mentoring.domain;
 /**
  * Como a sala de uma sessão é escolhida.
  *
- * <p>{@link #EPAPO_SESSION} é o padrão e não exige configuração nenhuma do mentor: cada sessão ganha
- * uma sala própria no Epapo. {@link #EPAPO_PERMANENT} usa uma sala fixa do mentor (o mesmo nome em
- * todas as sessões, útil para divulgar). {@link #CUSTOM} aponta para uma sala externa — Meet, Zoom,
- * o que o mentor já usa; é sala aberta, sem o controle de entrada do Epapo.
+ * <p>{@link #ENOIS_SESSION} é o padrão e não exige configuração nenhuma do mentor: cada sessão
+ * ganha uma chamada P2P própria dentro do próprio Énóis. {@link #ENOIS_PERMANENT} usa uma sala
+ * fixa do mentor, reaproveitada entre as sessões (útil para divulgar). {@link #CUSTOM} aponta para
+ * uma sala externa — Meet, Zoom, o que o mentor já usa.
  *
- * <p>Os nomes antigos {@code JITSI_SESSION} e {@code JITSI_PERMANENT} continuam sendo lidos do
- * banco (linhas gravadas antes da troca) e respondem como os equivalentes do Epapo.
+ * <p>Os nomes antigos {@code EPAPO_*} e {@code JITSI_*} continuam sendo lidos do banco (linhas
+ * gravadas antes da migração) e respondem como os equivalentes nativos.
  */
 public enum RoomMode {
 
-	EPAPO_SESSION,
+	ENOIS_SESSION,
 
-	EPAPO_PERMANENT,
+	ENOIS_PERMANENT,
 
 	CUSTOM;
 
 	/** Modo gravado no banco; valor desconhecido (linha antiga ou escrita manual) volta ao padrão. */
 	public static RoomMode fromStored(String raw) {
 		if (raw == null || raw.isBlank()) {
-			return EPAPO_SESSION;
+			return ENOIS_SESSION;
 		}
 		String value = raw.trim();
 		for (RoomMode mode : values()) {
@@ -30,13 +30,18 @@ public enum RoomMode {
 				return mode;
 			}
 		}
-		if (value.equalsIgnoreCase("JITSI_SESSION")) {
-			return EPAPO_SESSION;
+		if (value.equalsIgnoreCase("EPAPO_SESSION") || value.equalsIgnoreCase("JITSI_SESSION")) {
+			return ENOIS_SESSION;
 		}
-		if (value.equalsIgnoreCase("JITSI_PERMANENT")) {
-			return EPAPO_PERMANENT;
+		if (value.equalsIgnoreCase("EPAPO_PERMANENT") || value.equalsIgnoreCase("JITSI_PERMANENT")) {
+			return ENOIS_PERMANENT;
 		}
-		return EPAPO_SESSION;
+		return ENOIS_SESSION;
+	}
+
+	/** true para salas hospedadas pelo próprio Énóis (mídia P2P entre os participantes). */
+	public static boolean isNative(RoomMode mode) {
+		return mode == ENOIS_SESSION || mode == ENOIS_PERMANENT;
 	}
 
 }

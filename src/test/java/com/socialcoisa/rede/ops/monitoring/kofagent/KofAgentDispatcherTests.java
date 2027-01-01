@@ -505,7 +505,7 @@ class KofAgentDispatcherTests {
 	void aDeliberate5xxGoesToTheDigestWhileAWrappedFailureStillAlerts() {
 		KofAgentDispatcher dispatcher = dispatcher();
 		dispatcher.onEvent(exception(503, "req-calls", "/groups/{groupId}/calls",
-			new ApiException(503, "CALLS_NOT_CONFIGURED", "calls are not configured in this environment")));
+			new ApiException(503, "CALLS_UNAVAILABLE", "calls unavailable in this environment")));
 		dispatcher.onEvent(request(503, "req-calls", "/groups/{groupId}/calls", 12));
 		nextWindow(dispatcher);
 		assertThat(transport.sent).as("answered as designed: no alert").isEmpty();

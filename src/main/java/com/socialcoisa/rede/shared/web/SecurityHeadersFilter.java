@@ -33,35 +33,11 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
 	private static final String STRICT_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 	/**
-	 * Câmera e microfone ficam abertos para a própria página e para o servidor de reunião que a
-	 * gente hospeda — é de onde a pessoa entra na chamada. Nenhum outro domínio entra na lista: a
-	 * política continua fechando a mídia para terceiros.
+	 * Câmera e microfone ficam abertos só para a própria página: as chamadas são P2P e o
+	 * navegador captura a mídia localmente, sem iframe nem host de reunião.
 	 */
-	private final String permissionsPolicy;
-
-	SecurityHeadersFilter() {
-		this("");
-	}
-
-	SecurityHeadersFilter(@org.springframework.beans.factory.annotation.Value("${rede.calls.epapo.url:}") String callUrl) {
-		String hosts = "";
-		if (callUrl != null && !callUrl.isBlank()) {
-			try {
-				java.net.URI uri = java.net.URI.create(callUrl.trim());
-				if (uri.getScheme() != null && uri.getHost() != null) {
-					// A spec do Permissions-Policy exige a origem entre aspas; sem elas o navegador
-					// ignora o item e reclama no console, e a chamada perde câmera/microfone.
-					hosts = " \"" + uri.getScheme() + "://" + uri.getHost()
-						+ (uri.getPort() > 0 ? ":" + uri.getPort() : "") + "\"";
-				}
-			}
-			catch (IllegalArgumentException malformed) {
-				// URL inválida não abre nada: a política fica só com `self`.
-			}
-		}
-		this.permissionsPolicy = "geolocation=(), microphone=(self" + hosts + "), camera=(self" + hosts
-			+ "), display-capture=(self)";
-	}
+	private static final String PERMISSIONS_POLICY =
+		"geolocation=(), microphone=(self), camera=(self), display-capture=(self)";
 
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -77,7 +53,7 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
 		response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
 		response.setHeader("Cross-Origin-Resource-Policy", "same-site");
 		response.setHeader("Referrer-Policy", "no-referrer");
-		response.setHeader("Permissions-Policy", permissionsPolicy);
+		response.setHeader("Permissions-Policy", PERMISSIONS_POLICY);
 		// O trafego chega pelo ALB (HTTPS); includeSubDomains protege os subdominios do mesmo host.
 		response.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
 		if (isAuthenticated(request)) {

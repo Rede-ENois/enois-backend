@@ -36,34 +36,9 @@ import tools.jackson.databind.ObjectMapper;
  * sala de um encontro não aparece na de outro; e o aviso "está ao vivo" chega a quem criou e a quem
  * confirmou presença, e a mais ninguém.
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://chamadas.example.test",
-		"spring.task.scheduling.enabled=false"
-})
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
 @AutoConfigureMockMvc
 class CallEventRoomTests {
-
-	private static final int GATEWAY_PORT = freePort();
-
-	static final FakeEpapoGateway GATEWAY = startGateway(GATEWAY_PORT);
-
-	static final String BRIDGE = java.util.UUID.randomUUID() + "" + java.util.UUID.randomUUID();
-
-	static {
-		System.setProperty("call.event.bridge", BRIDGE);
-	}
-
-	@DynamicPropertySource
-	static void gateway(DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> GATEWAY.url());
-		registry.add("rede.calls.epapo.internal-token", () -> "epapo-" + BRIDGE);
-		registry.add("rede.calls.gateway.authorize-token", () -> "${call.event.bridge}");
-	}
-
-	@AfterAll
-	static void shutGateway() {
-		GATEWAY.stop();
-	}
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -101,7 +76,8 @@ class CallEventRoomTests {
 
 		// Quem não criou o evento e não confirmou presença entra do mesmo jeito: a sala é aberta.
 		JsonNode joined = join(guest, callId);
-		assertThat(joined.get("jwt").asText()).startsWith("epapo-token-");
+		assertThat(joined.get("roomId").asText()).hasSize(32);
+		assertThat(joined.get("hostUserId").asText()).isNotBlank();
 		assertThat(joined.get("call").get("participantCount").asInt()).isEqualTo(2);
 	}
 
@@ -276,23 +252,5 @@ class CallEventRoomTests {
 		java.util.List<JsonNode> items = new java.util.ArrayList<>();
 		page.get("items").forEach(items::add);
 		return items;
-	}
-
-	private static int freePort() {
-		try (ServerSocket socket = new ServerSocket(0)) {
-			return socket.getLocalPort();
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("sem porta livre para o gateway falso", failure);
-		}
-	}
-
-	private static FakeEpapoGateway startGateway(int port) {
-		try {
-			return new FakeEpapoGateway(port);
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("gateway falso nao subiu", failure);
-		}
 	}
 }

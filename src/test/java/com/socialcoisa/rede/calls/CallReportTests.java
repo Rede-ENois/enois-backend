@@ -36,32 +36,9 @@ import tools.jackson.databind.ObjectMapper;
  * caem sobre quem foi apontado, não sobre a sala; e a triagem por IA não penaliza sozinha uma
  * denúncia de chamada — a captura é de quem acusa, e quem decide é uma pessoa.
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://chamadas.example.test",
-		"spring.task.scheduling.enabled=false"
-})
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
 @AutoConfigureMockMvc
 class CallReportTests {
-
-	/** Segredo descartável da ponte, como no deploy: só ele chama a rota de entrada. */
-	private static final String GATEWAY_SECRET = "crep-bridge-" + java.util.UUID.randomUUID();
-
-	/** Gateway falso numa porta local: a chamada só existe com a ponte configurada. */
-	private static final int GATEWAY_PORT = freePort();
-
-	private static final FakeEpapoGateway GATEWAY = startGateway(GATEWAY_PORT);
-
-	@org.springframework.test.context.DynamicPropertySource
-	static void gateway(org.springframework.test.context.DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> GATEWAY.url());
-		registry.add("rede.calls.epapo.internal-token", () -> "epapo-crep");
-		registry.add("rede.calls.gateway.authorize-token", () -> GATEWAY_SECRET);
-	}
-
-	@org.junit.jupiter.api.AfterAll
-	static void shutGateway() {
-		GATEWAY.stop();
-	}
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -440,14 +417,6 @@ class CallReportTests {
 		return result;
 	}
 
-	/** Só o passo do gateway: quem registra entrada na sala. */
-	private void enterOnly(TestAuthHelper.AuthSession who, String callId,
-			org.springframework.test.web.servlet.ResultMatcher expected) throws Exception {
-		mockMvc.perform(post("/calls/" + callId + "/gateway/entry/" + who.userId())
-				.header("X-Enois-Authorize", GATEWAY_SECRET))
-			.andExpect(expected);
-	}
-
 	/** Qualquer sanção da conta, para afirmar sobre a pessoa que NÃO pode ser punida. */
 	private List<Map<String, Object>> anySanctionOf(String userId) {
 		return jdbc.queryForList("select id from user_sanctions where user_id = ?", userId);
@@ -505,17 +474,10 @@ class CallReportTests {
 			.andExpect(status().isOk());
 	}
 
-	/**
-	 * Entrar na sala. O painel registra no servidor que aquela pessoa entrou (é o passo que o
-	 * gateway faz antes de assinar o token, e o que decide quem dá para denunciar); o teste faz o
-	 * mesmo passo pelo caminho do servidor.
-	 */
+	/** Entrar na sala registra a presença que decide quem dá para denunciar. */
 	private JsonNode join(TestAuthHelper.AuthSession who, String callId) throws Exception {
 		mockMvc.perform(post("/calls/" + callId + "/join")
 				.header("X-Session-Token", who.token()))
-			.andExpect(status().isOk());
-		mockMvc.perform(post("/calls/" + callId + "/gateway/entry/" + who.userId())
-				.header("X-Enois-Authorize", GATEWAY_SECRET))
 			.andExpect(status().isOk());
 		MvcResult result = mockMvc.perform(get("/calls/" + callId)
 				.header("X-Session-Token", who.token()))
@@ -534,24 +496,6 @@ class CallReportTests {
 			.andExpect(status().isOk())
 			.andReturn();
 		return body(result).get("id").asText();
-	}
-
-	private static int freePort() {
-		try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
-			return socket.getLocalPort();
-		}
-		catch (java.io.IOException failure) {
-			throw new IllegalStateException("sem porta livre para o gateway falso", failure);
-		}
-	}
-
-	private static FakeEpapoGateway startGateway(int port) {
-		try {
-			return new FakeEpapoGateway(port);
-		}
-		catch (java.io.IOException failure) {
-			throw new IllegalStateException("gateway falso nao subiu", failure);
-		}
 	}
 
 	private JsonNode body(MvcResult result) throws Exception {

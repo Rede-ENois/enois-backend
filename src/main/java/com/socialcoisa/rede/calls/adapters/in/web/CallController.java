@@ -17,8 +17,8 @@ import com.socialcoisa.rede.shared.web.CurrentUserResolver;
  * Chamadas. Todas as rotas exigem sessão, e cada uma confere o vínculo (conversa/grupo) no
  * servidor: o cliente não decide quem entra nem quem pode encerrar.
  *
- * <p>O token de entrada na sala sai só em {@code POST /calls/{id}/join} e é curto — o nome da sala
- * e o segredo de assinatura nunca aparecem nas outras respostas.
+ * <p>A chamada é P2P: {@code POST /calls/{id}/join} devolve os servidores ICE e o roster, e a
+ * mídia vai direto entre os dispositivos. O servidor só guarda estado, presença e sinais SDP/ICE.
  */
 @RestController
 class CallController {
@@ -131,13 +131,21 @@ class CallController {
 	}
 
 	/**
-	 * Entrar na sala: devolve host, sala, AppID público, token assinado e validade. O token só vale
-	 * para esta chamada e expira sozinho; nada aqui pode ser usado para entrar em outra sala.
+	 * Entrar na sala: devolve os parâmetros P2P (ICE/STUN/TURN efêmero, roster, host lógico e
+	 * prazos da sinalização). Nada aqui abre mídia pelo servidor nem serve para outra chamada.
 	 */
 	@PostMapping("/calls/{callId}/join")
 	CallService.JoinView join(@RequestHeader("X-Session-Token") String sessionToken, @PathVariable String callId) {
 		String userId = currentUserResolver.resolve(sessionToken).id().value();
 		return calls.join(callId, userId);
+	}
+
+	/** Roster atual e host lógico: quem está presente e quem assume se o host cair. */
+	@GetMapping("/calls/{callId}/roster")
+	CallService.RosterView roster(@RequestHeader("X-Session-Token") String sessionToken,
+			@PathVariable String callId) {
+		String userId = currentUserResolver.resolve(sessionToken).id().value();
+		return calls.roster(callId, userId);
 	}
 
 	/**

@@ -405,7 +405,7 @@ fechado. Todas corrigidas no teste, sem afrouxar a regra de produção.
   clique; kind novo `CALL_TABLE_LIVE` mapeado em `NotificationCategory` (GROUPS), como exige o
   teste varredor.
 - `IdempotencyApplicationService` em toda escrita; `TestAuthHelper` com data de nascimento já
-  declarada (o age gate de chamadas passa sem setup); `FakeEpapoGateway` para o laço completo.
+  declarada (o age gate de chamadas passa sem setup); sinais P2P nativos para o laço completo.
 
 ### O que foi implementado
 

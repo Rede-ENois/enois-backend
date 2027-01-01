@@ -67,11 +67,6 @@ class WriteRouteInterceptor implements HandlerInterceptor {
 		"/feed/posts/*/translations",
 		"/blogs/descadastrar",
 		"/notifications/digest/unsubscribe",
-		// Servidor de reunião perguntando se alguém pode entrar numa chamada ou numa sessão de
-		// mentoria: servidor não tem sessão de navegador. A credencial é o segredo compartilhado,
-		// conferido no controller.
-		"/calls/*/gateway/entry/*",
-		"/mentoring/*/gateway/entry/*",
 		// CI de produção publicando as "Novidades" do deploy: servidor não tem sessão; a
 		// credencial é o token de serviço X-Deploy-Token, conferido no controller (fail-closed).
 		"/internal/novidades-deploy",

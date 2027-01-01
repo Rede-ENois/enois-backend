@@ -8,16 +8,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import com.socialcoisa.rede.calls.application.port.out.CallRepository;
-import com.socialcoisa.rede.calls.application.port.out.MeetingTokenIssuer;
+import com.socialcoisa.rede.calls.application.port.out.MentoringCallLookup;
 import com.socialcoisa.rede.calls.domain.CallKind;
 import com.socialcoisa.rede.calls.domain.CallModality;
 import com.socialcoisa.rede.calls.domain.CallParticipant;
@@ -47,15 +43,15 @@ import com.socialcoisa.rede.shared.web.ApiException;
  * minuto depois de a última pessoa sair (a tolerância é o que deixa recarregar a página).</li>
  * <li>Cada tópico do grupo tem a própria sala de vídeo "Tamo junto"; a sala geral é outra.</li>
  * <li>Sair do grupo não encerra a chamada para os outros; no 1:1 sair encerra.</li>
- * <li>A presença na sala tem sinal de vida: quem está dentro pinga, e a entrada cujo token
- * falhou é desfeita na hora — fechar a aba sem desligar não sustenta a sala para sempre.</li>
- * <li>Gravação nunca é ligada (o token de entrada desliga gravação/transmissão).</li>
+ * <li>A presença na sala tem sinal de vida: quem está dentro pinga, e quem para de pingar deixa de
+ * contar — fechar a aba sem desligar não sustenta a sala para sempre.</li>
+ * <li>A mídia é P2P entre os navegadores; o servidor só decide estado, presença e sinalização.
+ * O host lógico é o primeiro participante presente (ordem de entrada, depois id) e a saída dele
+ * passa o posto ao próximo sem renegociar mídia.</li>
  * </ul>
  */
 @Service
-public class CallService implements CallRoomAuthorization {
-
-	private static final Logger LOG = LoggerFactory.getLogger(CallService.class);
+public class CallService {
 
 	/**
 	 * Janela do sinal de vida: o front pinga a cada minuto, e duas batidas perdidas seguidas ainda
@@ -68,31 +64,26 @@ public class CallService implements CallRoomAuthorization {
 	private final TopicLookup topics;
 	private final EventLookup eventLookup;
 	private final com.socialcoisa.rede.calls.application.port.out.TableCallLookup tables;
-	private final MeetingTokenIssuer tokens;
+	private final MentoringCallLookup mentoring;
+	private final CallMediaSettings media;
 	private final NotificationService notifications;
 	private final UserProfileRepository profiles;
 	private final UserRateLimiter rateLimiter;
 	private final AgeGate ageGate;
 	private final ApplicationEventPublisher events;
 	private final Clock clock;
-	/**
-	 * Transação só da entrada. O {@link #join} precisa que a gravação de presença esteja confirmada
-	 * antes de pedir o token: o gateway responde à pergunta de autorização gravando a mesma linha.
-	 */
-	private final TransactionTemplate entrance;
 
 	public CallService(CallRepository calls, CallAudience audience, TopicLookup topics, EventLookup eventLookup,
-			com.socialcoisa.rede.calls.application.port.out.TableCallLookup tables, MeetingTokenIssuer tokens,
-			NotificationService notifications, UserProfileRepository profiles, UserRateLimiter rateLimiter,
-			AgeGate ageGate, ApplicationEventPublisher events, Clock clock,
-			PlatformTransactionManager transactionManager) {
-		this.entrance = new TransactionTemplate(transactionManager);
+			com.socialcoisa.rede.calls.application.port.out.TableCallLookup tables, MentoringCallLookup mentoring,
+			CallMediaSettings media, NotificationService notifications, UserProfileRepository profiles,
+			UserRateLimiter rateLimiter, AgeGate ageGate, ApplicationEventPublisher events, Clock clock) {
 		this.calls = calls;
 		this.audience = audience;
 		this.topics = topics;
 		this.eventLookup = eventLookup;
 		this.tables = tables;
-		this.tokens = tokens;
+		this.mentoring = mentoring;
+		this.media = media;
 		this.notifications = notifications;
 		this.profiles = profiles;
 		this.rateLimiter = rateLimiter;
@@ -105,7 +96,6 @@ public class CallService implements CallRoomAuthorization {
 
 	@Transactional
 	public CallView startDirect(String conversationId, String actorId, CallKind kind) {
-		requireConfigured();
 		ageGate.requireCanWrite(actorId);
 		if (!audience.isParticipant(conversationId, actorId)) {
 			throw new ApiException(403, "NOT_PARTICIPANT", "Voce nao participa desta conversa.");
@@ -149,7 +139,6 @@ public class CallService implements CallRoomAuthorization {
 	 */
 	@Transactional
 	public CallView startGroup(String groupId, String topicId, String actorId, CallKind kind) {
-		requireConfigured();
 		ageGate.requireCanWrite(actorId);
 		if (audience.roleIn(groupId, actorId) == null) {
 			throw new ApiException(403, "NOT_GROUP_MEMBER", "Voce nao e membro deste grupo.");
@@ -188,7 +177,6 @@ public class CallService implements CallRoomAuthorization {
 	 */
 	@Transactional
 	public CallView startEvent(String eventId, String actorId, CallKind kind) {
-		requireConfigured();
 		ageGate.requireCanWrite(actorId);
 		// A sala e escolha do evento: sem a caixinha ligada, nao ha "Tamo junto" para abrir.
 		eventLookup.requireTamoJunto(eventId);
@@ -216,7 +204,6 @@ public class CallService implements CallRoomAuthorization {
 	 */
 	@Transactional
 	public CallView startTable(String tableId, String actorId, CallKind kind) {
-		requireConfigured();
 		ageGate.requireCanWrite(actorId);
 		List<String> members = tables.campaignMembersOf(tableId);
 		rateLimiter.require(actorId, UserRateLimiter.START_CALL);
@@ -338,79 +325,72 @@ public class CallService implements CallRoomAuthorization {
 	// ------------------------------------------------------------------ sala
 
 	/**
-	 * Autoriza a entrada e emite um token curto para ESTA sala. O token nunca é armazenado no
-	 * cliente nem no servidor: ele vale para esta entrada e expira sozinho.
+	 * Autoriza a entrada na sala e devolve os parâmetros P2P: servidores ICE (STUN/TURN efêmero),
+	 * intervalo de polling da sinalização, roster atual e quem é o host lógico agora.
 	 *
-	 * <p>Entrar (gravar a presença) e pedir o token são dois passos separados de propósito. O
-	 * gateway só assina o token depois de perguntar a este backend, em
-	 * {@code /calls/{id}/gateway/entry/{user}}, se a pessoa pode entrar — e essa pergunta grava a
-	 * mesma linha que a entrada acabou de gravar. Pedir o token dentro da transação da entrada
-	 * deixava este backend esperando o gateway, que esperava este backend: a chamada morria no
-	 * prazo do pedido (5 s) e a tela mostrava "chamadas indisponíveis". Por isso a entrada é
-	 * confirmada antes e o token sai fora dela, sem lock aberto.
+	 * <p>A mídia não passa por aqui: o backend só troca os sinais SDP/ICE entre os participantes.
+	 * Entrar grava a presença (idempotente) e, no primeiro participante, o estado vira ACTIVE.
 	 */
-	public JoinView join(String callId, String actorId) {
-		requireConfigured();
-		CallSession call = enterStandalone(callId, actorId);
-		String token;
-		try {
-			token = tokens.tokenFor(call, roomParticipant(call, actorId),
-				displayName(actorId), moderatorOf(call, actorId));
-		}
-		catch (RuntimeException failed) {
-			// A entrada gravou a presença antes de sair para buscar o token. Sem token a pessoa
-			// nunca abre a sala: se não sair da conta de presentes, o fantasma sustenta a sala
-			// "ao vivo" para sempre. Só o grupo tem presença que sobrevive à tentativa — no 1:1
-			// os prazos de toque e abandono já fecham tudo sozinhos.
-			if (call.modality() == CallModality.GROUP) {
-				try {
-					leave(callId, actorId);
-				}
-				catch (RuntimeException undoFailed) {
-					LOG.warn("call-undo call={} user={} falhou: {}", callId, actorId,
-						undoFailed.getClass().getSimpleName());
-				}
-			}
-			throw failed;
-		}
-		return new JoinView(call.id(), call.kind(), call.modality(), tokens.host(), tokens.tokenTtlSeconds(),
-			call.roomId(), token, view(call, actorId, null));
-	}
-
-	/**
-	 * Entrada numa transação própria, que termina antes do pedido de token. Mesmas regras do
-	 * {@link #enter}, só que a transação é do passo, e não do método inteiro.
-	 */
-	private CallSession enterStandalone(String callId, String actorId) {
-		return entrance.execute(status -> {
-			CallSession call = requireCall(callId, actorId);
-			enter(call, actorId);
-			return call;
-		});
-	}
-
-	@Override
-	@Transactional(readOnly = true)
-	public Optional<CallSession> callOfRoom(String room) {
-		return room == null || room.isBlank() ? Optional.empty() : calls.findByRoomId(room);
-	}
-
-	/**
-	 * Entrada pedida pelo próprio servidor de reunião (gateway de identidade), que só assina o
-	 * token depois desta resposta. As mesmas regras do {@link #join}: vínculo, estado e idempotência.
-	 */
-	@Override
 	@Transactional
-	public CallEntry entry(String callId, String userId) {
-		requireConfigured();
-		CallSession call = calls.findById(callId)
-			.orElseThrow(() -> new ApiException(404, "CALL_NOT_FOUND", "Chamada nao encontrada ou expirada."));
-		enter(call, userId);
-		return new CallEntry(call.id(), call.roomId(), userId, call.state().name(), displayName(userId),
-			moderatorOf(call, userId));
+	public JoinView join(String callId, String actorId) {
+		CallSession call = requireCall(callId, actorId);
+		enter(call, actorId);
+		return joinView(call, actorId);
 	}
 
-	/** Vínculo + estado + registro da entrada. Vale tanto para o painel quanto para o gateway. */
+	/**
+	 * Entrada numa sala de mentoria. {@code ENOIS_SESSION} cria/reaproveita a chamada da sessão;
+	 * {@code ENOIS_PERMANENT} reaproveita a sala fixa do mentor; {@code CUSTOM} devolve só o link
+	 * externo do mentor, sem chamada P2P.
+	 */
+	@Transactional
+	public MentoringJoinView joinMentoring(String mentorId, String sessionId, String actorId) {
+		MentoringCallLookup.SessionView session = mentoring.findSession(sessionId)
+			.orElseThrow(() -> new ApiException(404, "SESSION_NOT_FOUND", "Sessao de mentoria nao encontrada."));
+		if (mentorId != null && !session.mentorId().equals(mentorId)) {
+			throw new ApiException(404, "SESSION_NOT_FOUND", "Sessao de mentoria nao encontrada.");
+		}
+		if (!actorId.equals(session.mentorUserId()) && !actorId.equals(session.menteeId())) {
+			throw new ApiException(403, "FORBIDDEN", "Voce nao participa desta sessao de mentoria.");
+		}
+		if (!session.scheduled()) {
+			if ("CANCELLED".equals(session.status())) {
+				throw new ApiException(409, "SESSION_CANCELLED", "Esta sessao foi cancelada.");
+			}
+			throw new ApiException(409, "SESSION_COMPLETED", "Esta sessao ja foi concluida.");
+		}
+		if (session.externalRoom()) {
+			if (session.roomUrl() == null || session.roomUrl().isBlank()) {
+				throw new ApiException(404, "MENTOR_ROOM_NOT_FOUND", "Sala da sessao nao encontrada.");
+			}
+			return new MentoringJoinView(session.id(), session.roomMode(), session.roomUrl(), null);
+		}
+		if (!session.nativeRoom()) {
+			throw new ApiException(409, "MENTOR_ROOM_UNAVAILABLE", "Sala da sessao indisponivel.");
+		}
+		Instant now = clock.instant();
+		CallSession call;
+		if (session.permanentRoom()) {
+			call = calls.findOpenByMentoringMentor(session.mentorId()).orElseGet(() -> {
+				CallSession created = CallSession.forMentoringRoom(newId("call"), CallKind.VIDEO, session.mentorId(),
+					actorId, newRoomId(), displayName(actorId), now);
+				calls.create(created, List.of(), now);
+				return created;
+			});
+		}
+		else {
+			call = calls.findOpenByMentoringSession(session.id()).orElseGet(() -> {
+				CallSession created = CallSession.forMentoringSession(newId("call"), CallKind.VIDEO, session.id(),
+					actorId, newRoomId(), displayName(actorId), now);
+				calls.create(created, List.of(), now);
+				return created;
+			});
+		}
+		enter(call, actorId);
+		return new MentoringJoinView(session.id(), session.roomMode(), null, joinView(call, actorId));
+	}
+
+	/** Vínculo + estado + registro da entrada da sala. */
 	private void enter(CallSession call, String actorId) {
 		try {
 			// ECA Digital: entrar em chamada (1:1, grupo ou sala aberta) é escrita. Menor sem a
@@ -430,8 +410,8 @@ public class CallService implements CallRoomAuthorization {
 		CallState from = call.state();
 		// Entrar duas vezes (recarregou a página, retry da rede) é a mesma entrada, não um segundo
 		// participante: join é condicional e o que importa é que a pessoa esteja dentro.
-		if (call.eventId() != null) {
-			// Sala do encontro não tem convidados: a presença nasce na entrada.
+		if (call.eventId() != null || call.mentoringSessionId() != null || call.mentoringMentorId() != null) {
+			// Sala aberta (encontro/mentoria) não tem lista de convidados: a presença nasce na entrada.
 			calls.joinOpenRoom(call.id(), actorId, now);
 		}
 		else {
@@ -446,18 +426,6 @@ public class CallService implements CallRoomAuthorization {
 		publish(call, audienceOf(call));
 	}
 
-	private CallParticipant roomParticipant(CallSession call, String actorId) {
-		Instant now = clock.instant();
-		return new CallParticipant(call.id() + ":" + actorId, call.id(), actorId, CallParticipantState.JOINED,
-			now, now, null, now);
-	}
-
-	/**
-	 * Sinal de vida de quem está na sala. A presença deixa de ser o registro de uma entrada e passa
-	 * a ter prazo: o ping atualiza {@code lastSeenAt} e empurra o vencimento da chamada — que é o
-	 * que o worker de expiração lê. Sala com gente viva nem chega até ele; sala cujo sinal de vida
-	 * apagou fecha sozinha pelo mesmo caminho da sala vazia.
-	 */
 	@Transactional
 	public CallView presence(String callId, String actorId) {
 		CallSession call = requireCall(callId, actorId);
@@ -468,11 +436,6 @@ public class CallService implements CallRoomAuthorization {
 			calls.persist(call, from);
 		}
 		return view(call, actorId, null);
-	}
-
-	/** Quem iniciou a chamada é moderador; quem entra depois nunca vira moderador por conta própria. */
-	private static boolean moderatorOf(CallSession call, String actorId) {
-		return call.initiatorId().equals(actorId);
 	}
 
 	@Transactional
@@ -688,13 +651,7 @@ public class CallService implements CallRoomAuthorization {
 	}
 
 	private boolean isAudience(CallSession call, String actorId) {
-		if (call.conversationId() != null) {
-			return audience.isParticipant(call.conversationId(), actorId);
-		}
-		if (call.groupId() != null) {
-			return audience.roleIn(call.groupId(), actorId) != null;
-		}
-		return call.eventId() != null;
+		return audience.canAccess(call, actorId);
 	}
 
 	private CallSession requireCall(String callId, String actorId) {
@@ -704,27 +661,18 @@ public class CallService implements CallRoomAuthorization {
 		return call;
 	}
 
-	private void requireConfigured() {
-		if (!tokens.isConfigured()) {
-			throw new ApiException(503, "CALLS_NOT_CONFIGURED",
-				"As chamadas ainda nao estao configuradas neste ambiente.");
-		}
-	}
-
 	private String displayName(String userId) {
 		return profiles.findById(userId).map(profile -> profile.displayName()).orElse("Alguem");
 	}
 
 	private List<String> audienceOf(CallSession call) {
-		return call.conversationId() != null ? audience.participantsOf(call.conversationId())
-			: call.groupId() != null ? audience.groupMembers(call.groupId())
-			: call.eventId() != null ? eventLookup.interestedIn(call.eventId())
-			: call.tableId() != null ? tables.campaignMembersOf(call.tableId()) : List.of();
+		return audience.allAudience(call);
 	}
 
 	private void publish(CallSession call, List<String> userIds) {
 		events.publishEvent(new CallChanged(call.id(), call.conversationId(), call.groupId(), call.eventId(),
-			call.tableId(), call.state().name(), userIds));
+			call.tableId(), call.mentoringSessionId(), call.mentoringMentorId(), hostOf(call), call.state().name(),
+			userIds));
 	}
 
 	private void notifyIncoming(CallSession call, String actorId, List<String> recipients) {
@@ -814,9 +762,43 @@ public class CallService implements CallRoomAuthorization {
 	private CallView view(CallSession call, String actorId, Integer participantCount) {
 		int present = participantCount != null ? participantCount : calls.countPresentExcluding(call.id(), null);
 		return new CallView(call.id(), call.kind(), call.modality(), call.conversationId(), call.groupId(),
-			call.topicId(), call.eventId(), call.tableId(), call.initiatorId(), call.displayName(), call.state(),
-			call.createdAt(), call.answeredAt(), call.endedAt(), call.endReason(), call.expiresAt(), present,
-			call.initiatorId().equals(actorId), calls.participantState(call.id(), actorId));
+			call.topicId(), call.eventId(), call.tableId(), call.initiatorId(), hostOf(call), call.displayName(),
+			call.state(), call.createdAt(), call.answeredAt(), call.endedAt(), call.endReason(), call.expiresAt(),
+			present, call.initiatorId().equals(actorId), calls.participantState(call.id(), actorId));
+	}
+
+	/** Host lógico: primeiro participante JOINED na ordem de entrada (joinedAt, userId). */
+	private String hostOf(CallSession call) {
+		List<CallParticipant> present = calls.presentParticipants(call.id());
+		return present.isEmpty() ? call.initiatorId() : present.get(0).userId();
+	}
+
+	private List<RosterEntry> rosterOf(CallSession call) {
+		List<CallParticipant> present = calls.presentParticipants(call.id());
+		String host = present.isEmpty() ? call.initiatorId() : present.get(0).userId();
+		List<RosterEntry> roster = new ArrayList<>(present.size());
+		for (CallParticipant participant : present) {
+			roster.add(new RosterEntry(participant.userId(), displayName(participant.userId()),
+				participant.userId().equals(host), participant.userId().equals(call.initiatorId()),
+				participant.joinedAt()));
+		}
+		return roster;
+	}
+
+	private JoinView joinView(CallSession call, String actorId) {
+		Instant now = clock.instant();
+		List<RosterEntry> roster = rosterOf(call);
+		String host = roster.isEmpty() ? hostOf(call) : roster.get(0).userId();
+		return new JoinView(call.id(), call.kind(), call.modality(), call.roomId(), host,
+			media.iceServers(actorId, now), media.signalPollIntervalMs(), media.signalTtlSeconds(), roster,
+			view(call, actorId, null));
+	}
+
+	/** Roster atual da chamada (só para quem participa do vínculo). */
+	@Transactional(readOnly = true)
+	public RosterView roster(String callId, String actorId) {
+		CallSession call = requireCall(callId, actorId);
+		return new RosterView(call.id(), hostOf(call), rosterOf(call));
 	}
 
 	private static String newId(String prefix) {
@@ -850,20 +832,30 @@ public class CallService implements CallRoomAuthorization {
 		};
 	}
 
-	/** Visão da chamada para uma pessoa. Nunca carrega token nem nome de sala. */
+	/** Visão da chamada para uma pessoa. */
 	public record CallView(String id, CallKind kind, CallModality modality, String conversationId, String groupId,
-			String topicId, String eventId, String tableId, String initiatorId, String displayName, CallState state,
-			Instant createdAt, Instant answeredAt, Instant endedAt, String endReason, Instant expiresAt,
-			int participantCount, boolean isInitiator, CallParticipantState myState) {
+			String topicId, String eventId, String tableId, String initiatorId, String hostUserId,
+			String displayName, CallState state, Instant createdAt, Instant answeredAt, Instant endedAt,
+			String endReason, Instant expiresAt, int participantCount, boolean isInitiator,
+			CallParticipantState myState) {
 	}
 
-	/**
-	 * Credencial de entrada na sala: {@code host} é o endereço do servidor de reunião, {@code room}
-	 * o id aleatório da chamada e {@code jwt} o token assinado. O segredo de assinatura fica só no
-	 * servidor.
-	 */
-	public record JoinView(String callId, CallKind kind, CallModality modality, String host, long tokenTtlSeconds,
-			String room, String jwt, CallView call) {
+	/** Parâmetros de entrada na chamada P2P: media nunca passa pelo backend, só a sinalização. */
+	public record JoinView(String callId, CallKind kind, CallModality modality, String roomId, String hostUserId,
+			List<CallMediaSettings.IceServer> iceServers, long signalPollIntervalMs, int signalTtlSeconds,
+			List<RosterEntry> roster, CallView call) {
+	}
+
+	/** Entrada numa sala de mentoria: chamada nativa P2P ou link externo (CUSTOM). */
+	public record MentoringJoinView(String sessionId, String roomMode, String roomUrl, JoinView call) {
+	}
+
+	/** Participante presente na sala, com o posto de host lógico calculado pelo servidor. */
+	public record RosterEntry(String userId, String displayName, boolean host, boolean initiator, Instant joinedAt) {
+	}
+
+	/** Roster atual e host lógico da chamada. */
+	public record RosterView(String callId, String hostUserId, List<RosterEntry> participants) {
 	}
 
 	static Duration ringTimeout() {

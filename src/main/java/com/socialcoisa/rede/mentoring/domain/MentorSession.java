@@ -14,7 +14,7 @@ public class MentorSession {
 	private final Long priceSparks;
 	/** Como a sala foi escolhida quando a sessão foi marcada. */
 	private final RoomMode roomMode;
-	/** Link da sala, resolvido no agendamento e congelado: trocar a sala do perfil não muda a sessão. */
+	/** Link da sala externa resolvido no agendamento: trocar a sala do perfil não muda a sessão. Nulo nas salas nativas. */
 	private final String roomUrl;
 	/**
 	 * Quando o dinheiro da sessão foi resolvido (pago ao mentor ou devolvido). Null enquanto o
@@ -33,7 +33,7 @@ public class MentorSession {
 		this.message = message;
 		this.status = status;
 		this.priceSparks = priceSparks;
-		this.roomMode = roomMode == null ? RoomMode.EPAPO_SESSION : roomMode;
+		this.roomMode = roomMode == null ? RoomMode.ENOIS_SESSION : roomMode;
 		this.roomUrl = roomUrl;
 		this.settledAt = settledAt;
 		this.createdAt = createdAt;
@@ -46,7 +46,7 @@ public class MentorSession {
 
 	public static MentorSession schedule(String id, String mentorId, String menteeId, String slotId, String message,
 			Long priceSparks, Instant now) {
-		return schedule(id, mentorId, menteeId, slotId, message, priceSparks, RoomMode.EPAPO_SESSION, null, now);
+		return schedule(id, mentorId, menteeId, slotId, message, priceSparks, RoomMode.ENOIS_SESSION, null, now);
 	}
 
 	public static MentorSession schedule(String id, String mentorId, String menteeId, String slotId, String message,
