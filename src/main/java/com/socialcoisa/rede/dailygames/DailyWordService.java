@@ -38,9 +38,16 @@ public class DailyWordService {
 
 	private static final ZoneId ZONE = ZoneId.of("America/Sao_Paulo");
 	public static final int DOUBLE_ATTEMPTS = 6;
+	public static final int ACHE_FACIL_WORDS = 4;
+	public static final int ACHE_FACIL_ATTEMPTS = 10;
+	public static final int ACHE_FACIL_WORD_LENGTH = 7;
 
 	/** Banco curado de respostas (290 palavras, categorias e dificuldade) em pt-BR. */
 	public static final List<Answer> ANSWERS = loadAnswers();
+
+	/** Banco próprio do Ache Fácil: 1.200 palavras de 7 letras, sem repetição recente. */
+	public static final List<String> ACHE_FACIL_ANSWERS = loadWordList(
+		"dailygames/ache-facil-respostas-pt-br.txt", ACHE_FACIL_WORD_LENGTH);
 
 	public record Answer(String word, String category, String difficulty) {}
 
@@ -74,6 +81,39 @@ public class DailyWordService {
 	private static final String RANKED_WINS = "from daily_word_sessions s join users u on u.id=s.user_id "
 		+ "join daily_word_guesses g on g.challenge_date=s.challenge_date and g.user_id=s.user_id "
 		+ "where s.challenge_date=? and s.status='WON' and s.integrity_flag is null ";
+
+	private static List<String> loadWordList(String resource, int length) {
+		List<String> words = new ArrayList<>();
+		try (var reader = new BufferedReader(new InputStreamReader(
+				new ClassPathResource(resource).getInputStream(), StandardCharsets.UTF_8))) {
+			reader.lines().map(String::trim).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+				.map(WordRules::normalize).filter(word -> word.matches("[A-Z]{" + length + "}"))
+				.distinct().forEach(words::add);
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("Vocabulario do Ache Facil indisponivel", e);
+		}
+		if (words.isEmpty()) {
+			throw new IllegalStateException("Vocabulario do Ache Facil vazio");
+		}
+		return List.copyOf(words);
+	}
+
+	private static Set<String> loadAcheFacilAllowed() {
+		Set<String> words = new java.util.HashSet<>(ACHE_FACIL_ANSWERS);
+		try (var reader = new BufferedReader(new InputStreamReader(
+				new ClassPathResource("dailygames/ache-facil-palpites-pt-br.txt").getInputStream(),
+				StandardCharsets.UTF_8))) {
+			reader.lines().map(String::trim).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+				.map(WordRules::normalize).filter(word -> word.matches("[A-Z]{7}")).forEach(words::add);
+		}
+		catch (Exception e) {
+			throw new IllegalStateException("Palpites do Ache Facil indisponiveis", e);
+		}
+		return Set.copyOf(words);
+	}
+
+	private static final Set<String> ACHE_FACIL_ALLOWED = loadAcheFacilAllowed();
 
 	private static Set<String> loadAllowed() {
 		try (var reader = new BufferedReader(new InputStreamReader(
@@ -114,6 +154,15 @@ public class DailyWordService {
 	/** Estado do duetto; as duas respostas só aparecem depois de a aposta terminar. */
 	public record DoubleState(LocalDate date, String status, List<DoubleGuess> guesses, int attempts,
 			boolean canStart, String answerA, String answerB) {
+	}
+
+	public record AcheFacilGuess(String word, List<String> marksA, List<String> marksB, List<String> marksC,
+			List<String> marksD) {
+	}
+
+	/** Estado do Ache Fácil; as quatro respostas só aparecem depois de a sessão terminar. */
+	public record AcheFacilState(LocalDate date, String status, List<AcheFacilGuess> guesses, int attempts,
+			int maxAttempts, boolean canStart, String answerA, String answerB, String answerC, String answerD) {
 	}
 
 	public record Entry(String username, String name, int attempts, String completedAt, boolean doubled,
@@ -378,6 +427,201 @@ public class DailyWordService {
 		Integer count = jdbc.queryForObject("select count(*) from daily_word_double_guesses where challenge_date=? "
 			+ "and user_id=? and guess=?", Integer.class, date, user, answer);
 		return count == null ? 0 : count;
+	}
+
+	@Transactional(readOnly = true)
+	public AcheFacilState acheFacilState(String user, LocalDate requestedDate) {
+		return acheFacilStateFor(requestedDay(requestedDate), user);
+	}
+
+	private AcheFacilState acheFacilStateFor(LocalDate day, String user) {
+		Date date = Date.valueOf(day);
+		List<String> mainStatuses = jdbc.query("select status from daily_word_sessions "
+			+ "where challenge_date=? and user_id=?", (r, n) -> r.getString(1), date, user);
+		String mainStatus = mainStatuses.isEmpty() ? "NOT_STARTED" : mainStatuses.get(0);
+		List<String> statuses = jdbc.query("select status from daily_word_ache_facil_sessions "
+			+ "where challenge_date=? and user_id=?", (r, n) -> r.getString(1), date, user);
+		if (statuses.isEmpty()) {
+			return new AcheFacilState(day, "NOT_STARTED", List.of(), 0, ACHE_FACIL_ATTEMPTS,
+				"WON".equals(mainStatus), null, null, null, null);
+		}
+		String status = statuses.get(0);
+		List<AcheFacilGuess> guesses = jdbc.query("select guess,marks_a,marks_b,marks_c,marks_d "
+			+ "from daily_word_ache_facil_guesses where challenge_date=? and user_id=? order by attempt_no",
+			(r, n) -> new AcheFacilGuess(r.getString(1), Arrays.asList(r.getString(2).split(",")),
+				Arrays.asList(r.getString(3).split(",")), Arrays.asList(r.getString(4).split(",")),
+				Arrays.asList(r.getString(5).split(","))), date, user);
+		String answerA = null;
+		String answerB = null;
+		String answerC = null;
+		String answerD = null;
+		if ("WON".equals(status) || "LOST".equals(status)) {
+			var challenge = jdbc.queryForMap("select answer_a,answer_b,answer_c,answer_d "
+				+ "from daily_word_ache_facil_challenges where challenge_date=?", date);
+			answerA = String.valueOf(challenge.get("answer_a"));
+			answerB = String.valueOf(challenge.get("answer_b"));
+			answerC = String.valueOf(challenge.get("answer_c"));
+			answerD = String.valueOf(challenge.get("answer_d"));
+		}
+		return new AcheFacilState(day, status, guesses, guesses.size(), ACHE_FACIL_ATTEMPTS, false,
+			answerA, answerB, answerC, answerD);
+	}
+
+	@Transactional
+	public AcheFacilState startAcheFacil(String user, LocalDate requestedDate) {
+		LocalDate day = requestedDay(requestedDate);
+		Date date = Date.valueOf(day);
+		List<String> mainStatuses = jdbc.query("select status from daily_word_sessions "
+			+ "where challenge_date=? and user_id=? for update", (r, n) -> r.getString(1), date, user);
+		if (mainStatuses.isEmpty() || !"WON".equals(mainStatuses.get(0))) {
+			throw new ApiException(409, "ACHE_FACIL_REQUIRES_WIN",
+				"Venca o desafio do dia antes de tentar o Ache Facil.");
+		}
+		ensureAcheFacilChallenge(day);
+		Timestamp now = Timestamp.from(clock.instant());
+		jdbc.update("insert into daily_word_ache_facil_sessions "
+			+ "(challenge_date,user_id,status,attempts,started_at) values (?,?,'IN_PROGRESS',0,?) "
+			+ "on duplicate key update user_id=user_id", date, user, now);
+		return acheFacilStateFor(day, user);
+	}
+
+	/**
+	 * Escolha diária determinística do Ache Fácil: quatro palavras de 7 letras do banco próprio,
+	 * embaralhadas pela data, sem repetir nenhuma palavra usada nos últimos 120 desafios.
+	 */
+	private void ensureAcheFacilChallenge(LocalDate day) {
+		Date date = Date.valueOf(day);
+		Integer exists = jdbc.queryForObject("select count(*) from daily_word_ache_facil_challenges "
+			+ "where challenge_date=?", Integer.class, date);
+		if (exists != null && exists > 0) {
+			return;
+		}
+		Set<String> blocked = new java.util.HashSet<>();
+		jdbc.query("select answer_a,answer_b,answer_c,answer_d from daily_word_ache_facil_challenges "
+			+ "where challenge_date<? order by challenge_date desc limit 120", rs -> {
+				blocked.add(rs.getString(1));
+				blocked.add(rs.getString(2));
+				blocked.add(rs.getString(3));
+				blocked.add(rs.getString(4));
+			}, date);
+		List<String> order = new ArrayList<>(ACHE_FACIL_ANSWERS);
+		Collections.shuffle(order, new Random(day.toEpochDay() * 0x9E3779B97F4A7C15L + 0xA24BAED4963EE407L));
+		int size = order.size();
+		int start = (int) Math.floorMod(day.toEpochDay() * (long) ACHE_FACIL_WORDS, size);
+		List<String> chosen = new ArrayList<>();
+		for (int i = 0; i < size && chosen.size() < ACHE_FACIL_WORDS; i++) {
+			String candidate = order.get((start + i) % size);
+			if (!blocked.contains(candidate) && !chosen.contains(candidate)) {
+				chosen.add(candidate);
+			}
+		}
+		for (int i = 0; chosen.size() < ACHE_FACIL_WORDS && i < size; i++) {
+			String candidate = order.get((start + i) % size);
+			if (!chosen.contains(candidate)) {
+				chosen.add(candidate);
+			}
+		}
+		jdbc.update("insert into daily_word_ache_facil_challenges "
+			+ "(challenge_date,answer_a,answer_b,answer_c,answer_d) values (?,?,?,?,?) "
+			+ "on duplicate key update challenge_date=challenge_date", date, chosen.get(0), chosen.get(1),
+			chosen.get(2), chosen.get(3));
+	}
+
+	@Transactional
+	public AcheFacilState guessAcheFacil(String user, String rawGuess, String requestId, LocalDate requestedDate) {
+		String guess = WordRules.normalize(rawGuess);
+		if (!guess.matches("[A-Z]{" + ACHE_FACIL_WORD_LENGTH + "}") || !ACHE_FACIL_ALLOWED.contains(guess)) {
+			throw new ApiException(400, "INVALID_GUESS", "Palavra fora do vocabulario do Ache Facil.");
+		}
+		if (requestId == null || !requestId.matches("[A-Za-z0-9_-]{8,80}")) {
+			throw new ApiException(400, "INVALID_REQUEST_ID", "Identificador de tentativa invalido.");
+		}
+		LocalDate day = requestedDay(requestedDate);
+		Date date = Date.valueOf(day);
+		List<Map<String, Object>> sessions = jdbc.queryForList("select status,started_at "
+			+ "from daily_word_ache_facil_sessions where challenge_date=? and user_id=? for update", date, user);
+		if (sessions.isEmpty()) {
+			throw new ApiException(409, "GAME_NOT_STARTED", "Inicie o Ache Facil primeiro.");
+		}
+		String status = String.valueOf(sessions.get(0).get("status"));
+		Timestamp started = (Timestamp) sessions.get(0).get("started_at");
+		List<String> previous = jdbc.query("select guess from daily_word_ache_facil_guesses "
+			+ "where challenge_date=? and user_id=? and request_id=?", (r, n) -> r.getString(1), date, user,
+			requestId);
+		if (!previous.isEmpty()) {
+			if (!previous.get(0).equals(guess)) {
+				throw new ApiException(409, "IDEMPOTENCY_CONFLICT", "Identificador ja usado com outro palpite.");
+			}
+			return acheFacilStateFor(day, user);
+		}
+		if (!"IN_PROGRESS".equals(status)) {
+			throw new ApiException(409, "GAME_FINISHED", "O Ache Facil do dia ja foi encerrado.");
+		}
+		List<String> already = jdbc.query("select guess from daily_word_ache_facil_guesses "
+			+ "where challenge_date=? and user_id=? and guess=?", (r, n) -> r.getString(1), date, user, guess);
+		if (!already.isEmpty()) {
+			throw new ApiException(409, "GUESS_ALREADY_USED",
+				"Voce ja usou essa palavra no Ache Facil; ela nao consome nova tentativa.");
+		}
+		var challenge = jdbc.queryForMap("select answer_a,answer_b,answer_c,answer_d "
+			+ "from daily_word_ache_facil_challenges where challenge_date=?", date);
+		List<String> answers = List.of(String.valueOf(challenge.get("answer_a")),
+			String.valueOf(challenge.get("answer_b")), String.valueOf(challenge.get("answer_c")),
+			String.valueOf(challenge.get("answer_d")));
+		Integer count = jdbc.queryForObject("select count(*) from daily_word_ache_facil_guesses "
+			+ "where challenge_date=? and user_id=?", Integer.class, date, user);
+		int attempt = (count == null ? 0 : count) + 1;
+		String[] marks = new String[ACHE_FACIL_WORDS];
+		for (int i = 0; i < ACHE_FACIL_WORDS; i++) {
+			marks[i] = String.join(",", WordRules.evaluate(answers.get(i), guess));
+		}
+		jdbc.update("insert into daily_word_ache_facil_guesses (challenge_date,user_id,attempt_no,request_id,"
+			+ "guess,marks_a,marks_b,marks_c,marks_d) values (?,?,?,?,?,?,?,?,?)", date, user, attempt,
+			requestId, guess, marks[0], marks[1], marks[2], marks[3]);
+		boolean won = true;
+		for (String answer : answers) {
+			if (countAcheFacilGuess(date, user, answer) == 0) {
+				won = false;
+				break;
+			}
+		}
+		boolean finished = won || attempt >= ACHE_FACIL_ATTEMPTS;
+		jdbc.update("update daily_word_ache_facil_sessions set attempts=? where challenge_date=? and user_id=?",
+			attempt, date, user);
+		if (finished) {
+			Timestamp now = Timestamp.from(clock.instant());
+			String flag = null;
+			long elapsed = Math.max(0, Duration.between(started.toInstant(), now.toInstant()).toMillis());
+			if (won && PlayPlausibility.wordTooFast(elapsed, attempt)) {
+				flag = PlayPlausibility.TOO_FAST;
+				LOG.info("daily_game_run_flagged game=words_ache_facil day={} reason={}", day, flag);
+			}
+			jdbc.update("update daily_word_ache_facil_sessions set status=?,completed_at=?,integrity_flag=? "
+				+ "where challenge_date=? and user_id=?", won ? "WON" : "LOST", now, flag, date, user);
+			if (won) {
+				jdbc.update("update daily_word_sessions set ache_facil_status='WON',ache_facil_bonus=?,"
+					+ "integrity_flag=coalesce(integrity_flag,?) where challenge_date=? and user_id=?",
+					flag == null, flag, date, user);
+			}
+			else {
+				jdbc.update("update daily_word_sessions set status='LOST',double_bonus=false,"
+					+ "ache_facil_status='LOST',ache_facil_bonus=false where challenge_date=? and user_id=?",
+					date, user);
+			}
+		}
+		return acheFacilStateFor(day, user);
+	}
+
+	private int countAcheFacilGuess(Date date, String user, String answer) {
+		Integer count = jdbc.queryForObject("select count(*) from daily_word_ache_facil_guesses "
+			+ "where challenge_date=? and user_id=? and guess=?", Integer.class, date, user, answer);
+		return count == null ? 0 : count;
+	}
+
+	public boolean acheFacilBonus(LocalDate day, String user) {
+		List<Boolean> values = jdbc.query("select ache_facil_bonus from daily_word_sessions "
+			+ "where challenge_date=? and user_id=?", (r, n) -> r.getBoolean(1), Date.valueOf(day), user);
+		return !values.isEmpty() && Boolean.TRUE.equals(values.get(0));
 	}
 
 	public boolean doubleBonus(LocalDate day, String user) {
