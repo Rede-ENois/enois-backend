@@ -1298,7 +1298,6 @@ em [`CHAMADAS.md`](CHAMADAS.md).
 | GET | `/api/calls/{callId}/reportable` | Quem entrou na sala e pode ser denunciado (`[{userId, displayName}]`, sem quem denuncia) | Sim |
 | POST | `/api/calls/{callId}/reports` | Denúncia da chamada: `{"reportedUserId","reason","description","mediaId"?}` | Sim |
 | POST | `/api/events/{eventId}/calls` | Abre (ou entra n)o "Tamo junto" do encontro | Sim |
-| POST | `/api/tables/{tableId}/voice` | Abre (ou entra n)a voz da mesa do Éroleplay | Sim |
 | GET | `/api/events/{eventId}/calls/open` | Chamada aberta do encontro | Sim |
 
 A denúncia de chamada só aceita quem **entrou** na sala (`NOT_IN_CALL`), recusa apontar a si mesmo
@@ -1319,8 +1318,8 @@ sinais nas rotas autorizadas.
 
 `iceServers` traz o STUN configurado e, quando houver TURN (`REDE_CALLS_P2P_TURN_URLS` +
 `REDE_CALLS_P2P_TURN_SHARED_SECRET`), um servidor TURN com credencial HMAC-SHA1 efêmera
-(`username=<expiração>:<userId>`). O segredo compartilhado nunca sai do backend. Não há mais rotas
-`/gateway/*`, JWT da Epapo nem erro `503 CALLS_NOT_CONFIGURED`.
+(`username=<expiração>:<userId>`). O segredo compartilhado nunca sai do backend. As antigas rotas
+`/gateway/*`, o JWT do Epapo e o erro `503 CALLS_NOT_CONFIGURED` foram aposentados.
 
 ---
 
@@ -2107,19 +2106,19 @@ tokens de cenário) é do mestre. Toda escrita exige `Idempotency-Key`.
 | `POST` | `/tokens` | mestre (cenário); dono (personagem) | Cria token; corpo `{ "ownerId"?, "label", "color", "posX", "posY" }` |
 | `POST` | `/tokens/{tokenId}/move` | dono; mestre | Move o token para outra célula `{ "posX", "posY" }` |
 | `POST` | `/tokens/{tokenId}/remove` | dono; mestre | Remove o token |
-| `POST` | `/voice` | mestre | Abre (ou devolve) a chamada do Épapo da mesa; corpo `{ "kind"? }` (`AUDIO` padrão) |
+| `POST` | `/voice` | mestre | Abre (ou devolve) a chamada P2P nativa da mesa; corpo `{ "kind"? }` (`AUDIO` padrão); resposta é o `CallView` |
 | `GET` | `/voice/open` | participante | A chamada aberta da mesa (corpo vazio quando ninguém está na voz) |
 
 ### Regras
 
-- **A voz não tem sala própria.** `/voice` cria uma chamada do Épapo com vínculo `table_id`
+- **A voz não tem sala própria.** `/voice` cria uma chamada P2P nativa com vínculo `table_id`
   (espelho do vínculo de encontro). A resposta é o `CallView` da mesa dentro da abertura — o
   `voice/open` devolve a chamada "ao vivo", e a entrada é o `POST /calls/{id}/join` de sempre,
-  que assina o token e reavalia a autorização. A mesa guarda só o id da chamada.
+  que devolve os parâmetros P2P e reavalia a autorização. A mesa guarda só o id da chamada.
 - **Abrir a voz é estado da mesa, então é do mestre** (403 `FORBIDDEN` para participante); a
   consulta da sala aberta é leitura de participante. Quem não participa leva 403 no join e não
   vê a sala em `/voice/open`. Quem abre já está dentro; a segunda abertura devolve a MESMA
-  chamada.
+  chamada enquanto ela estiver aberta, e uma chamada encerrada libera a abertura de uma nova.
 - **O path cruza campanha com mesa.** As rotas de voz reavaliam que a mesa pertence à campanha
   informada antes de delegar ao serviço de chamadas: mesa desconhecida ou de outra campanha é
   404 — o id da mesa sozinho não autoriza. A leitura da sala é tolerante (não-participante lê

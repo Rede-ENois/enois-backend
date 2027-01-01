@@ -6,8 +6,8 @@ import java.time.Instant;
  * Uma mesa: o grupo que se reúne em torno de uma campanha.
  *
  * <p>A mesa é onde as pessoas se sentam. Ela tem um dono (o mestre que a criou), um nome, uma
- * campanha e — quando existe — uma sala de voz do Épapo vinculada. A sala de voz é REFERÊNCIA,
- * não infraestrutura: a mesa não sabe se o Épapo está no ar, e continua funcionando sem voz.</p>
+ * campanha e — quando existe — uma chamada de voz P2P nativa vinculada. A chamada é REFERÊNCIA,
+ * não infraestrutura: a mesa não depende do serviço de chamadas e continua funcionando sem voz.</p>
  *
  * <p>Uma mesa pode ser privada (o mestre convida) ou aberta a quem participa da campanha. O dono
  * da mesa é o mestre; os demais sentados são jogadores.</p>
@@ -18,7 +18,7 @@ public class GameTable {
 	private final String campaignId;
 	private final String name;
 	private final String ownerId;
-	/** A sala de voz do Épapo vinculada a esta mesa; nulo quando a mesa ainda não tem voz. */
+	/** A chamada de voz P2P vinculada a esta mesa; nulo quando a mesa ainda não tem voz. */
 	private final String voiceRoomId;
 	private final boolean open;
 	private final Instant createdAt;
@@ -53,7 +53,7 @@ public class GameTable {
 			open != null ? open : this.open, createdAt, now);
 	}
 
-	/** Vincula (ou troca) a sala de voz do Épapo. */
+	/** Vincula (ou troca) a chamada de voz P2P da mesa. */
 	public GameTable withVoiceRoom(String roomId, Instant now) {
 		return new GameTable(id, campaignId, name, ownerId, roomId, open, createdAt, now);
 	}

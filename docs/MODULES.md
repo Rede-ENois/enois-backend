@@ -1968,7 +1968,7 @@ por matriz de capacidades, com a autorização sempre no back-end.
 | `CampaignJoinRequest` / `CampaignJoinRequestStatus` | Pedido de entrada e sua decisão (aprovado, recusado, cancelado) |
 | `CampaignSlug` | Slug legível, com dobra de acento e palavra reservada |
 | `GameSystemFamily` | Família do sistema (D20, D100, custom); valor desconhecido é erro, não palpite |
-| `GameTable` / `TableSeat` | Mesa da campanha (com referência opcional a uma sessão de voz do Épapo) e lugar ocupado |
+| `GameTable` / `TableSeat` | Mesa da campanha (com referência opcional a uma chamada P2P nativa de voz) e lugar ocupado |
 | `CampaignService` | Criar, editar, entrar, convidar, sair, remover, transferir mestria, decidir pedido, arquivar, mesas e lugares |
 | `CampaignNotifier` | Avisos de entrada, pedido, convite, decisão e transferência de mestria |
 | `EroleplayRepository` | Porta de saída (campanhas, membros, pedidos, mesas, lugares) |
@@ -2015,13 +2015,14 @@ Regras que valem sempre:
 - Só existe um mestre por campanha: ele precisa transferir a mestria antes de sair.
 - A decisão de um pedido de entrada é atômica; a segunda decisão devolve
   `REQUEST_ALREADY_DECIDED`.
-- A voz da mesa referencia uma sessão de chamada do Épapo (`voiceRoomId`); o módulo não cria
+- A voz da mesa referencia uma chamada P2P nativa (`voiceRoomId`); o módulo não cria
   sala de voz paralela. A voz é estado da mesa como cena e ordem: abrir a sala (ou devolvê-la) é
-  ato do mestre; consultar a sala aberta é leitura de participante.
+  ato do mestre; consultar a sala aberta é leitura de participante. Uma chamada encerrada libera
+  a abertura de uma nova.
 - A rota de voz recebe campanha e mesa no path: a mesa tem de pertencer à campanha informada
   (mesa desconhecida ou de outra campanha é 404) antes de qualquer delegação ao serviço de
   chamadas — o tableId sozinho não decide. A leitura da sala aberta é tolerante (não-participante
-  lê vazio); a recusa de entrada é do join, que assina token.
+  lê vazio); a recusa de entrada é do join, que devolve os parâmetros P2P e reavalia a autorização.
 - Os atos de campanha (criação, edição, entrada, pedido, decisão, convite, saída, remoção,
   transferência de mestria, arquivamento, criação de mesa) ficam na trilha única de auditoria do
   sistema (`audit_logs`), com prefixo `ROLEPLAY_*` e a campanha como alvo — não há trilha própria
@@ -2110,10 +2111,10 @@ pela fronteira da campanha.
 
 ### A voz da mesa e o estado vivo
 
-A voz da mesa NÃO tem sala própria: abrir a voz cria (ou devolve) uma chamada do Épapo com
+A voz da mesa NÃO tem sala própria: abrir a voz cria (ou devolve) uma chamada P2P nativa com
 vínculo `table_id` — a quarta vinculação, ao lado de conversa, grupo e encontro. A mesa guarda o
-ID DA CHAMADA, e só o id: o endereço da sala e o token de entrada saem apenas pelo `join` das
-chamadas, que reavalia a autorização a cada pedido. O público da voz é a campanha — participante
+ID DA CHAMADA, e só o id: os parâmetros P2P de entrada saem apenas pelo `join` das chamadas, que
+reavalia a autorização a cada pedido. O público da voz é a campanha — participante
 entra; visitante leva 403 nem vê a sala "ao vivo". Quem abre já entra dentro, o grupo não toca
 ninguém (`CALL_TABLE_LIVE`, um aviso contado por chamada, mapeado na preferência de grupos), e a
 segunda abertura devolve a MESMA chamada — não nasce sala duplicada.
