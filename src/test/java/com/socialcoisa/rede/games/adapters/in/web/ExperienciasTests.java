@@ -125,7 +125,12 @@ class ExperienciasTests {
 			.andExpect(jsonPath("$.games[5].rewardMf").value(5000))
 			.andExpect(jsonPath("$.games[5].minDurationMs").value(2000))
 			.andExpect(jsonPath("$.games[5].maxScore").value(10000))
-			.andExpect(jsonPath("$.games[5].lossPerMistakeMf").value(1000));
+			.andExpect(jsonPath("$.games[5].lossPerMistakeMf").value(1000))
+			.andExpect(jsonPath("$.games[6].id").value("pares"))
+			.andExpect(jsonPath("$.games[6].goal").value(600))
+			.andExpect(jsonPath("$.games[6].rewardMf").value(5000))
+			.andExpect(jsonPath("$.games[6].maxScore").value(5000))
+			.andExpect(jsonPath("$.games[6].lossPerMistakeMf").value(1000));
 	}
 
 	@Test
@@ -510,6 +515,22 @@ class ExperienciasTests {
 				.contentType(MediaType.APPLICATION_JSON).content(body("desvia", 900, 10_000L, 4, runId)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("EXPERIENCIA_ERROS_INVALIDOS"));
+	}
+
+	@Test
+	void paresAceitaPlacarNoRitmoERecusaSaltoGrande() throws Exception {
+		var session = auth.authenticate("exp_pares");
+		String okRun = iniciarRodada(session, "pares", 10_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("pares", 900, 10_000L, 1, okRun)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.game").value("pares"))
+			.andExpect(jsonPath("$.goal").value(600));
+		String fastRun = iniciarRodada(session, "pares", 1_500);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("pares", 5000, 1_500L, 0, fastRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_PONTUACAO_INVALIDA"));
 	}
 
 	@Test

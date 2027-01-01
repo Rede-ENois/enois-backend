@@ -246,6 +246,12 @@ class ExperienciasController {
 			}
 			return effectiveMs + ECO_MIN_TIME_TOLERANCE_MS >= ecoMinimumMs(levels);
 		}
+		if (jogo == Experiencia.PARES) {
+			// Memória de pares: 100 por par + 20 de bônus por combo + 200 ao completar; ritmo generoso
+			// para impedir salto instantâneo no ranking.
+			long cap = 300L + (effectiveMs * 400L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		if (jogo == Experiencia.DESVIA) {
 			// Desvia soma 16 pts/s de distância, 60 por estrela (uma a cada 1,7 s ou mais) e 25 por
 			// rasante (meteoro a cada 0,42 s no mínimo): o teto teórico fica abaixo de 140 pts/s.
