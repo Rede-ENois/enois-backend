@@ -18,7 +18,8 @@ public enum Experiencia {
 	ANZOL("anzol", 10_000, 800, 2_000L, 1_800_000L, 5, 1, 3),
 	DESVIA("desvia", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
 	PARES("pares", 5_000, 600, 1_000L, 600_000L, 5, 1, 3),
-	GATOS("gatos", 10_000, 600, 3_000L, 300_000L, 5, 1, 3);
+	GATOS("gatos", 10_000, 600, 3_000L, 300_000L, 5, 1, 3),
+	LABIRINTO("labirinto", 10_000, 800, 2_000L, 120_000L, 5, 1, 3);
 
 	private final String id;
 	private final int maxScore;
