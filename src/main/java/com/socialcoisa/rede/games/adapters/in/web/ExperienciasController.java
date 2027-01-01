@@ -35,7 +35,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
 import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 
 /**
- * Resultado das brincadeiras de /experiencias: prêmio diário pequeno em faíscas, perda devolvida
+ * Resultado das brincadeiras de /experiencias: prêmio pequeno em faíscas por partida, perda devolvida
  * ao cofre nos jogos com risco, rodada emitida pelo servidor e ranking com ordenação estável.
  *
  * <p>Cada partida começa em {@code POST /rodada}: o servidor cria a rodada com horário próprio e
@@ -215,7 +215,7 @@ class ExperienciasController {
 			jdbc.update("update experiencia_runs set lost_mf = ? where id = ?", lostMf, runId);
 		}
 		long rewardMf = rewardPerDay(jogo);
-		String status = grantDailyReward(userId, jogo, score, rewardMf, day);
+		String status = grantMatchReward(userId, jogo, score, rewardMf, day, runId);
 		jdbc.update("update experiencia_runs set reward_status = ? where id = ?", status, runId);
 		int bestScore = updateScore(userId, jogo.id(), score, now);
 		int rank = rankOf(jogo.id(), userId);
@@ -246,7 +246,7 @@ class ExperienciasController {
 			}
 			return effectiveMs + ECO_MIN_TIME_TOLERANCE_MS >= ecoMinimumMs(levels);
 		}
-		long ratePerSecond = jogo == Experiencia.EMPILHA ? 600L : 1_200L;
+		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
 		return score <= Math.min(jogo.maxScore(), cap);
 	}
@@ -403,7 +403,13 @@ class ExperienciasController {
 		}
 	}
 
-	private String grantDailyReward(String userId, Experiencia jogo, int score, long rewardMf, LocalDate day) {
+	/**
+	 * Prêmio POR PARTIDA: cada rodada validada que bate a meta paga uma vez (ref com o runId), e
+	 * erros da mesma rodada continuam custando faíscas devolvidas ao cofre. O limite de 80 rodadas
+	 * em 24 h por pessoa/jogo é o teto antiabuso dessa torneira.
+	 */
+	private String grantMatchReward(String userId, Experiencia jogo, int score, long rewardMf, LocalDate day,
+			String runId) {
 		if (score < jogo.goal()) {
 			return "BELOW_GOAL";
 		}
@@ -413,16 +419,16 @@ class ExperienciasController {
 				|| !RewardEligibility.isEstablished(profile.get().createdAt(), dayStart)) {
 			return "INELIGIBLE";
 		}
-		String ref = "experiencias:" + jogo.id() + ":" + day + ":" + userId;
+		String ref = "experiencias:" + jogo.id() + ":partida:" + userId + ":" + runId;
 		if (coins.hasReward(ref)) {
-			return "ALREADY_CLAIMED";
+			return "GRANTED";
 		}
 		try {
-			coins.reward(userId, rewardMf, ref, "Brincadeira " + jogo.id() + " de " + day + " (meta atingida)");
+			coins.reward(userId, rewardMf, ref, "Partida de " + jogo.id() + " em " + day + " (meta atingida)");
 			return "GRANTED";
 		}
 		catch (DataIntegrityViolationException raced) {
-			return "ALREADY_CLAIMED";
+			return "GRANTED";
 		}
 	}
 
