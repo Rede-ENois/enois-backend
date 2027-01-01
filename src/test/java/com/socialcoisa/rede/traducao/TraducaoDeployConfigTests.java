@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test;
 class TraducaoDeployConfigTests {
 
 	private static final Path WORKFLOW = Path.of(".github/workflows/build-and-push.yml");
-	private static final String URL_QA = "\"LIBRETRANSLATE_URL=https://meet.enois.ia.br/libretranslate\"";
-	private static final String URL_PROD = "LIBRETRANSLATE_URL: https://meet.enois.ia.br/libretranslate";
+	private static final String URL_QA = "\"LIBRETRANSLATE_URL=https://enois.ia.br/libretranslate\"";
+	private static final String URL_PROD = "LIBRETRANSLATE_URL: https://enois.ia.br/libretranslate";
 
 	@Test
 	void deployDaQaApontaParaOMotorNoNode3() throws IOException {

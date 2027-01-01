@@ -11,7 +11,9 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.socialcoisa.rede.coin.application.port.out.CoinEconomyStateRepository;
 import com.socialcoisa.rede.coin.application.port.out.CoinLedgerRepository;
+import com.socialcoisa.rede.coin.domain.CoinEconomyState;
 import com.socialcoisa.rede.coin.domain.CoinEntry;
 
 /**
@@ -20,13 +22,16 @@ import com.socialcoisa.rede.coin.domain.CoinEntry;
  * <p>Fontes (janela configurável, padrão 30 dias): escrow de marketplace/serviços
  * ({@code ESCROW_HOLD}), transferências P2P ({@code TRANSFER_IN}) e emissão automática
  * ({@code REWARD}). A fórmula vive no {@link CoinEconomyCalculator}; aqui só se buscam as
- * métricas no ledger e se publica o resultado no histórico da cotação.</p>
+ * métricas no ledger, se evolui o piso (com reforço temporário ao encostar em R$ 1,00) e se
+ * publica o resultado no histórico da cotação.</p>
  *
- * <p>Salvaguardas: passo máximo por execução, piso/teto de preço, peso menor para P2P e teto de
- * uso por janela (ping-pong entre contas não infla o preço). Se não houver circulação, nada muda.
- * Uma vez por mês a rodada COMPLETA recalcula o preço do zero (âncora × índice, sem partir do
- * último valor e sem o limite de passo). A emissão automática (presença, sequência, jogos,
- * respostas) NÃO usa a cotação: tem valor fixo em faíscas.</p>
+ * <p>Salvaguardas: passo máximo por execução (assimétrico: +8%/−5% por padrão a cada 6 h), piso
+ * evolutivo (5% do pico histórico, nunca abaixo de R$ 0,01), piso reforçado de R$ 0,10 por 30
+ * dias quando a cotação atinge R$ 1,00, teto de R$ 1,00 e peso menor para P2P. Se não houver
+ * circulação, nada muda. Uma vez por mês a rodada COMPLETA recalcula o preço do zero (âncora ×
+ * índice, sem partir do último valor e sem o limite de passo), respeitando o piso vigente. A
+ * emissão automática (presença, sequência, jogos, respostas) NÃO usa a cotação: tem valor fixo
+ * em faíscas.</p>
  */
 @Service
 public class CoinEconomyService {
@@ -39,49 +44,64 @@ public class CoinEconomyService {
 	 * @param due o período já fechou, então a próxima avaliação pode publicar agora; fica falso
 	 * assim que uma publicação acontece, até o período seguinte fechar
 	 * @param nextEvaluationAt quando a próxima publicação pode acontecer
+	 * @param floor piso normal/efetivo, pico histórico e reforço temporário
 	 */
 	public record Summary(int windowDays, CoinEconomyCalculator.Metrics metrics,
 			CoinEconomyCalculator.Result result, long previousMicros, long currentMicros, boolean published,
-			double elapsedFraction, boolean due, Instant nextEvaluationAt) {
+			double elapsedFraction, boolean due, Instant nextEvaluationAt, FloorView floor) {
+	}
+
+	/** Leitura do piso para o painel: normal (evolutivo), efetivo agora, pico e reforço. */
+	public record FloorView(long normalMicros, long effectiveMicros, long peakMicros, boolean boosted,
+			Instant boostedUntil) {
 	}
 
 	private final CoinLedgerRepository ledger;
 	private final CoinRateService rates;
 	private final CoinService coins;
+	private final CoinEconomyStateRepository economyStates;
 	private final Clock clock;
 	private final boolean enabled;
 	private final CoinEconomyCalculator.Params params;
-	/** Período de referência de uma reavaliação suave (o cron é de 3h em 3h). */
+	/** Período de referência de uma reavaliação suave (o cron é de 6h em 6h). */
 	private final Duration period;
 	/** Âncora do cálculo completo mensal: o preço de referência multiplicado pelo índice. */
 	private final long anchorMicros;
 
-	public CoinEconomyService(CoinLedgerRepository ledger, CoinRateService rates, CoinService coins, Clock clock,
+	public CoinEconomyService(CoinLedgerRepository ledger, CoinRateService rates, CoinService coins,
+			CoinEconomyStateRepository economyStates, Clock clock,
 			@Value("${rede.coin.economy.enabled:true}") boolean enabled,
-			@Value("${rede.coin.economy.period-hours:3}") int periodHours,
+			@Value("${rede.coin.economy.period-hours:6}") int periodHours,
 			@Value("${rede.coin.economy.anchor-micros:10000}") long anchorMicros,
 			@Value("${rede.coin.economy.window-days:30}") int windowDays,
 			@Value("${rede.coin.economy.target-turnover:0.05}") double targetTurnover,
 			@Value("${rede.coin.economy.p2p-weight:0.5}") double p2pWeight,
 			@Value("${rede.coin.economy.max-usage-ratio:1.0}") double maxUsageRatio,
 			@Value("${rede.coin.economy.scarcity-weight:0.5}") double scarcityWeight,
-			@Value("${rede.coin.economy.sensitivity:0.25}") double sensitivity,
-			@Value("${rede.coin.economy.max-step:0.01}") double maxStep,
+			@Value("${rede.coin.economy.sensitivity:0.5}") double sensitivity,
+			@Value("${rede.coin.economy.max-up-step:0.08}") double maxUpStep,
+			@Value("${rede.coin.economy.max-down-step:0.05}") double maxDownStep,
 			@Value("${rede.coin.economy.min-micros:10000}") long minMicros,
-			@Value("${rede.coin.economy.max-micros:1000000}") long maxMicros) {
+			@Value("${rede.coin.economy.max-micros:1000000}") long maxMicros,
+			@Value("${rede.coin.economy.floor-fraction:0.05}") double floorFraction,
+			@Value("${rede.coin.economy.boost-trigger-micros:1000000}") long boostTriggerMicros,
+			@Value("${rede.coin.economy.boost-floor-micros:100000}") long boostFloorMicros,
+			@Value("${rede.coin.economy.boost-days:30}") int boostDays) {
 		this.ledger = ledger;
 		this.rates = rates;
 		this.coins = coins;
+		this.economyStates = economyStates;
 		this.clock = clock;
 		this.enabled = enabled;
 		this.period = Duration.ofHours(Math.max(1, periodHours));
 		this.anchorMicros = Math.max(1, anchorMicros);
 		this.params = new CoinEconomyCalculator.Params(windowDays, targetTurnover, p2pWeight, maxUsageRatio,
-			scarcityWeight, sensitivity, maxStep, minMicros, maxMicros);
+			scarcityWeight, sensitivity, maxUpStep, maxDownStep, minMicros, maxMicros, floorFraction,
+			boostTriggerMicros, boostFloorMicros, boostDays);
 	}
 
-	/** Execução periódica (a cada 3 horas por padrão): publica a nova cotação quando mudou. */
-	@Scheduled(cron = "${rede.coin.economy.cron:0 10 */3 * * *}",
+	/** Execução periódica (a cada 6 horas por padrão): publica a nova cotação quando mudou. */
+	@Scheduled(cron = "${rede.coin.economy.cron:0 10 */6 * * *}",
 		zone = "${rede.coin.economy.zone:America/Sao_Paulo}",
 			scheduler = "agendadorManutencao")
 	public void scheduledRecalculate() {
@@ -91,10 +111,11 @@ public class CoinEconomyService {
 		try {
 			Summary summary = recalculate();
 			if (summary.published()) {
-				LOG.info("coin_economy quote_micros={} previous={} usage={} issuance={} circulation={}",
+				LOG.info("coin_economy quote_micros={} previous={} usage={} issuance={} circulation={} floor={} boosted={}",
 					summary.result().suggestedMicros(), summary.previousMicros(),
 					summary.metrics().escrowUsage() + summary.metrics().p2pUsage(),
-					summary.metrics().issuance(), summary.metrics().circulation());
+					summary.metrics().issuance(), summary.metrics().circulation(),
+					summary.floor().effectiveMicros(), summary.floor().boosted());
 			}
 		}
 		catch (RuntimeException failure) {
@@ -105,9 +126,9 @@ public class CoinEconomyService {
 	/**
 	 * A rodada mensal COMPLETA (1º de cada mês, no fuso configurado): recalcula o preço DO ZERO —
 	 * âncora × índice da janela de 30 dias — sem partir do último valor publicado e sem o limite
-	 * de passo. É a validação de referência da cotação: o controle de passo curto das 3h pode se
+	 * de passo. É a validação de referência da cotação: o controle de passo curto pode se
 	 * acumular fora do rumo, e a rodada mensal corrige o preço inteiro de uma vez (piso/teto
-	 * continuam valendo). Publica mesmo que o período de 3h não tenha fechado — a trava do
+	 * continuam valendo). Publica mesmo que o período suave não tenha fechado — a trava do
 	 * período é do controle suave, não da validação mensal.
 	 */
 	@Scheduled(cron = "${rede.coin.economy.monthly-cron:0 40 3 1 * *}",
@@ -120,9 +141,9 @@ public class CoinEconomyService {
 		try {
 			Summary summary = monthlyRecalculate();
 			if (summary.published()) {
-				LOG.info("coin_economy_monthly quote_micros={} previous={} index={}",
+				LOG.info("coin_economy_monthly quote_micros={} previous={} index={} floor={}",
 					summary.result().suggestedMicros(), summary.previousMicros(),
-					summary.result().index());
+					summary.result().index(), summary.floor().effectiveMicros());
 			}
 		}
 		catch (RuntimeException failure) {
@@ -134,19 +155,27 @@ public class CoinEconomyService {
 	public synchronized Summary monthlyRecalculate() {
 		var latest = rates.latest();
 		long current = latest.brlMicros();
+		Instant now = clock.instant();
 		CoinEconomyCalculator.Metrics metrics = metrics();
+		CoinEconomyCalculator.FloorState floor = floorState(current, now);
+		long effectiveFloor = CoinEconomyCalculator.effectiveFloor(floor, now, params);
 		CoinEconomyCalculator.Result result = CoinEconomyCalculator.absoluteEvaluate(anchorMicros, metrics,
-			params);
+			params, effectiveFloor);
+		CoinEconomyCalculator.FloorUpdate update = CoinEconomyCalculator.updateFloor(floor,
+			result.suggestedMicros(), now, params);
+		result = withSuggested(result, update.effectiveFloorMicros());
 		boolean published = false;
 		if (enabled && result.suggestedMicros() != current) {
 			rates.publish(result.suggestedMicros(), monthlyNote(metrics, result));
 			published = true;
 		}
-		Instant now = clock.instant();
+		if (enabled && (published || !update.state().equals(floor))) {
+			persistFloor(update, now);
+		}
 		return new Summary(params.windowDays(), metrics, result, current,
 			published ? result.suggestedMicros() : current, published,
-			elapsedFraction(latest.effectiveAt(), now), isOpen(nextEvaluationAt(latest.effectiveAt(), now),
-				now), nextEvaluationAt(latest.effectiveAt(), now));
+			elapsedFraction(latest.effectiveAt(), now), isOpen(nextEvaluationAt(latest.effectiveAt(), now), now),
+			nextEvaluationAt(latest.effectiveAt(), now), floorView(update));
 	}
 
 	private String monthlyNote(CoinEconomyCalculator.Metrics metrics,
@@ -160,11 +189,8 @@ public class CoinEconomyService {
 
 	/**
 	 * Publica a cotação do período, se o período já fechou. A cadência é a mesma para o cron e
-	 * para o botão: **no máximo uma publicação por período** (24h). Clicar várias vezes no botão
-	 * não move a cotação — só devolve o cálculo do momento e quando é a próxima avaliação.
-	 *
-	 * <p>Sem essa trava cada clique valia um dia de mercado: dava para mexer no preço quantas
-	 * vezes quisesse, e o histórico da QA registrava uma publicação por segundo.</p>
+	 * para o botão: **no máximo uma publicação por período** (6h por padrão). Clicar várias vezes
+	 * no botão não move a cotação — só devolve o cálculo do momento e quando é a próxima avaliação.
 	 *
 	 * <p>Não é `@Transactional` de propósito: a transação da publicação tem que commitar ANTES de
 	 * liberar a trava, senão quem entrasse logo depois ainda leria a cotação anterior (READ
@@ -178,16 +204,30 @@ public class CoinEconomyService {
 		Instant now = clock.instant();
 		Instant next = nextEvaluationAt(lastAt, now);
 		CoinEconomyCalculator.Metrics metrics = metrics();
-		CoinEconomyCalculator.Result result = CoinEconomyCalculator.evaluate(previous, metrics, params);
+		CoinEconomyCalculator.FloorState floor = floorState(previous, now);
+		long effectiveFloor = CoinEconomyCalculator.effectiveFloor(floor, now, params);
+		CoinEconomyCalculator.Result result = CoinEconomyCalculator.evaluate(previous, metrics, params,
+			effectiveFloor);
+		CoinEconomyCalculator.FloorUpdate update = CoinEconomyCalculator.updateFloor(floor,
+			result.suggestedMicros(), now, params);
+		result = withSuggested(result, update.effectiveFloorMicros());
 		double elapsed = elapsedFraction(lastAt, now);
+		boolean due = isOpen(next, now);
 		boolean published = false;
-		if (isOpen(next, now) && enabled && result.suggestedMicros() != previous) {
-			rates.publish(result.suggestedMicros(), note(metrics, result));
-			published = true;
-			next = now.plus(period);
+		if (due && enabled) {
+			boolean stateChanged = !update.state().equals(floor);
+			if (result.suggestedMicros() != previous) {
+				rates.publish(result.suggestedMicros(), note(metrics, result, update));
+				published = true;
+				next = now.plus(period);
+			}
+			if (stateChanged || published) {
+				persistFloor(update, now);
+			}
 		}
 		return new Summary(params.windowDays(), metrics, result, previous,
-			published ? result.suggestedMicros() : previous, published, elapsed, isOpen(next, now), next);
+			published ? result.suggestedMicros() : previous, published, elapsed, isOpen(next, now), next,
+			floorView(update));
 	}
 
 	/**
@@ -211,10 +251,44 @@ public class CoinEconomyService {
 		Instant lastAt = latest.effectiveAt();
 		double elapsed = elapsedFraction(lastAt, now);
 		CoinEconomyCalculator.Metrics metrics = metrics();
+		CoinEconomyCalculator.FloorState floor = floorState(previous, now);
+		long effectiveFloor = CoinEconomyCalculator.effectiveFloor(floor, now, params);
+		CoinEconomyCalculator.Result result = CoinEconomyCalculator.evaluate(previous, metrics, params,
+			effectiveFloor);
+		CoinEconomyCalculator.FloorUpdate update = CoinEconomyCalculator.updateFloor(floor,
+			result.suggestedMicros(), now, params);
+		result = withSuggested(result, update.effectiveFloorMicros());
 		Instant next = nextEvaluationAt(lastAt, now);
-		return new Summary(params.windowDays(), metrics,
-			CoinEconomyCalculator.evaluate(previous, metrics, params), previous, previous, false, elapsed,
-			isOpen(next, now), next);
+		return new Summary(params.windowDays(), metrics, result, previous, previous, false, elapsed,
+			isOpen(next, now), next, floorView(update));
+	}
+
+	private CoinEconomyCalculator.FloorState floorState(long currentMicros, Instant now) {
+		return economyStates.find()
+			.map(state -> new CoinEconomyCalculator.FloorState(state.floorMicros(), state.peakMicros(),
+				state.boostUntil()))
+			.orElseGet(() -> new CoinEconomyCalculator.FloorState(params.minMicros(),
+				Math.max(params.minMicros(), currentMicros), null));
+	}
+
+	private void persistFloor(CoinEconomyCalculator.FloorUpdate update, Instant now) {
+		CoinEconomyCalculator.FloorState state = update.state();
+		economyStates.save(new CoinEconomyState(state.floorMicros(), state.peakMicros(),
+			state.boostUntil(), now));
+	}
+
+	private static FloorView floorView(CoinEconomyCalculator.FloorUpdate update) {
+		CoinEconomyCalculator.FloorState state = update.state();
+		return new FloorView(state.floorMicros(), update.effectiveFloorMicros(), state.peakMicros(),
+			update.boostActive(), state.boostUntil());
+	}
+
+	private CoinEconomyCalculator.Result withSuggested(CoinEconomyCalculator.Result result,
+			long effectiveFloor) {
+		long clamped = Math.max(Math.max(params.minMicros(), effectiveFloor),
+			Math.min(result.suggestedMicros(), params.maxMicros()));
+		return new CoinEconomyCalculator.Result(result.usage(), result.effectiveUsage(), result.scarcity(),
+			result.index(), clamped);
 	}
 
 	/** O período já fechou: uma avaliação neste instante pode publicar. */
@@ -263,10 +337,14 @@ public class CoinEconomyService {
 			supply.cofre(), purchases, store);
 	}
 
-	private String note(CoinEconomyCalculator.Metrics metrics, CoinEconomyCalculator.Result result) {
-		return "Reavaliação automática por uso: giro " + faiscas(metrics.escrowUsage() + metrics.p2pUsage()) + ", retorno ao cofre " + faiscas(metrics.treasuryInflow())
+	private String note(CoinEconomyCalculator.Metrics metrics, CoinEconomyCalculator.Result result,
+			CoinEconomyCalculator.FloorUpdate update) {
+		return "Reavaliação automática por uso: giro " + faiscas(metrics.escrowUsage() + metrics.p2pUsage())
+			+ ", retorno ao cofre " + faiscas(metrics.treasuryInflow())
 			+ ", emissão " + faiscas(metrics.issuance()) + ", cofre " + faiscas(metrics.treasuryBalance())
-			+ ", índice " + String.format(java.util.Locale.ROOT, "%.2f", result.index());
+			+ ", índice " + String.format(java.util.Locale.ROOT, "%.2f", result.index())
+			+ ", piso " + faiscas(update.effectiveFloorMicros())
+			+ (update.boostActive() ? " (reforçado)" : "");
 	}
 
 	private static long saturatingAdd(long a, long b) {

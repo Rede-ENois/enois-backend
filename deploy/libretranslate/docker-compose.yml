@@ -6,13 +6,15 @@ services:
     environment:
       LT_LOAD_ONLY: pt,en,es
       LT_DISABLE_WEB_UI: "true"
-      # Um worker gunicorn: o host tem 8 GB e divide RAM com o Epapo; o cache do banco evita
-      # chamadas repetidas, entao a fila de traducao nao precisa de paralelismo no motor.
+      # Um worker gunicorn: o host tem 8 GB e e compartilhado; o cache do banco evita chamadas
+      # repetidas, entao a fila de traducao nao precisa de paralelismo no motor.
       LT_THREADS: "1"
     volumes:
       - libretranslate_models:/home/libretranslate/.local
     networks:
-      epapo-prod_epapo:
+      # Rede padrao do Traefik de borda (stack historica epapo-edge-traefik), que tambem
+      # publica enois.ia.br, api.enois.ia.br e observability.enois.ia.br.
+      epapo-edge-traefik_default:
         aliases:
           - libretranslate
     mem_limit: 2g
@@ -30,5 +32,5 @@ volumes:
   libretranslate_models:
     name: enois-libretranslate-models
 networks:
-  epapo-prod_epapo:
+  epapo-edge-traefik_default:
     external: true

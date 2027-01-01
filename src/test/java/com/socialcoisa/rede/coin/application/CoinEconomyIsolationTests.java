@@ -35,6 +35,7 @@ class CoinEconomyIsolationTests {
 	@BeforeEach
 	void prepararCotacao() {
 		jdbc.update("delete from coin_rate_history");
+		jdbc.update("delete from coin_economy_state");
 		rates.latest();
 	}
 

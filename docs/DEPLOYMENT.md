@@ -24,7 +24,7 @@ sobe com o padrão da imagem (desligada).
 ### Tradução de posts (LibreTranslate)
 
 Os dois deploys definem `REDE_TRADUCAO_ENABLED=true` e
-`LIBRETRANSLATE_URL=https://meet.enois.ia.br/libretranslate`. O motor roda na `enois-node3`
+`LIBRETRANSLATE_URL=https://enois.ia.br/libretranslate`. O motor roda na `enois-node3`
 (endpoint 12) na rede `libretranslate`, sem porta pública; o Traefik de borda publica essa
 rota com TLS e libera apenas os IPs de saída dos backends. Manifestos e operação em
 [`deploy/libretranslate/README.md`](../deploy/libretranslate/README.md) e contrato em

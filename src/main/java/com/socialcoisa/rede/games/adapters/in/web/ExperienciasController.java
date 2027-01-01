@@ -54,6 +54,8 @@ class ExperienciasController {
 	private static final int RANKING_LIMIT = 20;
 	private static final long DURATION_TOLERANCE_MS = 10_000L;
 	private static final long ECO_MIN_TIME_TOLERANCE_MS = 1_000L;
+	/** Bônus único por rodada que supera o recorde global de outra conta (10 faíscas). */
+	private static final int RECORD_BONUS_FAIS = 10;
 
 	private final CoinService coins;
 	private final UserProfileRepository profiles;
@@ -79,8 +81,8 @@ class ExperienciasController {
 	record ResultadoRequest(String game, Integer score, Long durationMs, Integer mistakes, String runId) {
 	}
 
-	record ResultadoView(String game, int score, int goal, long rewardMf, String status, long lostMf, int bestScore,
-			int rank) {
+	record ResultadoView(String game, int score, int goal, long rewardMf, String status, long lostMf,
+			boolean lossWaived, long recordBonusMf, int bestScore, int rank) {
 	}
 
 	record RegraView(String id, int goal, long rewardMf, long minDurationMs, int maxScore, long lossPerMistakeMf) {
@@ -102,7 +104,10 @@ class ExperienciasController {
 	}
 
 	private record RunRow(String userId, String game, String status, Instant startedAt, Integer score, Long durationMs,
-			Integer mistakes, long lostMf, String rewardStatus) {
+			Integer mistakes, long lostMf, String rewardStatus, boolean lossWaived, long recordBonusMf) {
+	}
+
+	private record RecordRow(String userId, int score) {
 	}
 
 	@GetMapping("/regras")
@@ -184,7 +189,7 @@ class ExperienciasController {
 			String storedStatus = run.rewardStatus() == null ? "ALREADY_CLAIMED" : run.rewardStatus();
 			int bestScore = updateScore(userId, jogo.id(), storedScore, clock.instant());
 			return new ResultadoView(jogo.id(), storedScore, jogo.goal(), rewardMf, storedStatus, run.lostMf(),
-				bestScore, rankOf(jogo.id(), userId));
+				run.lossWaived(), run.recordBonusMf(), bestScore, rankOf(jogo.id(), userId));
 		}
 		if (!"STARTED".equals(run.status())) {
 			throw new ApiException(409, "EXPERIENCIA_RODADA_JA_USADA", "Esta rodada ja foi concluida.");
@@ -210,26 +215,42 @@ class ExperienciasController {
 			throw new ApiException(409, "EXPERIENCIA_RODADA_JA_USADA", "Esta rodada ja foi concluida.");
 		}
 		LocalDate day = LocalDate.now(clock.withZone(ZONE));
-		long lostMf = applyLoss(userId, jogo, mistakes, day, runId);
+		// Competitividade: bater a meta, superar o próprio recorde ou superar o recorde global de
+		// outra pessoa perdoa a perda de faíscas dos erros desta rodada.
+		int personalBestBefore = personalBest(userId, jogo.id());
+		RecordRow topBefore = topRecord(jogo.id());
+		boolean beatsOtherRecord = topBefore != null && !topBefore.userId().equals(userId)
+				&& score > topBefore.score();
+		boolean lossWaived = mistakes > 0 && jogo.lossPerMistakeFais() > 0
+				&& (score >= jogo.goal()
+					|| (personalBestBefore > 0 && score > personalBestBefore) || beatsOtherRecord);
+		long lostMf = lossWaived ? 0L : applyLoss(userId, jogo, mistakes, day, runId);
 		if (lostMf > 0) {
 			jdbc.update("update experiencia_runs set lost_mf = ? where id = ?", lostMf, runId);
 		}
 		long rewardMf = rewardPerDay(jogo);
 		String status = grantMatchReward(userId, jogo, score, rewardMf, day, runId);
-		jdbc.update("update experiencia_runs set reward_status = ? where id = ?", status, runId);
+		long recordBonusMf = grantRecordBonus(userId, jogo, beatsOtherRecord, day, runId);
+		jdbc.update("""
+			update experiencia_runs
+			set reward_status = ?, loss_waived = ?, record_bonus_mf = ?
+			where id = ?
+			""", status, lossWaived, recordBonusMf, runId);
 		int bestScore = updateScore(userId, jogo.id(), score, now);
 		int rank = rankOf(jogo.id(), userId);
-		return new ResultadoView(jogo.id(), score, jogo.goal(), rewardMf, status, lostMf, bestScore, rank);
+		return new ResultadoView(jogo.id(), score, jogo.goal(), rewardMf, status, lostMf, lossWaived,
+			recordBonusMf, bestScore, rank);
 	}
 
 	private RunRow loadRun(String runId) {
 		List<RunRow> rows = jdbc.query(
-			"select user_id, game, status, started_at, score, duration_ms, mistakes, lost_mf, reward_status "
-				+ "from experiencia_runs where id = ?",
+			"select user_id, game, status, started_at, score, duration_ms, mistakes, lost_mf, reward_status, "
+				+ "loss_waived, record_bonus_mf from experiencia_runs where id = ?",
 			(rs, rowNum) -> new RunRow(rs.getString("user_id"), rs.getString("game"), rs.getString("status"),
 				rs.getTimestamp("started_at").toInstant(), (Integer) rs.getObject("score"),
 				rs.getObject("duration_ms") == null ? null : rs.getLong("duration_ms"), rs.getInt("mistakes"),
-				rs.getLong("lost_mf"), rs.getString("reward_status")),
+				rs.getLong("lost_mf"), rs.getString("reward_status"), rs.getBoolean("loss_waived"),
+				rs.getLong("record_bonus_mf")),
 			runId);
 		return rows.isEmpty() ? null : rows.get(0);
 	}
@@ -263,6 +284,55 @@ class ExperienciasController {
 			// Desvia soma 16 pts/s de distância, 60 por estrela (uma a cada 1,7 s ou mais) e 25 por
 			// rasante (meteoro a cada 0,42 s no mínimo): o teto teórico fica abaixo de 140 pts/s.
 			long cap = 500L + (effectiveMs * 180L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.LABIRINTO) {
+			// Labirinto paga 300 por sala concluída e 100 por estrela; uma sala leva pelo menos ~2 s
+			// rolando de verdade, então 250 pts/s (mais 400 de folga) cobre jogo rápido legítimo e
+			// barra saltos instantâneos no ranking.
+			long cap = 400L + (effectiveMs * 250L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.CIRCUITO) {
+			// Circuito paga 200 por quadro ligado; cada quadro exige girar vários tubos e energizar,
+			// então 180 pts/s (mais 400 de folga) cobre jogo rápido legítimo e barra saltos no ranking.
+			long cap = 400L + (effectiveMs * 180L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.CESTA) {
+			// Cesta paga 150 por bola mais 50 de bola limpa; cada arremesso leva ~1 s de voo e
+			// reposicionamento, então 220 pts/s (mais 300 de folga) cobre jogo rápido e barra saltos.
+			long cap = 300L + (effectiveMs * 220L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.PULA) {
+			// Pula soma 10 pts/s de distância e 100 por moeda (moedas espaçadas em ~1 s); o teto
+			// teórico fica bem abaixo de 120 pts/s, então 220 pts/s (mais 300 de folga) cobre jogo
+			// rápido legítimo e barra saltos instantâneos no ranking.
+			long cap = 300L + (effectiveMs * 220L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.BALANCA) {
+			// Balanca soma 10 pts/s de sobrevivencia e 50 por peso equilibrado (um a cada ~1,8 s);
+			// o teto teorico fica abaixo de 50 pts/s, entao 200 pts/s (mais 300 de folga) cobre
+			// jogo rapido legitimo e barra saltos instantaneos no ranking.
+			long cap = 300L + (effectiveMs * 200L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.TRACO) {
+			// Traco paga 200 por sala concluida; desenhar a rampa e rolar a bola leva pelo menos ~1 s
+			// por sala, entao 220 pts/s (mais 300 de folga) cobre jogo rapido legitimo e barra saltos.
+			long cap = 300L + (effectiveMs * 220L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.QUEBRA_CABECA) {
+			// Quebra-cabeca paga 200 por tabuleiro 3x3 e 400 por 4x4 (sempre multiplo de 200);
+			// deslizar as pecas ate a solucao leva pelo menos ~1 s por tabuleiro, entao 240 pts/s
+			// (mais 300 de folga) cobre jogo rapido legitimo e barra saltos instantaneos.
+			if (score % 200 != 0) {
+				return false;
+			}
+			long cap = 300L + (effectiveMs * 240L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
@@ -401,6 +471,54 @@ class ExperienciasController {
 			""", String.class, game);
 		int index = ordered.indexOf(userId);
 		return index < 0 ? 0 : index + 1;
+	}
+
+	private int personalBest(String userId, String game) {
+		List<Integer> rows = jdbc.query(
+			"select best_score from experiencia_scores where user_id = ? and game = ?",
+			(rs, rowNum) -> rs.getInt(1), userId, game);
+		return rows.isEmpty() ? 0 : rows.get(0);
+	}
+
+	private RecordRow topRecord(String game) {
+		List<RecordRow> rows = jdbc.query("""
+			select user_id, best_score from experiencia_scores
+			where game = ? and best_score > 0
+			order by best_score desc, achieved_at asc, user_id asc
+			limit 1
+			""", (rs, rowNum) -> new RecordRow(rs.getString(1), rs.getInt(2)), game);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	/**
+	 * Bônus de recorde: quando a rodada supera o recorde global que estava com outra conta, paga
+	 * 10 faíscas uma vez por rodada (ref com runId) para conta verificada e estabelecida. Bater o
+	 * próprio recorde não paga bônus; só a perda é perdoada.
+	 */
+	private long grantRecordBonus(String userId, Experiencia jogo, boolean beatsOtherRecord, LocalDate day,
+			String runId) {
+		if (!beatsOtherRecord) {
+			return 0L;
+		}
+		Optional<UserProfile> profile = profiles.findById(userId);
+		Instant dayStart = day.atStartOfDay(ZONE).toInstant();
+		if (profile.isEmpty() || !profile.get().identityVerified()
+				|| !RewardEligibility.isEstablished(profile.get().createdAt(), dayStart)) {
+			return 0L;
+		}
+		long bonus = CoinService.FAIS(RECORD_BONUS_FAIS);
+		String ref = "experiencias:" + jogo.id() + ":recorde:" + userId + ":" + runId;
+		if (coins.hasReward(ref)) {
+			return bonus;
+		}
+		try {
+			coins.reward(userId, bonus, ref,
+				"Recorde de " + jogo.id() + " em " + day + " (superou recorde de outro jogador)");
+			return bonus;
+		}
+		catch (DataIntegrityViolationException raced) {
+			return bonus;
+		}
 	}
 
 	/** Devolve ao cofre as faíscas dos erros; o retry da mesma rodada devolve o valor já debitado. */

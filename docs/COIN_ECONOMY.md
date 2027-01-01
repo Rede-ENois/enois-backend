@@ -32,7 +32,7 @@ continua fechado.
 
 ## Como o cálculo roda
 
-`CoinEconomyService` executa a cada 3 horas (`rede.coin.economy.cron`, padrão `0 10 */3 * * *`):
+`CoinEconomyService` executa a cada 6 horas (`rede.coin.economy.cron`, padrão `0 10 */6 * * *`):
 
 1. Mede, na janela (`window-days`, padrão 30 dias), os fluxos do ledger:
    - **Uso em escrow** (`ESCROW_HOLD`): compras no marketplace e contratos de serviço pagos em
@@ -48,13 +48,20 @@ continua fechado.
 2. Compara o giro com a **meta** (`target-turnover`, padrão 5% do estoque em circulação no
    período) e multiplica pela **escassez** do cofre: quanto menos faíscas restam no cofre em
    relação ao total, mais cada faísca vale. Emissão dilui e empurra para baixo.
-3. Aplica no máximo **1% de variação por publicação** (`max-step`) e respeita piso de R$ 0,01
-   (1 centavo) e teto de R$ 1,00 por faísca (`min-micros` / `max-micros`).
+3. Aplica um passo **multiplicativo e assimétrico**: sobe até **8%** (`max-up-step`) e cai até
+   **5%** (`max-down-step`) por publicação, com `sensitivity` padrão **0,5** sobre o índice. O
+   preço nunca cai abaixo do piso: um **piso evolutivo** de 5% do maior preço já atingido
+   (`floor-fraction`, nunca abaixo de R$ 0,01) que só sobe; e, quando a faísca encosta em
+   **R$ 1,00** (`boost-trigger-micros`), o piso vai para **R$ 0,10** (`boost-floor-micros`) por
+   **30 dias** (`boost-days`) — renovando se voltar a R$ 1,00 — para não despencar de uma vez.
+   Expirado o prazo, volta a valer o piso evolutivo normal. Teto de R$ 1,00
+   (`max-micros`).
 4. Se o valor mudou **e o período já fechou**, publica uma nova linha em `coin_rate_history` — a
-   mini bolsa mostra o histórico. Sem mudança, nada é gravado.
+   mini bolsa mostra o histórico. Sem mudança, nada é gravado. Piso normal, pico e fim do reforço
+   ficam na linha única de `coin_economy_state` (V431).
 
-**Cadência: uma publicação por período.** O período é `period-hours` (padrão 3h) contado da
-última publicação. O cron de 3h em 3h e o botão `POST /admin/carteira/economia/recalcular` obedecem
+**Cadência: uma publicação por período.** O período é `period-hours` (padrão 6h) contado da
+última publicação. O cron de 6h em 6h e o botão `POST /admin/carteira/economia/recalcular` obedecem
 à mesma regra: fora do período, nada é publicado e o valor não se move — clicar repetidamente não
 equivale a vários períodos de mercado. Diferente de um passo proporcional ao tempo decorrido, a
 cotação anda um passo inteiro por período, sempre para cima ou para baixo conforme o movimento
@@ -65,10 +72,11 @@ medido; quem decide é a janela, não o relógio do clique.
 No **1º dia de cada mês** (`rede.coin.economy.monthly-cron`, padrão `0 40 3 1 * *`) roda o cálculo
 COMPLETO: o preço é recalculado **do zero** — âncora (`anchor-micros`, padrão a cotação inicial de
 1 centavo) × índice da janela de 30 dias — **sem partir do último valor publicado** e **sem o
-limite de passo**. É a validação de referência da cotação: o controle de passo curto das 3h pode
+limite de passo**. É a validação de referência da cotação: o controle de passo curto de 6 h pode
 se acumular fora do rumo, e a rodada mensal corrige o preço inteiro de uma vez (piso e teto
-continuam valendo). Publica mesmo que o período de 3h não tenha fechado — a trava do período é do
-controle suave, não da validação mensal; só não publica se o resultado for igual ao vigente.
+continuam valendo, inclusive o reforçado). Publica mesmo que o período de 6 h não tenha fechado —
+a trava do período é do controle suave, não da validação mensal; só não publica se o resultado
+for igual ao vigente.
 
 ```
 cotaçãoCompleta = clamp(âncora × índice, min, max)
@@ -87,8 +95,12 @@ escassez      = 1 + scarcity-weight × (1 − cofre / (cofre + circulação))
 razão         = (giroEfetivo / (circulação × target-turnover)) × escassez
 diluição      = 1 + emissão / circulação
 índice        = razão / diluição
-variação      = clamp((índice − 1) × sensitivity, −max-step, +max-step)
-novaCotação   = clamp(cotaçãoAtual × (1 + variação), min, max)
+variação      = clamp((índice − 1) × sensitivity, −max-down-step, +max-up-step)
+pisoNormal    = max(pisoNormalAnterior, max(min-micros, picoHistórico × floor-fraction))
+pisoEfetivo   = max(pisoNormal, boost-floor-micros se o reforço estiver ativo)
+novaCotação   = clamp(cotaçãoAtual × (1 + variação), pisoEfetivo, max-micros)
+picoHistórico = max(picoHistórico, novaCotação)
+reforço       = ativa/renova boost-until = agora + boost-days quando novaCotação ≥ boost-trigger-micros
 ```
 
 - **Sem circulação**, o preço não é reavaliado.
@@ -184,7 +196,7 @@ pessoa agiu, e a quarentena é revisão posterior, não punição; quem tem san�
 ## Unidade
 
 A cotação é guardada em **micro-reais por faísca** (`brl_micros`; 1 centavo = 10.000 µ) para
-permitir passos de 1%. A API expõe:
+permitir passos fracionários. A API expõe:
 
 - `brlMicros` — precisão real (novo);
 - `brlCents` — leitura arredondada, mantida para compatibilidade.
@@ -194,18 +206,23 @@ permitir passos de 1%. A API expõe:
 | Propriedade | Env | Padrão |
 |---|---|---|
 | `rede.coin.economy.enabled` | `COIN_ECONOMY_ENABLED` | `true` |
-| `rede.coin.economy.cron` | `COIN_ECONOMY_CRON` | `0 10 */3 * * *` |
+| `rede.coin.economy.cron` | `COIN_ECONOMY_CRON` | `0 10 */6 * * *` |
 | `rede.coin.economy.zone` | `COIN_ECONOMY_ZONE` | `America/Sao_Paulo` |
 | `rede.coin.economy.monthly-cron` | `COIN_ECONOMY_MONTHLY_CRON` | `0 40 3 1 * *` |
 | `rede.coin.economy.anchor-micros` | `COIN_ECONOMY_ANCHOR_MICROS` | `10000` (1 centavo) |
-| `rede.coin.economy.period-hours` | `COIN_ECONOMY_PERIOD_HOURS` | `3` |
+| `rede.coin.economy.period-hours` | `COIN_ECONOMY_PERIOD_HOURS` | `6` |
 | `rede.coin.economy.window-days` | `COIN_ECONOMY_WINDOW_DAYS` | `30` |
 | `rede.coin.economy.target-turnover` | `COIN_ECONOMY_TARGET_TURNOVER` | `0.05` |
 | `rede.coin.economy.p2p-weight` | `COIN_ECONOMY_P2P_WEIGHT` | `0.5` |
 | `rede.coin.economy.max-usage-ratio` | `COIN_ECONOMY_MAX_USAGE_RATIO` | `1.0` |
 | `rede.coin.economy.scarcity-weight` | `COIN_ECONOMY_SCARCITY_WEIGHT` | `0.5` |
-| `rede.coin.economy.sensitivity` | `COIN_ECONOMY_SENSITIVITY` | `0.25` |
-| `rede.coin.economy.max-step` | `COIN_ECONOMY_MAX_STEP` | `0.01` |
+| `rede.coin.economy.sensitivity` | `COIN_ECONOMY_SENSITIVITY` | `0.5` |
+| `rede.coin.economy.max-up-step` | `COIN_ECONOMY_MAX_UP_STEP` | `0.08` (+8%) |
+| `rede.coin.economy.max-down-step` | `COIN_ECONOMY_MAX_DOWN_STEP` | `0.05` (−5%) |
+| `rede.coin.economy.floor-fraction` | `COIN_ECONOMY_FLOOR_FRACTION` | `0.05` (5% do pico) |
+| `rede.coin.economy.boost-trigger-micros` | `COIN_ECONOMY_BOOST_TRIGGER_MICROS` | `1000000` (R$ 1,00) |
+| `rede.coin.economy.boost-floor-micros` | `COIN_ECONOMY_BOOST_FLOOR_MICROS` | `100000` (R$ 0,10) |
+| `rede.coin.economy.boost-days` | `COIN_ECONOMY_BOOST_DAYS` | `30` |
 | `rede.coin.economy.min-micros` | `COIN_ECONOMY_MIN_MICROS` | `10000` (R$ 0,01) |
 | `rede.coin.economy.max-micros` | `COIN_ECONOMY_MAX_MICROS` | `1000000` (R$ 1,00) |
 | `rede.coin.purchase.enabled` | `COIN_PURCHASE_ENABLED` | `true` |
