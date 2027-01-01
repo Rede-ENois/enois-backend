@@ -42,7 +42,7 @@ public class DailyWordService {
 	public static final int ACHE_FACIL_ATTEMPTS = 10;
 	public static final int ACHE_FACIL_WORD_LENGTH = 7;
 
-	/** Banco curado de respostas (290 palavras, categorias e dificuldade) em pt-BR. */
+	/** Banco de respostas (1.000 palavras, categorias e dificuldade) em pt-BR. */
 	public static final List<Answer> ANSWERS = loadAnswers();
 
 	/** Banco próprio do Ache Fácil: 1.200 palavras de 7 letras, sem repetição recente. */
@@ -235,26 +235,42 @@ public class DailyWordService {
 		return stateFor(day, user);
 	}
 
-	/** Escolha diária determinística: mistura por ciclo e evita repetir qualquer resposta recente. */
+	private static final String[] DIFFICULTY_ROTATION = { "FACIL", "MEDIO", "DIFICIL", "MEDIO" };
+	private static final int RECENT_ANSWER_LIMIT = 180;
+
+	/**
+	 * Escolha diária determinística: alterna a dificuldade do dia (FACIL, MEDIO, DIFICIL, MEDIO),
+	 * percorre um ciclo embaralhado próprio de cada dificuldade e evita repetir qualquer resposta
+	 * usada nos últimos 180 dias.
+	 */
 	private String pickAnswer(LocalDate day) {
 		List<String> recent = jdbc.query("select answer from daily_word_challenges "
-			+ "where challenge_date<? order by challenge_date desc limit 120",
+			+ "where challenge_date<? order by challenge_date desc limit " + RECENT_ANSWER_LIMIT,
 			(r, n) -> r.getString(1), Date.valueOf(day));
 		Set<String> blocked = Set.copyOf(recent);
-		List<Answer> order = new ArrayList<>(ANSWERS);
-		int size = order.size();
 		long epoch = day.toEpochDay();
-		long cycle = Math.floorDiv(epoch, size);
-		long seed = cycle * 0x9E3779B97F4A7C15L + 0x5DEECE66DL;
-		Collections.shuffle(order, new Random(seed));
-		int start = (int) Math.floorMod(epoch, size);
+		int slot = (int) Math.floorMod(epoch, DIFFICULTY_ROTATION.length);
+		String difficulty = DIFFICULTY_ROTATION[slot];
+		List<String> pool = ANSWERS.stream().filter(answer -> answer.difficulty().equals(difficulty))
+			.map(Answer::word).collect(Collectors.toCollection(ArrayList::new));
+		if (pool.isEmpty()) {
+			throw new IllegalStateException("Banco de respostas sem dificuldade " + difficulty);
+		}
+		Collections.shuffle(pool, new Random(0x9E3779B97F4A7C15L + difficulty.hashCode()));
+		int size = pool.size();
+		long occurrence = switch (slot) {
+			case 0 -> Math.floorDiv(epoch, DIFFICULTY_ROTATION.length);
+			case 2 -> Math.floorDiv(epoch - 2, DIFFICULTY_ROTATION.length);
+			default -> Math.floorDiv(epoch - 1, DIFFICULTY_ROTATION.length) * 2 + (slot == 3 ? 1 : 0);
+		};
+		int start = (int) Math.floorMod(occurrence, size);
 		for (int i = 0; i < size; i++) {
-			String candidate = order.get((start + i) % size).word();
+			String candidate = pool.get((start + i) % size);
 			if (!blocked.contains(candidate)) {
 				return candidate;
 			}
 		}
-		return order.get(start).word();
+		return pool.get(start);
 	}
 
 	public record CatalogEntry(String label, int count) {}

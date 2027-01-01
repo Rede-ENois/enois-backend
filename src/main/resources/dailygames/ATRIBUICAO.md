@@ -21,3 +21,19 @@ para ASCII maiúsculo, exatamente 7 letras).
   óbvios (SHA-256 `814B198BFA9D1440D975A64B3F1E1E2B47AD753F426CF5F793074FE988759EF4`).
 - O sorteio diário escolhe 4 palavras distintas do banco de 1.200, sem repetir nenhuma usada nos
   últimos 120 desafios; as respostas só são reveladas quando a sessão termina.
+
+## Banco principal ampliado (5 letras)
+
+- `respostas-pt-br.tsv` reúne **1.000 respostas** de 5 letras em pt-BR, todas presentes no léxico
+  de palpites derivado do br.ispell (`palpites-pt-br.txt`) e normalizadas em ASCII maiúsculo.
+- As 710 palavras novas foram selecionadas por frequência aproximada de uso em português
+  (`FrequencyWords pt_50k`, Hermit Dave/OpenSubtitles — usada apenas para a curadoria, não
+  redistribuída) entre as candidatas de 5 letras do léxico, removendo termos impróprios,
+  vulgares e nomes próprios/países. As 290 respostas originais foram preservadas com suas
+  categorias e dificuldades.
+- Dificuldade das novas respostas por faixa de frequência: 190 primeiras `FACIL`, 350 seguintes
+  `MEDIO` e 170 últimas `DIFICIL` (as novas entram como categoria `Cotidiano`). Distribuição
+  final: 252 `FACIL`, 537 `MEDIO` e 211 `DIFICIL`.
+- A escolha diária alterna a dificuldade em ciclo fixo (`FACIL`, `MEDIO`, `DIFICIL`, `MEDIO`),
+  percorre um ciclo embaralhado determinístico de cada dificuldade e evita repetir qualquer
+  resposta usada nos últimos 180 dias.

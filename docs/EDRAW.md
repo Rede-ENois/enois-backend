@@ -99,11 +99,12 @@ conta da pessoa:
 
 ## Palavra
 
-- O banco curado `dailygames/respostas-pt-br.tsv` tem 290 respostas de 5 letras em pt-BR, com
+- O banco `dailygames/respostas-pt-br.tsv` tem 1.000 respostas de 5 letras em pt-BR, com
   categoria e dificuldade (`FACIL`, `MEDIO`, `DIFICIL`), além do vocabulário de 5.427 palpites
   já existente.
-- A escolha diária é determinística por dia, embaralhada por ciclo, e evita repetir qualquer
-  resposta usada nos 120 dias anteriores.
+- A escolha diária é determinística por dia: alterna a dificuldade em ciclo fixo (`FACIL`,
+  `MEDIO`, `DIFICIL`, `MEDIO`), percorre um ciclo embaralhado de cada dificuldade e evita repetir
+  qualquer resposta usada nos 180 dias anteriores.
 - `GET /daily-games/words/categories` devolve apenas contagens por categoria/dificuldade, sem
   expor as respostas. A mecânica de 6 tentativas, marcas, streaks, ranking e prêmios permanece.
 - **Dobrar aposta (Duetto):** depois de vencer o desafio normal, a pessoa pode iniciar uma
