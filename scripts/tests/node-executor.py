@@ -23,7 +23,6 @@ Uso:
 Sai com 0 mesmo quando só não havia tarefa; 1 quando o nó foi recusado (chave revogada, etc.).
 """
 import argparse
-import base64
 import hashlib
 import json
 import os
