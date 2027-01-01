@@ -293,6 +293,12 @@ class ExperienciasController {
 			long cap = 400L + (effectiveMs * 250L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
+		if (jogo == Experiencia.CIRCUITO) {
+			// Circuito paga 200 por quadro ligado; cada quadro exige girar vários tubos e energizar,
+			// então 180 pts/s (mais 400 de folga) cobre jogo rápido legítimo e barra saltos no ranking.
+			long cap = 400L + (effectiveMs * 180L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
 				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
