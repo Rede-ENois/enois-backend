@@ -325,6 +325,16 @@ class ExperienciasController {
 			long cap = 300L + (effectiveMs * 220L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
+		if (jogo == Experiencia.QUEBRA_CABECA) {
+			// Quebra-cabeca paga 200 por tabuleiro 3x3 e 400 por 4x4 (sempre multiplo de 200);
+			// deslizar as pecas ate a solucao leva pelo menos ~1 s por tabuleiro, entao 240 pts/s
+			// (mais 300 de folga) cobre jogo rapido legitimo e barra saltos instantaneos.
+			if (score % 200 != 0) {
+				return false;
+			}
+			long cap = 300L + (effectiveMs * 240L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
 				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
