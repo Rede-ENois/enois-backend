@@ -22,7 +22,8 @@ public enum Experiencia {
 	LABIRINTO("labirinto", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
 	CIRCUITO("circuito", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
 	CESTA("cesta", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
-	PULA("pula", 10_000, 800, 2_000L, 120_000L, 5, 1, 3);
+	PULA("pula", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
+	BALANCA("balanca", 10_000, 800, 2_000L, 120_000L, 5, 1, 3);
 
 	private final String id;
 	private final int maxScore;

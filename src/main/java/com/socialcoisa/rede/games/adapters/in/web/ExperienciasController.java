@@ -312,6 +312,13 @@ class ExperienciasController {
 			long cap = 300L + (effectiveMs * 220L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
+		if (jogo == Experiencia.BALANCA) {
+			// Balanca soma 10 pts/s de sobrevivencia e 50 por peso equilibrado (um a cada ~1,8 s);
+			// o teto teorico fica abaixo de 50 pts/s, entao 200 pts/s (mais 300 de folga) cobre
+			// jogo rapido legitimo e barra saltos instantaneos no ranking.
+			long cap = 300L + (effectiveMs * 200L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
 				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
