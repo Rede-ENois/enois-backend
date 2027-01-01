@@ -1,5 +1,10 @@
 # Relatório de validação — documentação oficial de chamadas e Tamo junto
 
+> **Documento histórico (superado).** Esta auditoria descreve a arquitetura anterior, baseada no
+> Épapo/Jitsi (SFU, gateway e JWT externo), aposentada em favor das chamadas P2P nativas. A
+> referência vigente é [`CHAMADAS.md`](CHAMADAS.md). Mantido apenas como registro da revisão de
+> 2026-11-09.
+
 Documento de apoio à revisão. Registra a auditoria técnica que sustenta a redação dos Termos de Uso,
 das Diretrizes da Comunidade e da Política de Privacidade quanto a chamadas de voz/vídeo e salas
 abertas ("Tamo junto"). Data da auditoria: 2026-11-09.

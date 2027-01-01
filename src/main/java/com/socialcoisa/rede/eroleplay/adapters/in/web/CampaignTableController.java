@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RestController;
 import com.socialcoisa.rede.calls.application.CallService;
 import com.socialcoisa.rede.eroleplay.application.CampaignService;
 import com.socialcoisa.rede.eroleplay.application.TableStateService;
-import com.socialcoisa.rede.eroleplay.domain.GameTable;
 import com.socialcoisa.rede.eroleplay.domain.TableState;
 import com.socialcoisa.rede.eroleplay.domain.TableToken;
 import com.socialcoisa.rede.idempotency.application.CommandResponse;
@@ -26,13 +25,14 @@ import com.socialcoisa.rede.shared.web.CurrentUser;
 import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 
 /**
- * Endpoints da mesa: estado vivo (ordem de fala, vez, cena), tokens posicionados e voz do Épapo.
+ * Endpoints da mesa: estado vivo (ordem de fala, vez, cena), tokens posicionados e voz P2P nativa.
  *
  * <p>A voz NÃO tem sala própria: abrir a voz chama o contrato existente de chamadas e a mesa passa
- * a referenciar a sessão dele; o token de entrada continua saindo só pelo {@code join} das
- * chamadas. Toda escrita responde sob {@code Idempotency-Key} — clicar duas vezes não grava duas.
- * O aviso "a mesa mudou" sai pelo stream de mensagens (evento {@code campaign}); o estado nunca
- * viaja no stream, o cliente recarrega por aqui.</p>
+ * a referenciar a chamada dele; a entrada de cada participante continua saindo só pelo {@code join}
+ * das chamadas, com a mídia indo direto entre os navegadores. Toda escrita responde sob
+ * {@code Idempotency-Key} — clicar duas vezes não grava duas. O aviso "a mesa mudou" sai pelo
+ * stream de mensagens (evento {@code campaign}); o estado nunca viaja no stream, o cliente
+ * recarrega por aqui.</p>
  */
 @RestController
 @RequestMapping("/roleplay/campaigns/{campaignId}/tables/{tableId}")
@@ -163,8 +163,9 @@ class CampaignTableController {
 	// ------------------------------------------------------------------ voz
 
 	/**
-	 * Abre (ou devolve) a sala de voz da mesa, pelo contrato existente de chamadas. A resposta é a
-	 * chamada do Épapo: o front embute com o {@code join} de sempre. A mesa fica com a referência.
+	 * Abre (ou devolve) a chamada de voz P2P da mesa, pelo contrato existente de chamadas. A
+	 * resposta é o {@code CallView} da chamada: o front entra pelo {@code join} de sempre. A mesa
+	 * fica com a referência; se a chamada anterior terminou, nasce outra com novo vínculo.
 	 */
 	@PostMapping("/voice")
 	ResponseEntity<String> openVoice(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
@@ -174,11 +175,14 @@ class CampaignTableController {
 		String kind = request == null || request.kind() == null || request.kind().isBlank() ? "AUDIO"
 			: request.kind().trim().toUpperCase();
 		return write(user, "POST", "/api/roleplay/campaigns/{campaignId}/tables/{tableId}/voice",
-			idempotencyKey, Map.of("action", "voice-open", "kind", kind),
-			() -> view(tables.openVoice(tableId, user.id().value(),
-				// A referência guardada na mesa é o id da chamada: o room id só sai pelo join,
-				// que assina token — a mesa guarda o que pode ser público.
-				actor -> calls.startTable(tableId, actor, parseKind(kind)).id())));
+			idempotencyKey, Map.of("action", "voice-open", "kind", kind), () -> {
+				tables.openVoice(tableId, user.id().value(),
+					// A referência guardada na mesa é o id da chamada: o room id só sai pelo join,
+					// que assina token — a mesa guarda o que pode ser público.
+					actor -> calls.startTable(tableId, actor, parseKind(kind)).id());
+				return calls.openOfTable(tableId, user.id().value())
+					.orElseThrow(() -> new ApiException(409, "CALL_NOT_OPEN", "A voz da mesa nao esta aberta."));
+			});
 	}
 
 	/** A chamada aberta da mesa, para o painel mostrar "ao vivo" (nulo quando ninguém está na voz). */
@@ -212,11 +216,6 @@ class CampaignTableController {
 		}
 	}
 
-	private static TableView view(GameTable table) {
-		return new TableView(table.id(), table.campaignId(), table.name(), table.ownerId(), table.hasVoiceRoom(),
-			table.isOpen(), table.createdAt(), table.updatedAt());
-	}
-
 	private static StateView view(TableState state) {
 		return new StateView(state.tableId(), state.turnOrder(), state.activeTurnUserId(), state.turnStartedAt(),
 			state.scene(), state.updatedAt());
@@ -229,10 +228,6 @@ class CampaignTableController {
 
 	private static String nullSafe(String value) {
 		return value == null ? "" : value;
-	}
-
-	record TableView(String id, String campaignId, String name, String ownerId, boolean hasVoice, boolean open,
-			Instant createdAt, Instant updatedAt) {
 	}
 
 	record StateView(String tableId, List<String> turnOrder, String activeTurnUserId, Instant turnStartedAt,

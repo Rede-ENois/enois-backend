@@ -3,6 +3,7 @@ package com.socialcoisa.rede.eroleplay.application;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
@@ -21,7 +22,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
 import org.springframework.context.ApplicationEventPublisher;
 
 /**
- * O estado vivo da mesa: ordem de fala, vez, cena e tokens — e a porta para a voz do Épapo.
+ * O estado vivo da mesa: ordem de fala, vez, cena e tokens — e a porta para a voz P2P nativa.
  *
  * <p>A autorização mora na matriz de capacidades como em todo o Éroleplay: mudar a mesa é do
  * mestre ({@link CampaignCapability#MANAGE_TABLES}); ver é de quem participa
@@ -166,12 +167,13 @@ public class TableStateService {
 		announceState(table);
 	}
 
-	// ------------------------------------------------------------------ voz (porta para o Épapo)
+	// ------------------------------------------------------------------ voz (chamada P2P nativa)
 
 	/**
-	 * Abre (ou devolve) a sala de voz da mesa. A mesa passa a referenciar a chamada do Épapo — sem
-	 * inventar sala: a sala, o token de entrada e a autorização de cada entrada são os contratos
-	 * existentes de {@code /chamadas}, recebidos por porta.
+	 * Abre (ou devolve) a chamada de voz da mesa. A mesa passa a referenciar a chamada P2P nativa —
+	 * sem inventar sala: a sala, a sinalização e a autorização de cada entrada são os contratos
+	 * existentes de {@code /calls}, recebidos por porta. Se a chamada anterior terminou, o opener
+	 * cria outra e a referência da mesa é trocada; a chamada aberta continua a mesma.
 	 */
 	@Transactional
 	public GameTable openVoice(String tableId, String actorId, VoiceOpener opener) {
@@ -179,10 +181,11 @@ public class TableStateService {
 		// A voz é estado da mesa como cena e ordem: convocar (ou encerrar para todos) é do mestre,
 		// não de qualquer participante — o mesmo guarda de stateForWrite.
 		validateMaster(table.campaignId(), actorId);
-		if (table.hasVoiceRoom()) {
+		String callId = opener.open(actorId);
+		if (Objects.equals(callId, table.voiceRoomId())) {
 			return table;
 		}
-		GameTable linked = table.withVoiceRoom(opener.open(actorId), clock.instant());
+		GameTable linked = table.withVoiceRoom(callId, clock.instant());
 		return repository.saveTable(linked);
 	}
 

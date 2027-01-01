@@ -120,11 +120,6 @@ services:
       VAPID_SUBJECT: "${VAPID_SUBJECT}"
       KOF_AGENT_API_TOKEN: "${KOF_AGENT_API_TOKEN}"
       KOF_AGENT_CHAT_ID: "${KOF_AGENT_CHAT_ID}"
-      # Chamadas e salas de mentoria (Epapo). Vazio = desligado, com 503 explícito.
-      REDE_CALLS_EPAPO_URL: "${REDE_CALLS_EPAPO_URL}"
-      REDE_CALLS_EPAPO_GATEWAY_URL: "${REDE_CALLS_EPAPO_GATEWAY_URL}"
-      REDE_CALLS_EPAPO_INTERNAL_TOKEN: "${REDE_CALLS_EPAPO_INTERNAL_TOKEN}"
-      REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN: "${REDE_CALLS_GATEWAY_AUTHORIZE_TOKEN}"
       # "Novidades" automaticas do deploy (issue #622): mesmo valor que o passo de
       # publicacao usa. Vazio = rota interna desligada (fail-closed, 503).
       REDE_RELEASE_NOTES_DEPLOY_TOKEN: "${REDE_RELEASE_NOTES_DEPLOY_TOKEN}"

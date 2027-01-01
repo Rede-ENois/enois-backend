@@ -119,7 +119,8 @@ de quem participa da campanha da mesa.
 | POST | `/groups/{id}/calls` | Abre (ou entra n)o "Tamo junto" da sala geral do grupo |
 | POST | `/groups/{id}/topics/{topicId}/calls` | Abre (ou entra n)o "Tamo junto" do tópico |
 | POST | `/events/{id}/calls` | Abre (ou entra n)o "Tamo junto" do encontro |
-| POST | `/tables/{id}/voice` | Abre (ou entra n)a voz da mesa do Éroleplay |
+| POST | `/roleplay/campaigns/{campaignId}/tables/{tableId}/voice` | Abre (ou devolve) a voz da mesa do Éroleplay (mestre); resposta é o `CallView` |
+| GET | `/roleplay/campaigns/{campaignId}/tables/{tableId}/voice/open` | Chamada aberta da mesa (ou `null`) |
 | GET | `/conversations/{id}/calls/open`, `/groups/{id}/calls/open`, `/groups/{id}/topics/{topicId}/calls/open`, `/events/{id}/calls/open` | Chamada aberta do vínculo (ou `null`) |
 | GET | `/calls/open` | Tudo que está aberto para a pessoa (voltar de outra tela) |
 | GET | `/calls/{id}` | Estado da chamada, incluindo `hostUserId` |
@@ -199,6 +200,7 @@ segredo nos dois lados. Não há mais `REDE_CALLS_EPAPO_*`, `REDE_CALLS_JITSI_UR
 | `CALL_MISSED` | 1:1 não atendida | quem foi chamado |
 | `CALL_ENDED` | chamada encerrada/recusada | todos os outros |
 | `CALL_GROUP_LIVE` | "Tamo junto" começa | membros do grupo (uma por chamada) |
+| `CALL_TABLE_LIVE` | Voz da mesa do Éroleplay abre | participantes da campanha (uma por chamada) |
 
 Todas levam a `/call/{callId}`. No celular, o Web Push é *melhor esforço*; o toque só existe com o
 app aberto, e a chamada perdida também gera notificação na caixa.
