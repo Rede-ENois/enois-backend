@@ -142,7 +142,13 @@ class ExperienciasTests {
 			.andExpect(jsonPath("$.games[8].rewardMf").value(5000))
 			.andExpect(jsonPath("$.games[8].minDurationMs").value(2000))
 			.andExpect(jsonPath("$.games[8].maxScore").value(10000))
-			.andExpect(jsonPath("$.games[8].lossPerMistakeMf").value(1000));
+			.andExpect(jsonPath("$.games[8].lossPerMistakeMf").value(1000))
+			.andExpect(jsonPath("$.games[9].id").value("circuito"))
+			.andExpect(jsonPath("$.games[9].goal").value(800))
+			.andExpect(jsonPath("$.games[9].rewardMf").value(5000))
+			.andExpect(jsonPath("$.games[9].minDurationMs").value(2000))
+			.andExpect(jsonPath("$.games[9].maxScore").value(10000))
+			.andExpect(jsonPath("$.games[9].lossPerMistakeMf").value(1000));
 	}
 
 	@Test
@@ -592,6 +598,56 @@ class ExperienciasTests {
 			.isEqualTo(afterFirst + 5000);
 		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
 				.contentType(MediaType.APPLICATION_JSON).content(body("labirinto", 900, 10_000L, 4, runId)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_ERROS_INVALIDOS"));
+	}
+
+	@Test
+	void circuitoPagaAceitaRitmoDePlacarECobraPerdaIdempotente() throws Exception {
+		var session = auth.authenticate("exp_circuito");
+		TestDatabase.setCreatedAt(session.userId(), LocalDate.now().minusDays(30));
+		jdbc.update("delete from coin_entries where ref_id like ?", "experiencias:%:" + session.userId());
+		jdbc.update("delete from coin_entries where account_id = ?", session.userId());
+		coins.reward(session.userId(), CoinService.FAIS(10), "teste-credito:" + session.userId(), "Credito de teste");
+		long before = coins.walletSnapshot(session.userId(), "exp_circuito", 10).balance();
+
+		String runId = iniciarRodada(session, "circuito", 10_000);
+		String payload = body("circuito", 600, 10_000L, 2, runId);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(payload))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.game").value("circuito"))
+			.andExpect(jsonPath("$.goal").value(800))
+			.andExpect(jsonPath("$.status").value("BELOW_GOAL"))
+			.andExpect(jsonPath("$.lostMf").value(2000))
+			.andExpect(jsonPath("$.lossWaived").value(false))
+			.andExpect(jsonPath("$.bestScore").value(600));
+		long afterFirst = coins.walletSnapshot(session.userId(), "exp_circuito", 10).balance();
+		assertThat(afterFirst).isEqualTo(before - 2000);
+
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(payload))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("BELOW_GOAL"))
+			.andExpect(jsonPath("$.lostMf").value(2000));
+		assertThat(coins.walletSnapshot(session.userId(), "exp_circuito", 10).balance()).isEqualTo(afterFirst);
+
+		String fastRun = iniciarRodada(session, "circuito", 3_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("circuito", 5000, 3_000L, 0, fastRun)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("EXPERIENCIA_PONTUACAO_INVALIDA"));
+		String edgeRun = iniciarRodada(session, "circuito", 3_000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("circuito", 900, 3_000L, 1, edgeRun)))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("GRANTED"))
+			.andExpect(jsonPath("$.lostMf").value(0))
+			.andExpect(jsonPath("$.lossWaived").value(true));
+		assertThat(coins.walletSnapshot(session.userId(), "exp_circuito", 10).balance())
+			.isEqualTo(afterFirst + 5000);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(body("circuito", 900, 10_000L, 4, runId)))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("EXPERIENCIA_ERROS_INVALIDOS"));
 	}
