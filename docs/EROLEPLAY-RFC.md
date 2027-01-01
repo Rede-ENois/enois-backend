@@ -54,15 +54,14 @@ Levantamento feito no repositório do back-end (`/home/mel/Documentos/rede`) e n
 - Não há engine de RPG, registro de sistemas, motor de dados nem ficha de personagem.
 - Não há chat de campanha, mesa virtual nem integração de voz por sala.
 
-### 2.3 Limite do gateway de Épapo
+### 2.3 Voz da mesa em chamada P2P nativa
 
-O `auth-gateway` do Épapo aceita apenas `callId` e `sessionId` e assina o JWT do Embedded
-Meeting. Portanto a mesa do Éroleplay **não** inventa uma sala de voz: ela referencia uma
-sessão de chamada já existente (o campo `voice_room_id` da mesa guarda o ID DA CHAMADA) e o
-front embute a chamada com os mesmos contratos já usados em `/chamadas`. A chamada nasce com o
-vínculo `table_id` (a quarta vinculação, ao lado de conversa, grupo e encontro), e a autorização
-de cada entrada é reavaliada pelo gateway de chamadas contra a campanha. Ampliar o Épapo para
-"sala permanente de campanha" é decisão de infraestrutura separada, fora do escopo do módulo.
+A mesa do Éroleplay **não** inventa uma sala de voz paralela: ela referencia uma chamada P2P
+nativa do módulo `calls` (o campo `voice_room_id` da mesa guarda o ID DA CHAMADA), e o front usa
+o mesmo cliente de chamadas do resto do app. A chamada nasce com o vínculo `table_id` (a quarta
+vinculação, ao lado de conversa, grupo e encontro), e a autorização de cada entrada é reavaliada
+pelas chamadas contra a campanha. O backend é só plano de controle (presença, roster, host lógico
+e sinalização); áudio e vídeo vão diretamente entre os navegadores.
 
 ## 3. Arquitetura
 
@@ -152,8 +151,8 @@ PLAYER pode ver a campanha, postar e rolar dados; visitante (papel nulo) não po
 
 ### 4.4 Mesas e lugares
 
-- `GameTable`: mesa da campanha, com `voiceRoomId` opcional apontando para uma sessão de
-  chamada do Épapo.
+- `GameTable`: mesa da campanha, com `voiceRoomId` opcional apontando para uma chamada P2P
+  nativa.
 - `TableSeat`: identidade = par mesa+usuário; uma pessoa só pode ocupar um lugar por mesa.
 
 ## 5. Contratos de integração
@@ -209,13 +208,15 @@ Kinds próprios (mapeados em `NotificationCategory` → área `GROUPS`):
 Regras: o corpo nunca carrega conteúdo da campanha; o `href` aponta para
 `/roleplay/campaigns/{slug}`; o autoexílio do destinatário é sempre aplicado.
 
-### 5.2 Voz (Épapo)
+### 5.2 Voz (P2P nativa)
 
-`voice_room_id` da mesa guarda o id de uma sessão de chamada do Épapo. O front embute a chamada
-pelos contratos existentes (`POST /calls/{id}/join` assina e autoriza); nenhum endpoint de sala
-de voz novo é criado pelo Éroleplay. O público da voz é a campanha — a porta `TableCallLookup`
-(calls → eroleplay) responde quem participa, e o mesmo canal serve ao `CallAudience` do gateway
-de entrada. O aviso "a mesa está ao vivo" é o kind `CALL_TABLE_LIVE`, contado por chamada.
+`voice_room_id` da mesa guarda o id de uma chamada P2P nativa. O mestre abre (ou devolve) a chamada
+por `POST /roleplay/campaigns/{campaignId}/tables/{tableId}/voice`, que responde o `CallView`; a
+leitura `GET .../voice/open` devolve a chamada aberta (ou vazio). A entrada é o
+`POST /calls/{id}/join` de sempre, que devolve os parâmetros P2P e reavalia a autorização. O
+público da voz é a campanha — a porta `TableCallLookup` (calls → eroleplay) responde quem
+participa ao `CallAudience`. O aviso "a mesa está ao vivo" é o kind `CALL_TABLE_LIVE`, contado por
+chamada; uma chamada encerrada libera a abertura de uma nova.
 
 ### 5.3 Superfície HTTP
 
@@ -273,7 +274,7 @@ convite, decisão de pedido e transferência de mestria são eventos auditáveis
 | 3 | Character Sheet Engine (modelo do mestre, preenchimento, privacidade por campo) | pendente |
 | 4 | Dice Engine (servidor, registro imutável, rolagem solicitada pelo mestre) | pendente |
 | 5 | Chat de campanha (IC/OOC, privado, fixado, presença) | pendente |
-| 6 | Voz por mesa via Épapo + mesa virtual | pendente |
+| 6 | Voz por mesa via chamada P2P nativa + mesa virtual | voz concluída |
 | 7 | World Builder | concluída |
 | 8 | Biblioteca e compartilhamento | concluída |
 | 9 | Front do Éroleplay (identidade visual própria, tema por campanha) | pendente |

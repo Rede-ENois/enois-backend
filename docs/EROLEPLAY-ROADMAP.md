@@ -36,7 +36,7 @@ explícito, nunca com comportamento genérico inventado.
 | 3 | Character Sheet Engine (modelo do mestre, preenchimento, privacidade por campo) | concluída |
 | 4 | Dice Engine (servidor, registro imutável, rolagem pedida pelo mestre) | concluída |
 | 5 | Chat de campanha (IC/OOC, privado, fixado, presença) | concluída |
-| 6 | Voz por mesa via Épapo + mesa virtual | concluída |
+| 6 | Voz por mesa via chamada P2P nativa + mesa virtual | concluída |
 | 7 | World Builder | concluída |
 | 8 | Biblioteca e compartilhamento | concluída |
 | 9 | Front do Éroleplay (identidade visual própria, tema por campanha) | concluída (front mergeado, PR #898) |
@@ -97,8 +97,8 @@ explícito, nunca com comportamento genérico inventado.
 
 ### Fase 6 — voz e mesa virtual
 
-- [x] Referência da chamada do Épapo na mesa (`table_id` em `call_sessions`, espelho do V256; a
-      mesa guarda o id da chamada — o room/token de entrada continua só pelo `join`)
+- [x] Referência da chamada P2P nativa na mesa (`table_id` em `call_sessions`, espelho do V256; a
+      mesa guarda o id da chamada — os parâmetros P2P de entrada continuam só pelo `join`)
 - [x] Embutir a chamada com os contratos existentes de `/chamadas` (`POST
       /roleplay/campaigns/{c}/tables/{t}/voice` abre/devolve a chamada; entrada pelo `join` de
       sempre; público de voz = campanha; aviso `CALL_TABLE_LIVE` aos participantes)

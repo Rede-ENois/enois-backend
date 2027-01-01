@@ -104,6 +104,16 @@ class TableVoiceFlowTests {
 		return objectMapper.readTree(result.getResponse().getContentAsString());
 	}
 
+	private JsonNode openVoiceCall(TestAuthHelper.AuthSession who, String campaignId, String tableId) throws Exception {
+		MvcResult result = mockMvc.perform(
+				get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
+					.header("X-Session-Token", who.token()))
+			.andExpect(status().isOk())
+			.andReturn();
+		String body = result.getResponse().getContentAsString();
+		return body.isBlank() ? null : objectMapper.readTree(body);
+	}
+
 	private java.util.List<JsonNode> notifications(TestAuthHelper.AuthSession who) throws Exception {
 		MvcResult result = mockMvc.perform(get("/notifications").header("X-Session-Token", who.token()))
 			.andExpect(status().isOk())
@@ -120,21 +130,15 @@ class TableVoiceFlowTests {
 		String campaignId = createCampaign(master, "Voz Mesa 1", "f6-voz-create-1");
 		String tableId = createTable(master, campaignId, "f6-voz-table-1");
 
-		JsonNode mesa = openVoice(master, campaignId, tableId, "f6-voz-open-1");
+		JsonNode call = openVoice(master, campaignId, tableId, "f6-voz-open-1");
 
-		assertThat(mesa.get("hasVoice").asBoolean()).isTrue();
-		JsonNode call = mockMvc.perform(
-				get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-					.header("X-Session-Token", master.token()))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.tableId").value(tableId))
-			.andReturn().getResponse().getContentAsString().isEmpty() ? null
-			: objectMapper.readTree(mockMvc
-				.perform(get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-					.header("X-Session-Token", master.token()))
-				.andReturn().getResponse().getContentAsString());
+		assertThat(call.get("id").asText()).isNotBlank();
 		assertThat(call.get("tableId").asText()).isEqualTo(tableId);
 		assertThat(call.get("modality").asText()).isEqualTo("GROUP");
+		assertThat(call.get("participantCount").asInt()).isEqualTo(1);
+		assertThat(call.get("isInitiator").asBoolean()).isTrue();
+		JsonNode consulta = openVoiceCall(master, campaignId, tableId);
+		assertThat(consulta.get("id").asText()).isEqualTo(call.get("id").asText());
 
 		// A mesa guarda a referência da chamada — o front vai ao join de sempre com o id.
 		MvcResult join = mockMvc.perform(post("/calls/" + call.get("id").asText() + "/join")
@@ -153,28 +157,39 @@ class TableVoiceFlowTests {
 		String tableId = createTable(master, campaignId, "f6-voz-table-2");
 
 		JsonNode primeira = openVoice(master, campaignId, tableId, "f6-voz-open-2a");
-		JsonNode callAberta = mockMvc.perform(
-				get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-					.header("X-Session-Token", master.token()))
-			.andExpect(status().isOk())
-			.andReturn().getResponse().getContentAsString().isEmpty() ? null : objectMapper.readTree(
-				mockMvc.perform(get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-						.header("X-Session-Token", master.token()))
-					.andReturn().getResponse().getContentAsString());
-		String callId = callAberta.get("id").asText();
+		String callId = primeira.get("id").asText();
 
-		openVoice(master, campaignId, tableId, "f6-voz-open-2b");
+		JsonNode segunda = openVoice(master, campaignId, tableId, "f6-voz-open-2b");
 
-		JsonNode depois = mockMvc.perform(
-				get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-					.header("X-Session-Token", master.token()))
+		assertThat(segunda.get("id").asText()).isEqualTo(callId);
+		assertThat(openVoiceCall(master, campaignId, tableId).get("id").asText()).isEqualTo(callId);
+	}
+
+	@Test
+	void chamadaEncerradaLiberaNovaVozEVinculoDaMesa() throws Exception {
+		var master = authHelper().authenticate("f6-voz-mestre6");
+		String campaignId = createCampaign(master, "Voz Mesa 6", "f6-voz-create-6");
+		String tableId = createTable(master, campaignId, "f6-voz-table-6");
+
+		JsonNode primeira = openVoice(master, campaignId, tableId, "f6-voz-open-6a");
+		String primeiroId = primeira.get("id").asText();
+		mockMvc.perform(post("/calls/" + primeiroId + "/end")
+				.header("X-Session-Token", master.token()))
+			.andExpect(status().isOk());
+		assertThat(openVoiceCall(master, campaignId, tableId)).isNull();
+
+		JsonNode segunda = openVoice(master, campaignId, tableId, "f6-voz-open-6b");
+		String segundoId = segunda.get("id").asText();
+
+		assertThat(segundoId).isNotEqualTo(primeiroId);
+		assertThat(segunda.get("tableId").asText()).isEqualTo(tableId);
+		assertThat(openVoiceCall(master, campaignId, tableId).get("id").asText()).isEqualTo(segundoId);
+		MvcResult list = mockMvc.perform(get("/roleplay/campaigns/" + campaignId + "/tables")
+				.header("X-Session-Token", master.token()))
 			.andExpect(status().isOk())
-			.andReturn().getResponse().getContentAsString().isEmpty() ? null : objectMapper.readTree(
-				mockMvc.perform(get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-						.header("X-Session-Token", master.token()))
-					.andReturn().getResponse().getContentAsString());
-		assertThat(depois.get("id").asText()).isEqualTo(callId);
-		assertThat(primeira.get("hasVoice").asBoolean()).isTrue();
+			.andReturn();
+		JsonNode tables = objectMapper.readTree(list.getResponse().getContentAsString());
+		assertThat(tables.get("items").get(0).get("voiceRoomId").asText()).isEqualTo(segundoId);
 	}
 
 	@Test
@@ -186,13 +201,10 @@ class TableVoiceFlowTests {
 		String tableId = createTable(master, campaignId, "f6-voz-table-3");
 		join(player, campaignId, "f6-voz-join-3");
 
-		JsonNode mesa = openVoice(master, campaignId, tableId, "f6-voz-open-3");
-		JsonNode call = objectMapper.readTree(mockMvc
-			.perform(get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
-				.header("X-Session-Token", master.token()))
-			.andReturn().getResponse().getContentAsString());
+		JsonNode call = openVoice(master, campaignId, tableId, "f6-voz-open-3");
 		String callId = call.get("id").asText();
 		assertThat(call.get("tableId").asText()).isEqualTo(tableId);
+		assertThat(openVoiceCall(master, campaignId, tableId).get("id").asText()).isEqualTo(callId);
 
 		// Quem participa entra pelo join de sempre e a contagem sobe.
 		JsonNode entrou = joinCall(player, callId);
