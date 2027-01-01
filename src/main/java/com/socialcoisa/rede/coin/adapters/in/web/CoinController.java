@@ -187,6 +187,12 @@ class CoinController {
 			Map.entry("cotacaoSugeridaMicros", summary.result().suggestedMicros()),
 			Map.entry("publicavelAgora", publishable(summary)),
 			Map.entry("periodoDecorrido", summary.elapsedFraction()),
+			Map.entry("pisoMicros", summary.floor().effectiveMicros()),
+			Map.entry("pisoNormalMicros", summary.floor().normalMicros()),
+			Map.entry("picoMicros", summary.floor().peakMicros()),
+			Map.entry("pisoReforcado", summary.floor().boosted()),
+			Map.entry("pisoReforcadoAte", summary.floor().boostedUntil() == null ? ""
+				: summary.floor().boostedUntil().toString()),
 			Map.entry("proximaAvaliacaoEm", summary.nextEvaluationAt().toString()));
 	}
 
@@ -215,6 +221,12 @@ class CoinController {
 			Map.entry("cofre", summary.metrics().treasuryBalance()),
 			Map.entry("publicavelAgora", publishable(summary)),
 			Map.entry("periodoDecorrido", summary.elapsedFraction()),
+			Map.entry("pisoMicros", summary.floor().effectiveMicros()),
+			Map.entry("pisoNormalMicros", summary.floor().normalMicros()),
+			Map.entry("picoMicros", summary.floor().peakMicros()),
+			Map.entry("pisoReforcado", summary.floor().boosted()),
+			Map.entry("pisoReforcadoAte", summary.floor().boostedUntil() == null ? ""
+				: summary.floor().boostedUntil().toString()),
 			Map.entry("proximaAvaliacaoEm", summary.nextEvaluationAt().toString()));
 	}
 
