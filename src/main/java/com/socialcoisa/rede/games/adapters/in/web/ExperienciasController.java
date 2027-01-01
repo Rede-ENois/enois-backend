@@ -246,6 +246,12 @@ class ExperienciasController {
 			}
 			return effectiveMs + ECO_MIN_TIME_TOLERANCE_MS >= ecoMinimumMs(levels);
 		}
+		if (jogo == Experiencia.DESVIA) {
+			// Desvia soma 16 pts/s de distância, 60 por estrela (uma a cada 1,7 s ou mais) e 25 por
+			// rasante (meteoro a cada 0,42 s no mínimo): o teto teórico fica abaixo de 140 pts/s.
+			long cap = 500L + (effectiveMs * 180L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
 				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
