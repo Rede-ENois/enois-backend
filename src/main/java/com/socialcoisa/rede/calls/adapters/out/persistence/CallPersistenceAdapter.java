@@ -89,6 +89,16 @@ class CallPersistenceAdapter implements CallRepository {
 		return earliest(calls.findOpenByTable(tableId, OPEN));
 	}
 
+	@Override
+	public Optional<CallSession> findOpenByMentoringSession(String sessionId) {
+		return earliest(calls.findOpenByMentoringSession(sessionId, OPEN));
+	}
+
+	@Override
+	public Optional<CallSession> findOpenByMentoringMentor(String mentorId) {
+		return earliest(calls.findOpenByMentoringMentor(mentorId, OPEN));
+	}
+
 	private static Optional<CallSession> earliest(List<CallSessionJpaEntity> open) {
 		return open.stream()
 			.min(java.util.Comparator.comparing(CallSessionJpaEntity::createdAt))
@@ -110,6 +120,15 @@ class CallPersistenceAdapter implements CallRepository {
 	public List<String> participantsWhoJoined(String callId) {
 		return participants.findByCallIdAndJoinedAtIsNotNullOrderByJoinedAtAsc(callId).stream()
 			.map(CallParticipantJpaEntity::userId)
+			.toList();
+	}
+
+	@Override
+	public List<CallParticipant> presentParticipants(String callId) {
+		return participants
+			.findByCallIdAndStateOrderByJoinedAtAscUserIdAsc(callId, CallParticipantState.JOINED)
+			.stream()
+			.map(CallParticipantJpaEntity::toDomain)
 			.toList();
 	}
 

@@ -51,6 +51,12 @@ public interface CallRepository {
 	/** Chamada "ao vivo" (aberta) da mesa do Éroleplay. */
 	Optional<CallSession> findOpenByTable(String tableId);
 
+	/** Sala nativa aberta de uma sessão de mentoria. */
+	Optional<CallSession> findOpenByMentoringSession(String sessionId);
+
+	/** Sala permanente aberta de um mentor (reutilizada entre as sessões dele). */
+	Optional<CallSession> findOpenByMentoringMentor(String mentorId);
+
 	/** Chamadas abertas em que a pessoa está dentro ou foi convidada — para retomar a tela. */
 	List<CallSession> findOpenByParticipant(String userId);
 
@@ -60,6 +66,13 @@ public interface CallRepository {
 
 	/** Quem já esteve na sala (entrou pelo menos uma vez), na ordem em que entrou. */
 	List<String> participantsWhoJoined(String callId);
+
+	/**
+	 * Quem está na sala agora (JOINED), na ordem determinística de entrada (joinedAt, depois userId).
+	 * É dessa ordem que sai o host lógico: quando o primeiro sai, o próximo vira host sem
+	 * renegociar mídia.
+	 */
+	List<com.socialcoisa.rede.calls.domain.CallParticipant> presentParticipants(String callId);
 
 	/**
 	 * Quem recebeu esta chamada: as pessoas convidadas na criação mais quem entrou depois. A lista

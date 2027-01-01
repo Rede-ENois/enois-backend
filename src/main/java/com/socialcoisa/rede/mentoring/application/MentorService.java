@@ -110,7 +110,7 @@ public class MentorService {
 	@Transactional
 	public Mentor create(String userId, List<String> expertise, String price, String banner, String meetingUrl,
 			Long sparksPrice) {
-		return create(userId, expertise, price, banner, meetingUrl, sparksPrice, RoomMode.EPAPO_SESSION, null);
+		return create(userId, expertise, price, banner, meetingUrl, sparksPrice, RoomMode.ENOIS_SESSION, null);
 	}
 
 	@Transactional
@@ -164,16 +164,16 @@ public class MentorService {
 			// A tela nao mandou modo nem link: o mentor continua com a sala que ja tinha.
 			mode = mentor.roomMode();
 		} else if (candidateUrl == null) {
-			// O mentor mandou o link vazio: a sala externa sai do perfil e a sessão volta ao Epapo.
-			mode = RoomMode.EPAPO_SESSION;
+			// O mentor mandou o link vazio: a sala externa sai do perfil e a sessão volta à sala nativa.
+			mode = RoomMode.ENOIS_SESSION;
 		} else {
 			mode = validatedRoomMode(mentor.roomMode(), candidateUrl);
 		}
-		// Link externo so vale para sala propria: ao voltar para o Epapo, o antigo (Meet, Zoom)
+		// Link externo so vale para sala propria: ao voltar para a sala nativa, o antigo (Meet, Zoom)
 		// some do perfil em vez de ficar anunciado como se ainda fosse a sala da sessao.
 		String cleanUrl = mode == RoomMode.CUSTOM ? candidateUrl : null;
 		// Sala permanente: mantém a que existe; nome novo só quando o mentor pediu um agora.
-		String room = roomMode == null || roomMode != RoomMode.EPAPO_PERMANENT
+		String room = roomMode == null || roomMode != RoomMode.ENOIS_PERMANENT
 			? mentor.roomSlug()
 			: validatedRoomSlug(roomSlug == null ? mentor.roomSlug() : roomSlug);
 		Mentor updated = mentor.update(expertise, price, banner, cleanUrl, validarPrecoEmFaiscas(sparksPrice), mode,
@@ -183,13 +183,13 @@ public class MentorService {
 	}
 
 	/**
-	 * Modo de sala coerente com os dados: sala própria exige link; Epapo funciona sem nada. Sem
+	 * Modo de sala coerente com os dados: sala própria exige link; sala nativa funciona sem nada. Sem
 	 * modo informado, quem tem link configurado continua com sala própria (mesma regra do backfill
-	 * da migração) — e quem não tem, ganha a sala do Epapo por sessão.
+	 * da migração) — e quem não tem, ganha a sala nativa por sessão.
 	 */
 	private RoomMode validatedRoomMode(RoomMode requested, String meetingUrl) {
 		RoomMode mode = requested != null ? requested
-			: (meetingUrl != null && !meetingUrl.isBlank() ? RoomMode.CUSTOM : RoomMode.EPAPO_SESSION);
+			: (meetingUrl != null && !meetingUrl.isBlank() ? RoomMode.CUSTOM : RoomMode.ENOIS_SESSION);
 		if (mode == RoomMode.CUSTOM && (meetingUrl == null || meetingUrl.isBlank())) {
 			throw new ApiException(400, "MEETING_URL_REQUIRED",
 				"Para usar uma sala propria, informe o link da sala.");
@@ -623,14 +623,18 @@ public class MentorService {
 	}
 
 	/**
-	 * Link da sala de uma sessão. Sessão antiga (marcada antes deste recurso) não tem o link
-	 * gravado, então ele é derivado do perfil do mentor na leitura — sem gravar nada.
+	 * Link externo da sala de uma sessão, só quando ela é {@link RoomMode#CUSTOM}. Sessões nativas
+	 * não têm endereço externo: a entrada é a chamada P2P devolvida por {@code POST /calls/.../join}
+	 * ou por {@code /mentors/.../sessions/.../join}.
 	 */
 	public String roomUrlOf(MentorSession session, Mentor mentor) {
-		if (session.roomUrl() != null && !session.roomUrl().isBlank()) {
-			return session.roomUrl();
+		if (!rooms.isNative(session.roomMode())) {
+			if (session.roomUrl() != null && !session.roomUrl().isBlank()) {
+				return session.roomUrl();
+			}
+			return mentor == null ? null : rooms.sessionRoom(mentor, session.id());
 		}
-		return mentor == null ? null : rooms.sessionRoom(mentor, session.id());
+		return null;
 	}
 
 	/** Sessão vista por quem participa dela (mentor dono ou mentorado); qualquer outro recebe 403. */
@@ -652,42 +656,24 @@ public class MentorService {
 	}
 
 	/**
-	 * Sala que a próxima sessão vai usar, para o painel do mentor. Em
-	 * {@link RoomMode#EPAPO_SESSION} ainda não existe sala: ela nasce no agendamento.
+	 * Link externo da sala para o painel do mentor. Nas salas nativas não existe link externo: a
+	 * sala é uma chamada P2P aberta dentro do Énóis; só {@link RoomMode#CUSTOM} devolve endereço.
 	 */
 	public String mentorRoomUrl(Mentor mentor) {
-		if (mentor.roomMode() == RoomMode.EPAPO_PERMANENT) {
-			return rooms.roomUrlOrNull(rooms.permanentRoom(mentor));
-		}
-		if (mentor.roomMode() == RoomMode.CUSTOM) {
-			return mentor.meetingUrl();
-		}
-		return null;
+		return mentor.roomMode() == RoomMode.CUSTOM ? mentor.meetingUrl() : null;
 	}
 
 	/**
-	 * Nome da sala permanente do mentor, inclusive quando ele nunca escolheu um (a sala derivada do
-	 * id é a que ele usa). Nos outros modos não há nome fixo: a sala nasce por sessão.
+	 * Nome da sala permanente do mentor, inclusive quando ele nunca escolheu um (o nome derivado do
+	 * id é o que ele usa). Nos outros modos não há nome fixo: a sala nasce por sessão.
 	 */
 	public String mentorRoomSlug(Mentor mentor) {
-		return mentor.roomMode() == RoomMode.EPAPO_PERMANENT ? rooms.permanentRoom(mentor) : null;
+		return mentor.roomMode() == RoomMode.ENOIS_PERMANENT ? rooms.permanentRoom(mentor) : null;
 	}
 
-	/**
-	 * Sala de quem participa da sessão: a do Epapo (endereço montado) ou o link próprio do mentor.
-	 * Sessão antiga com o link de uma instância pública gravado é traduzida para a sala do Epapo de
-	 * mesmo nome — o link antigo não é mais a sala da sessão.
-	 */
-	public RoomView roomOf(String sessionId, String userId) {
-		return viewOf(sessionForParticipant(sessionId, userId));
-	}
-
-	/**
-	 * Endereço que a tela abre para a sessão: a sala do Epapo montada a partir do nome gravado, ou o
-	 * link próprio do mentor. É o que as listas de sessão devolvem.
-	 */
+	/** Link externo da sessão, quando o mentor escolheu sala própria; nulo nas salas nativas. */
 	public String roomUrlFor(MentorSession session) {
-		return roomOf(session);
+		return roomUrlFor(session, mentorOrNull(session.mentorId()));
 	}
 
 	/**
@@ -696,11 +682,7 @@ public class MentorService {
 	 * sessão. O resultado é idêntico ao de {@link #roomUrlFor(MentorSession)}.
 	 */
 	public String roomUrlFor(MentorSession session, Mentor mentor) {
-		String stored = roomUrlOf(session, mentor);
-		if (stored == null || !rooms.isEpapo(session.roomMode())) {
-			return stored;
-		}
-		return rooms.epapoRoom(stored).map(rooms::roomUrlOrNull).orElse(stored);
+		return roomUrlOf(session, mentor);
 	}
 
 	/** Mentores de várias sessões numa consulta só, indexados por id. */
@@ -715,32 +697,6 @@ public class MentorService {
 		Map<String, MentorSlot> byId = new HashMap<>();
 		repository.findSlotsByIds(slotIds).forEach(slot -> byId.put(slot.id(), slot));
 		return byId;
-	}
-
-	/**
-	 * Nome da sala no Epapo, ou o link próprio do mentor — o que o gateway confere. Sem servidor de
-	 * reunião configurado a lista de sessões não quebra: a sala fica sem endereço e só a entrada
-	 * responde 503.
-	 */
-	String roomOf(MentorSession session) {
-		Mentor mentor = mentorOrNull(session.mentorId());
-		String stored = roomUrlOf(session, mentor);
-		if (stored == null || !rooms.isEpapo(session.roomMode())) {
-			return stored;
-		}
-		return rooms.epapoRoom(stored).map(rooms::roomUrlOrNull).orElse(stored);
-	}
-
-	RoomView viewOf(MentorSession session) {
-		String stored = roomUrlOf(session, mentorOrNull(session.mentorId()));
-		boolean epapo = rooms.isEpapo(session.roomMode());
-		String url = roomOf(session);
-		String room = epapo && stored != null ? rooms.epapoRoom(stored).orElse(null) : null;
-		return new RoomView(url, room, epapo);
-	}
-
-	/** Onde a sala abre e, quando é do Epapo, qual nome o servidor de reunião autoriza. */
-	public record RoomView(String roomUrl, String room, boolean epapo) {
 	}
 
 	/**

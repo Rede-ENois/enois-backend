@@ -25,7 +25,7 @@ class GameTableJpaEntity {
 	@Column(name = "owner_id", nullable = false)
 	private String ownerId;
 
-	/** A sala de voz do Epapo vinculada; nulo quando a mesa ainda nao tem voz. */
+	/** A chamada de voz nativa vinculada; nulo quando a mesa ainda nao tem voz. */
 	@Column(name = "voice_room_id", length = 120)
 	private String voiceRoomId;
 

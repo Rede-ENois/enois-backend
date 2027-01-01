@@ -1095,8 +1095,8 @@ BLOG_NOT_FOUND`.
 | POST | `/api/mentors/{mentorId}/sessions/{sessionId}/complete` | Concluir sessão (libera o escrow) | Sim |
 | POST | `/api/mentors/{mentorId}/sessions/{sessionId}/cancel` | Cancelar sessão (devolve o escrow) | Sim |
 | GET | `/api/mentors/{mentorId}/room` | Sala configurada (só o dono) | Sim |
-| POST | `/api/mentors/{mentorId}/sessions/{sessionId}/join` | Entrada na sala da sessão (participantes) | Sim |
-| POST | `/api/mentoring/{sessionId}/gateway/entry/{userId}` | Autorização pedida pelo servidor de reunião | Segredo de servidor |
+| POST | `/api/mentors/{mentorId}/sessions/{sessionId}/join` | Entrada na sala da sessão (participantes): chamada P2P nativa ou link externo | Sim |
+| GET | `/api/mentors/{mentorId}/room` | Sala configurada do mentor (só o dono) | Sim |
 
 ### Sala da sessão
 
@@ -1104,25 +1104,25 @@ BLOG_NOT_FOUND`.
 
 | `roomMode` | Sala |
 |---|---|
-| `EPAPO_SESSION` (padrão) | Uma sala do Epapo por sessão, criada no agendamento; nada a configurar |
-| `EPAPO_PERMANENT` | Uma sala fixa do Epapo (`roomSlug` opcional; sem ele o nome vem do id) |
+| `ENOIS_SESSION` (padrão) | Chamada P2P nativa por sessão (`mentoring_session_id`), criada/reaproveitada no `join` da sessão |
+| `ENOIS_PERMANENT` | Chamada P2P nativa fixa do mentor (`mentoring_mentor_id`), reaproveitada nas sessões e na sala permanente |
 | `CUSTOM` | Sala própria (`meetingUrl`, https) — Meet, Zoom, o que o mentor já usa |
 
-Sem `roomMode`, o campo é deduzido: link presente mantém a sala própria (compatibilidade com quem já
-tinha uma configurada) e nenhum link cai na sala do Epapo por sessão. Ao voltar para um modo Epapo, o
-`meetingUrl` antigo sai do perfil (e mandar `meetingUrl` vazio também devolve a sessão ao Epapo).
+Valores antigos `EPAPO_SESSION`/`EPAPO_PERMANENT`/`JITSI_*` são lidos como `ENOIS_*`
+(`RoomMode.fromStored`) e a migração V428 atualiza o banco e limpa `room_url` das sessões nativas.
+Sem `roomMode`, o campo é deduzido: link presente mantém a sala própria (`CUSTOM`) e nenhum link cai
+em `ENOIS_SESSION`. Ao voltar para um modo nativo, o `meetingUrl` antigo sai do perfil (e mandar
+`meetingUrl` vazio também devolve a sessão ao modo nativo padrão).
 
 A sala é resolvida e gravada na sessão no agendamento (`roomUrl`/`roomMode` em `/mentors/sessions/mine`
-e nas inscrições recebidas), então trocar a sala do perfil não move uma sessão já marcada. A base é
-`rede.mentoring.room.base-url` (`REDE_MENTORING_ROOM_BASE_URL`); sem ela, vale a origem pública do
-Epapo (`rede.calls.epapo.url`). Sem nenhuma das duas a lista de sessões continua respondendo, só a
-entrada na sala responde 503.
+e nas inscrições recebidas); em modos nativos `roomUrl` é `null` porque a sala é uma chamada P2P
+controlada pelo backend, não um link externo. Trocar a sala do perfil não move uma sessão já marcada.
 
-`POST .../join` é a entrada da tela: confere que quem pede participa da sessão e devolve
-`{sessionId, roomUrl, jwt, tokenTtlSeconds}`. O `jwt` é emitido pelo gateway do Epapo depois de ele
-perguntar a esta aplicação (`POST /mentoring/{sessionId}/gateway/entry/{userId}`, com o segredo
-compartilhado) se aquela pessoa entra naquela sala; o segredo de assinatura nunca sai do servidor.
-Sala própria do mentor (`CUSTOM`) volta só com o link e `jwt` nulo — o link externo já é a entrada.
+`POST .../join` é a entrada da tela: confere que quem pede participa da sessão e que ela está
+`SCHEDULED` (cancelada → `409 SESSION_CANCELLED`, outra situação → `409 SESSION_COMPLETED`) e devolve
+`{sessionId, roomMode, roomUrl, call}`. Em `ENOIS_SESSION`/`ENOIS_PERMANENT`, `call` é o `JoinView`
+P2P descrito em "Chamadas de áudio e vídeo" (inclui `iceServers`, sinalização, roster e host lógico);
+em `CUSTOM`, `call` é `null` e `roomUrl` é o link externo do mentor.
 
 ---
 
@@ -1269,9 +1269,10 @@ mantém `replyToId` e traz `replyTo: null` quando não há citação disponível
 
 ## Chamadas de áudio e vídeo
 
-1:1 na conversa e **"Tamo junto"** no grupo. O painel é embutido no app (sem aba nova), e a
-entrada na sala é autorizada no servidor com token assinado — detalhes em
-[`CHAMADAS.md`](CHAMADAS.md).
+1:1 na conversa e **"Tamo junto"** no grupo, tópico, encontro, mesa e mentoria. O painel é embutido
+no app (sem aba nova) e a **mídia é P2P (WebRTC) entre os aparelhos**; o backend é só o plano de
+controle (estado, presença, host lógico, sinais SDP/ICE e credenciais STUN/TURN efêmeras) — detalhes
+em [`CHAMADAS.md`](CHAMADAS.md).
 
 | Método | Rota | Descrição | Autenticação |
 |---|---|---|---|
@@ -1282,17 +1283,23 @@ entrada na sala é autorizada no servidor com token assinado — detalhes em
 | GET | `/api/groups/{groupId}/calls/open` | Chamada aberta do grupo (só a sala geral, não as de tópico) | Sim |
 | GET | `/api/groups/{groupId}/topics/{topicId}/calls/open` | Chamada aberta do tópico | Sim |
 | GET | `/api/calls/open` | Chamadas abertas em que a pessoa está — para voltar de outra tela | Sim |
-| GET | `/api/calls/{callId}` | Estado da chamada | Sim |
+| GET | `/api/calls/{callId}` | Estado da chamada, incluindo `hostUserId` | Sim |
+| GET | `/api/calls/{callId}/roster` | Participantes presentes e host lógico: `{callId, hostUserId, participants:[{userId, displayName, host, initiator, joinedAt}]}` | Sim |
 | POST | `/api/calls/{callId}/answer` | Atender (só 1:1) | Sim |
 | POST | `/api/calls/{callId}/decline` | Recusar | Sim |
 | POST | `/api/calls/{callId}/cancel` | Quem iniciou desiste | Sim |
-| POST | `/api/calls/{callId}/join` | Autoriza e devolve `host`, `room`, `jwt` (emitido pelo gateway da Epapo) e `call` | Sim |
+| POST | `/api/calls/{callId}/join` | Autoriza e devolve `{callId, kind, modality, roomId, hostUserId, iceServers, signalPollIntervalMs, signalTtlSeconds, roster, call}` | Sim |
+| GET | `/api/calls/{callId}/signals?after=` | Sinais P2P ainda válidos destinados a quem pede: `[{id, fromUserId, kind, payload, createdAt}]` | Sim |
+| POST | `/api/calls/{callId}/signals` | Envia `{toUserId, kind:"OFFER"\|"ANSWER"\|"ICE", payload}` a outro participante presente (payload opaco, até 32 KiB) | Sim |
 | POST | `/api/calls/{callId}/presence` | Sinal de vida de quem está na sala: mantém a presença contada e a sala ao vivo | Sim |
 | POST | `/api/calls/{callId}/leave` | Sair (no grupo a chamada continua) | Sim |
 | POST | `/api/calls/{callId}/end` | Encerrar para todos | Sim |
 | POST | `/api/calls/{callId}/fail` | A tela perdeu a mídia: falha explícita em vez de sessão pendurada | Sim |
 | GET | `/api/calls/{callId}/reportable` | Quem entrou na sala e pode ser denunciado (`[{userId, displayName}]`, sem quem denuncia) | Sim |
 | POST | `/api/calls/{callId}/reports` | Denúncia da chamada: `{"reportedUserId","reason","description","mediaId"?}` | Sim |
+| POST | `/api/events/{eventId}/calls` | Abre (ou entra n)o "Tamo junto" do encontro | Sim |
+| POST | `/api/tables/{tableId}/voice` | Abre (ou entra n)a voz da mesa do Éroleplay | Sim |
+| GET | `/api/events/{eventId}/calls/open` | Chamada aberta do encontro | Sim |
 
 A denúncia de chamada só aceita quem **entrou** na sala (`NOT_IN_CALL`), recusa apontar a si mesmo
 (`INVALID_REPORTED_USER`) e a repetição (`409 ALREADY_REPORTED`). O `mediaId` é a captura do momento,
@@ -1301,19 +1308,19 @@ enviada antes com propósito `REPORT_CAPTURE`; ela não é publicada e só é se
 Estados: `RINGING` (1:1 tocando), `CONNECTING`, `ACTIVE`, `DECLINED`, `MISSED`, `CANCELLED`,
 `ENDED`, `FAILED`. Repetir `answer`/`decline`/`cancel`/`start` é idempotente; transições inválidas
 respondem `409` com `CALL_STATE_CONFLICT` (ou o código específico do estado, como `CALL_MISSED`).
-O stream `/api/conversations/stream` também emite `event: call` com
-`{"callId","state","conversationId"?,"groupId"?}`.
+Sinais exigem remetente e destinatário presentes na sala (`409 CALL_PARTICIPANT_NOT_IN_ROOM`, sala
+fechada `409 CALL_NOT_OPEN`); payload acima de 32 KiB responde `413 SIGNAL_TOO_LARGE` e o envio
+respeita `CALL_SIGNAL` (600/min por padrão). Sinais expiram em `signalTtlSeconds` (180 s por padrão).
 
-Duas rotas internas, para o gateway da Epapo (não são para o app):
+O stream `/api/conversations/stream` emite `event: call` com
+`{"callId","state","conversationId"?,"groupId"?,"topicId"?,"eventId"?,"tableId"?,"mentoringSessionId"?,"mentoringMentorId"?,"hostUserId"}` e `event: call-signal`, só para o destinatário, com
+`{"callId","signalId","fromUserId","kind"}` (sem o payload). O cliente busca o estado real e os
+sinais nas rotas autorizadas.
 
-| Método | Rota | Descrição | Autenticação |
-|---|---|---|---|
-| GET | `/api/calls/rooms/{room}` | A qual chamada e a que estado a sala pertence | `X-Enois-Authorize` |
-| POST | `/api/calls/{callId}/gateway/entry/{userId}` | Autoriza (e registra) a entrada de uma pessoa na chamada | `X-Enois-Authorize` |
-
-Sem `REDE_CALLS_EPAPO_URL`, ou sem o gateway configurado (`REDE_CALLS_EPAPO_GATEWAY_URL` +
-`REDE_CALLS_EPAPO_INTERNAL_TOKEN`), a API responde `503 CALLS_NOT_CONFIGURED` — nunca abre sala sem
-controle de acesso.
+`iceServers` traz o STUN configurado e, quando houver TURN (`REDE_CALLS_P2P_TURN_URLS` +
+`REDE_CALLS_P2P_TURN_SHARED_SECRET`), um servidor TURN com credencial HMAC-SHA1 efêmera
+(`username=<expiração>:<userId>`). O segredo compartilhado nunca sai do backend. Não há mais rotas
+`/gateway/*`, JWT da Epapo nem erro `503 CALLS_NOT_CONFIGURED`.
 
 ---
 

@@ -44,6 +44,12 @@ class CallSessionJpaEntity {
 	@Column(name = "table_id")
 	private String tableId;
 
+	@Column(name = "mentoring_session_id")
+	private String mentoringSessionId;
+
+	@Column(name = "mentoring_mentor_id")
+	private String mentoringMentorId;
+
 	@Column(name = "initiator_id", nullable = false)
 	private String initiatorId;
 
@@ -96,6 +102,8 @@ class CallSessionJpaEntity {
 		this.topicId = call.topicId();
 		this.eventId = call.eventId();
 		this.tableId = call.tableId();
+		this.mentoringSessionId = call.mentoringSessionId();
+		this.mentoringMentorId = call.mentoringMentorId();
 		this.initiatorId = call.initiatorId();
 		this.roomId = call.roomId();
 		this.displayName = call.displayName();
@@ -110,9 +118,9 @@ class CallSessionJpaEntity {
 	}
 
 	CallSession toDomain() {
-		return new CallSession(id, kind, modality, conversationId, groupId, topicId, eventId, tableId, initiatorId,
-			roomId, displayName, state, createdAt, answeredAt, endedAt, endedBy, endReason, expiresAt,
-			lastActivityAt);
+		return new CallSession(id, kind, modality, conversationId, groupId, topicId, eventId, tableId,
+			mentoringSessionId, mentoringMentorId, initiatorId, roomId, displayName, state, createdAt, answeredAt,
+			endedAt, endedBy, endReason, expiresAt, lastActivityAt);
 	}
 
 	String id() {
@@ -137,6 +145,14 @@ class CallSessionJpaEntity {
 
 	String tableId() {
 		return tableId;
+	}
+
+	String mentoringSessionId() {
+		return mentoringSessionId;
+	}
+
+	String mentoringMentorId() {
+		return mentoringMentorId;
 	}
 
 	CallState state() {

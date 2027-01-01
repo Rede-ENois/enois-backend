@@ -15,7 +15,7 @@ Baseline medido em 2026-12-01, sobre `qa`.
 | `Api-gateway` | 47 KB | Go | baixa | o melhor tamanho/risco da casa |
 | `enois-distributed` | 1,4 MB | Java + Python | média | ativo, escopo fechado |
 | `enois-backend-kof`, `enois-kof-api`, `enois-kof-desktop` | 3 MB / 11 KB / 1 MB | Java/HTML/JS | alta, isolada | escopo fechado, ritmo lento (decisão: manter) |
-| `epapo` | 363 MB | TS/Java/Lua | alta, isolada | fork do Jitsi, fora do fluxo do produto |
+| `epapo` | 363 MB | TS/Java/Lua | — | **aposentado** (fork do Jitsi substituído por chamadas P2P nativas) |
 | `enois-infra`, `enois-security`, `enois-suporte` | KB | docs | baixa | conhecimento |
 
 Confiabilidade medida (últimos 7 dias antes da baseline): backend 95 sucessos / 4 falhas; front 81

@@ -903,36 +903,35 @@ A ocorrência nova herda cidade/UF da anterior (o encontro segue no mesmo lugar 
 | `list(String expertise, int limit)` | Lista mentores, filtro por expertise |
 | `getById(String mentorId)` | Busca mentor por ID |
 | `getSlots(String mentorId)` | Lista horários do mentor |
-| `roomUrlFor(MentorSession)` | Sala da sessão como link da Epapo (só leitura; sem host configurado o link sai nulo, não derruba a lista) |
-| `mentorRoomSlug(Mentor)` | Slug da sala fixa, para o painel do mentor |
+| `roomUrlFor(MentorSession)` | Link externo da sessão só em `CUSTOM`; nos modos nativos devolve nulo (a sala é uma chamada P2P) |
+| `mentorRoomSlug(Mentor)` | Slug da sala fixa (`ENOIS_PERMANENT`), para o painel do mentor |
 
-### Salas da mentoria (Epapo)
+### Salas da mentoria (nativas)
 
-A sala é da Epapo, a mesma videoconferência das chamadas ([`CHAMADAS.md`](CHAMADAS.md)). O nome é
-derivado do id no servidor (`rede-mentoria-…` por sessão, `rede-mentor-…` na sala fixa), gravado na
-sessão quando ela é agendada e servido só a quem participa. Entrar é `POST /mentors/{id}/sessions/{sessionId}/join`:
-o backend confere o vínculo de mentor ou mentorado e devolve o link e um token emitido pelo gateway
-da Epapo. O gateway só assina depois de `POST /mentoring/{sessionId}/gateway/entry/{userId}`
-autorizar o mesmo participante com o segredo compartilhado — o segredo de assinatura nunca chega ao
-navegador. Gravação, transmissão e transcrição ficam desligadas no token.
+A sala é uma chamada P2P nativa, a mesma das chamadas ([`CHAMADAS.md`](CHAMADAS.md)). Em
+`ENOIS_SESSION` (padrão) cada sessão tem a sua chamada (`mentoring_session_id`), criada ou
+reaproveitada no `join`; em `ENOIS_PERMANENT` o mentor tem uma chamada fixa (`mentoring_mentor_id`)
+reaproveitada nas sessões; em `CUSTOM` vale o link externo (`meetingUrl`, https), que abre em outra
+aba e não cria chamada nativa. Entrar é `POST /mentors/{id}/sessions/{sessionId}/join`: o backend
+confere o vínculo de mentor ou mentorado, exige a sessão `SCHEDULED` (cancelada/concluída → `409
+SESSION_CANCELLED`/`SESSION_COMPLETED`) e devolve `{sessionId, roomMode, roomUrl, call}`, com
+`call` sendo o `JoinView` P2P (ICE, sinalização, roster, host lógico). Não há JWT nem gateway
+externo; a autorização e a sinalização passam pelo próprio Énóis.
 
 | Classe | Papel |
 |---|---|
-| `MentoringRooms` | Deriva as salas dos ids e monta o link (host de `REDE_MENTORING_ROOM_BASE_URL`, caindo no host das chamadas) |
-| `MentoringRoomAuthorization` | Quem entra em qual sala (participante da sessão) e o que o gateway confirma |
-| `MentoringTokenGateway` / `EpapoMentoringTokenGateway` | Porta e cliente do gateway da Epapo (`POST /auth/token`); não assina JWT |
-| `MentoringGatewayController` | Rota interna do gateway (`/mentoring/{id}/gateway/entry/{userId}`) |
-| `RoomMode` | `EPAPO_SESSION` (padrão), `EPAPO_PERMANENT` (sala fixa do mentor) ou `CUSTOM` (link externo do mentor, que abre em outra aba e não recebe token) |
+| `MentoringRooms` | Resolve o link externo só em `CUSTOM` e os slugs das salas nativas (`rede-mentoria-…`, `rede-mentor-…`) |
+| `MentoringCallLookup` / `MentoringCallLookupAdapter` | Sessão/mentor e audiência da sala de mentoria (participante, sessão aberta/permanente) |
+| `RoomMode` | `ENOIS_SESSION` (padrão), `ENOIS_PERMANENT` (chamada fixa do mentor) ou `CUSTOM` (link externo); valores antigos `EPAPO_*`/`JITSI_*` são lidos como `ENOIS_*` (`RoomMode.fromStored`) |
 
-Links antigos do `meet.jit.si` e valores antigos de modo gravados no banco continuam sendo lidos e
-traduzidos (V242 renomeou `jitsi_room` para `room_slug`). O "entrar por telefone" (dial-in) saiu:
-era recurso do Jitsi público e não existe na Epapo.
+A migração V428 normaliza valores antigos (`EPAPO_*`/`JITSI_*` → `ENOIS_*`) e limpa `room_url` das
+sessões nativas. O "entrar por telefone" (dial-in) não existe mais.
 
 ### Domain Objects
 
 | Classe | Descrição |
 |---|---|
-| `Mentor` | Entidade: user, expertise, rating, sessionsCount, price, meetingUrl (sala externa https opcional), roomMode + roomSlug (sala fixa da Epapo), sparksPrice (milésimos de faísca por sessão; null = não aceita faíscas) |
+| `Mentor` | Entidade: user, expertise, rating, sessionsCount, price, meetingUrl (sala externa https opcional só em `CUSTOM`), roomMode + roomSlug (sala fixa nativa em `ENOIS_PERMANENT`), sparksPrice (milésimos de faísca por sessão; null = não aceita faíscas) |
 | `MentorSlot` | Entidade: mentor, startsAt, endsAt, available |
 | `MentorSession` | Entidade: mentor, mentee, slot, message, status, priceSparks (valor retido no escrow), settledAt (quando o valor foi pago/devolvido; null = ainda no escrow), roomMode + roomSlug congelados no agendamento |
 | `MentorAvailability` | Regra semanal: mentorId, dayOfWeek (1=segunda..7=domingo), timeOfDay ("HH:mm") |
@@ -959,7 +958,7 @@ era recurso do Jitsi público e não existe na Epapo.
 | `completeSession(...)` | POST /api/mentors/{mentorId}/sessions/{sessionId}/complete — só o dono; libera o escrow para o mentor menos os 10% da plataforma |
 | `cancelSession(...)` | POST /api/mentors/{mentorId}/sessions/{sessionId}/cancel — reembolso integral; o mentorado cancela até o horário começar, o mentor até a conclusão; horário futuro volta para a agenda |
 | `room(...)` | GET /api/mentors/{mentorId}/room — modo da sala, link e slug para o painel do mentor |
-| `join(...)` | POST /api/mentors/{mentorId}/sessions/{sessionId}/join — só participante: devolve `roomUrl` + `jwt` (Epapo) ou o link externo sem token (`CUSTOM`); `503` se a Epapo não estiver configurada |
+| `join(...)` | POST /api/mentors/{mentorId}/sessions/{sessionId}/join — só participante: devolve `{sessionId, roomMode, roomUrl, call}` (chamada P2P nativa) ou `roomUrl` externo e `call: null` em `CUSTOM`; sessão cancelada/concluída → `409` |
 
 ---
 
@@ -1889,23 +1888,26 @@ quem pode começar (participante da conversa, membro do grupo), quem pode entrar
 vínculo a cada pedido e no `POST /calls/{id}/join`), em que estado a chamada está e quando vence.
 Quem abre a sala já entra nela, e a sala de grupo que fica sem ninguém por mais de um minuto é
 encerrada pelo servidor.
-O nome da sala é um UUID gerado no servidor. A entrada usa um JWT HS256 emitido pelo *auth gateway*
-da Epapo (o Jitsi próprio da rede, com `AUTH_TYPE=jwt`), e esse gateway **só assina depois** de o
-Énóis autorizar quem entra em qual chamada. Gravação, transmissão, chamada externa e transcrição vão
-desligadas no próprio token.
+O nome da sala é um UUID gerado no servidor e **a mídia é P2P (WebRTC) entre os aparelhos**: o
+backend é só o plano de controle (estado, presença, roster/host lógico, sinais SDP/ICE e
+credenciais STUN/TURN efêmeras). O host lógico é o primeiro participante presente por
+`(joinedAt, userId)`; se ele cair, o próximo assume sem renegociar a mídia de todos. Acima de uma
+malha pequena, o app usa um anel determinístico com encaminhamento distribuído entre os
+participantes. Nada de Epapo/Jitsi, gateway ou JWT externo.
 
 | Classe | Papel |
 |---|---|
-| `CallService` | Começar, atender, recusar, cancelar, entrar, sair, encerrar, falhar, expirar |
+| `CallService` | Começar, atender, recusar, cancelar, entrar, sair, encerrar, falhar, expirar; `joinMentoring`; host lógico e roster |
 | `CallSession` / `CallState` | Agregado e máquina de estados fechada |
-| `CallAudience` | Autorização pelo vínculo (conversa/grupo) |
-| `CallRoomAuthorization` | Porta do gateway: chamada pela sala e autorização de entrada |
-| `EpapoMeetingTokenIssuer` | Cliente do gateway da Epapo (`POST /auth/token`); não assina JWT |
-| `CallGatewayController` | Rotas internas do gateway (`/calls/rooms/{room}`, `/calls/{id}/gateway/entry/{userId}`) |
-| `CallExpiryWorker` | 1:1 sem resposta (40s → `MISSED`), sala de grupo vazia (1 min → `ENDED`), abandono (30 min) |
-| `CallPersistenceAdapter` | Transições condicionais em `call_sessions`/`call_participants` (V240, `topic_id` na V250) |
+| `CallAudience` | Autorização pelo vínculo (conversa/grupo/evento/mesa/mentoria) |
+| `CallMediaSettings` | STUN/TURN, credencial HMAC-SHA1 efêmera, prazos e limites da sinalização |
+| `CallSignalService` / `CallSignalController` | Caixa de entrada e envio de sinais P2P; TTL, limite de 32 KiB e rate limit `CALL_SIGNAL` |
+| `CallSignalRepository` / `CallSignalPersistenceAdapter` | Tabela `call_signals` (V428), leitura por destinatário (`after`) e purge |
+| `CallExpiryWorker` | 1:1 sem resposta (40s → `MISSED`), sala de grupo vazia (1 min → `ENDED`), abandono (30 min), purge de sinais |
+| `CallPersistenceAdapter` | Transições condicionais em `call_sessions`/`call_participants` (V240, `topic_id` na V250, mentoria na V428) |
+| `MentoringCallLookup` / `MentoringCallLookupAdapter` | Sessão/mentor e audiência da sala de mentoria |
 | `TopicLookup` / `GroupTopicLookup` | Confere que o tópico é daquele grupo antes de abrir a sala |
-| `CallController` | Rotas `/calls/**`, `/{conversation,group}/{id}/calls` e `/groups/{id}/topics/{topicId}/calls` |
+| `CallController` | Rotas `/calls/**` (inclui `roster` e sinais), início por vínculo e `/events/{id}/calls` |
 | `CallReportService` / `CallReportController` | Denúncia da sala: quem entrou pode ser apontado; contexto em `call_reports` (V241) |
 
 Denúncia de chamada entra na moderação como alvo `CALL`, com a captura do momento (propósito

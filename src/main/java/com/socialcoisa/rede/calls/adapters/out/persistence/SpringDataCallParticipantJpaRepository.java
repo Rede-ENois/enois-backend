@@ -20,6 +20,13 @@ interface SpringDataCallParticipantJpaRepository extends JpaRepository<CallParti
 
 	List<CallParticipantJpaEntity> findByCallIdAndJoinedAtIsNotNullOrderByJoinedAtAsc(String callId);
 
+	/**
+	 * Presentes na sala em ordem determinística (entrada mais antiga primeiro; empate pelo userId).
+	 * O primeiro é o host lógico da chamada; quando ele sai, o próximo assume sem negociação.
+	 */
+	List<CallParticipantJpaEntity> findByCallIdAndStateOrderByJoinedAtAscUserIdAsc(String callId,
+			CallParticipantState state);
+
 	long countByCallIdAndState(String callId, CallParticipantState state);
 
 	long countByCallIdAndStateAndUserIdNot(String callId, CallParticipantState state, String excludedUserId);

@@ -25,11 +25,13 @@ public class CallExpiryWorker {
 
 	private final CallRepository calls;
 	private final CallService service;
+	private final CallSignalService signals;
 	private final Clock clock;
 
-	CallExpiryWorker(CallRepository calls, CallService service, Clock clock) {
+	CallExpiryWorker(CallRepository calls, CallService service, CallSignalService signals, Clock clock) {
 		this.calls = calls;
 		this.service = service;
+		this.signals = signals;
 		this.clock = clock;
 	}
 
@@ -41,11 +43,13 @@ public class CallExpiryWorker {
 		if (closed > 0) {
 			LOG.info("Chamadas expiradas fechadas: {}", closed);
 		}
+		signals.purgeExpired();
 	}
 
 	/** O mesmo caminho do agendador, chamável sob demanda (testes e suporte). */
 	public int sweepOnce() {
 		Instant now = clock.instant();
+		signals.purgeExpired();
 		return service.expire(calls.findExpired(now, BATCH), now);
 	}
 }

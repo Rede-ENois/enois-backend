@@ -28,7 +28,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * A voz da mesa pelo contrato existente do Épapo.
+ * A voz da mesa pela chamada P2P nativa do Énóis.
  *
  * <p>O que este teste tranca: abrir a voz da mesa cria uma chamada com vínculo {@code tableId} e
  * quem abriu já está dentro; quem participa da campanha entra pelo join de sempre; quem não
@@ -36,34 +36,9 @@ import tools.jackson.databind.ObjectMapper;
  * mesma); a sala de uma mesa não vaza para a outra; e o aviso "a mesa está ao vivo" chega só aos
  * participantes — sem tocar ninguém.</p>
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://chamadas.example.test",
-		"spring.task.scheduling.enabled=false"
-})
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
 @AutoConfigureMockMvc
 class TableVoiceFlowTests {
-
-	private static final int GATEWAY_PORT = freePort();
-
-	static final FakeEpapoGateway GATEWAY = startGateway(GATEWAY_PORT);
-
-	static final String BRIDGE = UUID.randomUUID() + "" + UUID.randomUUID();
-
-	static {
-		System.setProperty("call.table.bridge", BRIDGE);
-	}
-
-	@DynamicPropertySource
-	static void gateway(DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> GATEWAY.url());
-		registry.add("rede.calls.epapo.internal-token", () -> "epapo-" + BRIDGE);
-		registry.add("rede.calls.gateway.authorize-token", () -> "${call.table.bridge}");
-	}
-
-	@AfterAll
-	static void shutGateway() {
-		GATEWAY.stop();
-	}
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -166,8 +141,9 @@ class TableVoiceFlowTests {
 				.header("X-Session-Token", master.token()))
 			.andExpect(status().isOk())
 			.andReturn();
-		assertThat(objectMapper.readTree(join.getResponse().getContentAsString()).get("jwt").asText())
-			.startsWith("epapo-token-");
+		JsonNode joinBody = objectMapper.readTree(join.getResponse().getContentAsString());
+		assertThat(joinBody.get("roomId").asText()).hasSize(32);
+		assertThat(joinBody.get("hostUserId").asText()).isNotBlank();
 	}
 
 	@Test
@@ -220,7 +196,8 @@ class TableVoiceFlowTests {
 
 		// Quem participa entra pelo join de sempre e a contagem sobe.
 		JsonNode entrou = joinCall(player, callId);
-		assertThat(entrou.get("jwt").asText()).startsWith("epapo-token-");
+		assertThat(entrou.get("roomId").asText()).hasSize(32);
+		assertThat(entrou.at("/call/participantCount").asInt()).isEqualTo(2);
 
 		// Quem não participa não vê a sala ao vivo nem entra nela.
 		mockMvc.perform(get("/roleplay/campaigns/" + campaignId + "/tables/" + tableId + "/voice/open")
@@ -265,23 +242,5 @@ class TableVoiceFlowTests {
 		assertThat(notifications(estranho)).noneMatch(item -> "CALL_TABLE_LIVE".equals(item.get("kind").asText()));
 		assertThat(notifications(master))
 			.noneMatch(item -> "CALL_INCOMING".equals(item.get("kind").asText()));
-	}
-
-	private static int freePort() {
-		try (ServerSocket socket = new ServerSocket(0)) {
-			return socket.getLocalPort();
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("sem porta livre para o gateway falso", failure);
-		}
-	}
-
-	private static FakeEpapoGateway startGateway(int port) {
-		try {
-			return new FakeEpapoGateway(port);
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("gateway falso nao subiu", failure);
-		}
 	}
 }
