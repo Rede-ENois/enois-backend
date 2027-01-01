@@ -22,9 +22,11 @@ import com.socialcoisa.rede.calls.domain.CallSession;
 import com.socialcoisa.rede.calls.domain.CallState;
 import com.socialcoisa.rede.groups.domain.GroupTopic;
 import com.socialcoisa.rede.groups.domain.GroupTopicStatus;
+import com.socialcoisa.rede.messaging.application.ConversationReachPolicy;
 import com.socialcoisa.rede.notifications.application.NotificationService;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.shared.age.AgeGate;
+import com.socialcoisa.rede.shared.sanctions.SanctionGate;
 import com.socialcoisa.rede.shared.security.UserRateLimiter;
 import com.socialcoisa.rede.shared.web.ApiException;
 
@@ -65,29 +67,34 @@ public class CallService {
 	private final EventLookup eventLookup;
 	private final com.socialcoisa.rede.calls.application.port.out.TableCallLookup tables;
 	private final MentoringCallLookup mentoring;
+	private final ConversationReachPolicy reach;
 	private final CallMediaSettings media;
 	private final NotificationService notifications;
 	private final UserProfileRepository profiles;
 	private final UserRateLimiter rateLimiter;
 	private final AgeGate ageGate;
+	private final SanctionGate sanctionGate;
 	private final ApplicationEventPublisher events;
 	private final Clock clock;
 
 	public CallService(CallRepository calls, CallAudience audience, TopicLookup topics, EventLookup eventLookup,
 			com.socialcoisa.rede.calls.application.port.out.TableCallLookup tables, MentoringCallLookup mentoring,
-			CallMediaSettings media, NotificationService notifications, UserProfileRepository profiles,
-			UserRateLimiter rateLimiter, AgeGate ageGate, ApplicationEventPublisher events, Clock clock) {
+			ConversationReachPolicy reach, CallMediaSettings media, NotificationService notifications,
+			UserProfileRepository profiles, UserRateLimiter rateLimiter, AgeGate ageGate, SanctionGate sanctionGate,
+			ApplicationEventPublisher events, Clock clock) {
 		this.calls = calls;
 		this.audience = audience;
 		this.topics = topics;
 		this.eventLookup = eventLookup;
 		this.tables = tables;
 		this.mentoring = mentoring;
+		this.reach = reach;
 		this.media = media;
 		this.notifications = notifications;
 		this.profiles = profiles;
 		this.rateLimiter = rateLimiter;
 		this.ageGate = ageGate;
+		this.sanctionGate = sanctionGate;
 		this.events = events;
 		this.clock = clock;
 	}
@@ -97,6 +104,7 @@ public class CallService {
 	@Transactional
 	public CallView startDirect(String conversationId, String actorId, CallKind kind) {
 		ageGate.requireCanWrite(actorId);
+		sanctionGate.requireNotRestricted(actorId);
 		if (!audience.isParticipant(conversationId, actorId)) {
 			throw new ApiException(403, "NOT_PARTICIPANT", "Voce nao participa desta conversa.");
 		}
@@ -105,6 +113,7 @@ public class CallService {
 			throw new ApiException(409, "NOT_A_DIRECT_CONVERSATION",
 				"Esta conversa tem mais de duas pessoas: use a chamada do grupo.");
 		}
+		requireDirectReach(conversationId, actorId);
 		rateLimiter.require(actorId, UserRateLimiter.START_CALL);
 		Instant now = clock.instant();
 		// A chamada existente do vínculo é devolvida em vez de criar outra: repetir o pedido (dois
@@ -140,6 +149,7 @@ public class CallService {
 	@Transactional
 	public CallView startGroup(String groupId, String topicId, String actorId, CallKind kind) {
 		ageGate.requireCanWrite(actorId);
+		sanctionGate.requireNotRestricted(actorId);
 		if (audience.roleIn(groupId, actorId) == null) {
 			throw new ApiException(403, "NOT_GROUP_MEMBER", "Voce nao e membro deste grupo.");
 		}
@@ -178,6 +188,7 @@ public class CallService {
 	@Transactional
 	public CallView startEvent(String eventId, String actorId, CallKind kind) {
 		ageGate.requireCanWrite(actorId);
+		sanctionGate.requireNotRestricted(actorId);
 		// A sala e escolha do evento: sem a caixinha ligada, nao ha "Tamo junto" para abrir.
 		eventLookup.requireTamoJunto(eventId);
 		rateLimiter.require(actorId, UserRateLimiter.START_CALL);
@@ -205,6 +216,8 @@ public class CallService {
 	@Transactional
 	public CallView startTable(String tableId, String actorId, CallKind kind) {
 		ageGate.requireCanWrite(actorId);
+		sanctionGate.requireNotRestricted(actorId);
+		tables.requireMemberOfCampaign(tableId, actorId);
 		List<String> members = tables.campaignMembersOf(tableId);
 		rateLimiter.require(actorId, UserRateLimiter.START_CALL);
 		Instant now = clock.instant();
@@ -243,10 +256,15 @@ public class CallService {
 	@Transactional
 	public CallView answer(String callId, String actorId) {
 		ageGate.requireCanWrite(actorId);
+		sanctionGate.requireNotRestricted(actorId);
 		CallSession call = requireCall(callId, actorId);
 		if (call.modality() != CallModality.DIRECT) {
 			throw new ApiException(409, "NOT_A_DIRECT_CALL", "Chamadas de grupo sao atendidas entrando na sala.");
 		}
+		if (call.initiatorId().equals(actorId)) {
+			throw new ApiException(403, "NOT_CALL_RECEIVER", "So quem foi chamado pode atender.");
+		}
+		requireDirectReach(call, actorId);
 		if (call.state() == CallState.DECLINED) {
 			throw new ApiException(409, "CALL_DECLINED", "A chamada ja foi recusada.");
 		}
@@ -363,6 +381,8 @@ public class CallService {
 			if (session.roomUrl() == null || session.roomUrl().isBlank()) {
 				throw new ApiException(404, "MENTOR_ROOM_NOT_FOUND", "Sala da sessao nao encontrada.");
 			}
+			ageGate.requireCanWrite(actorId);
+			sanctionGate.requireNotRestricted(actorId);
 			return new MentoringJoinView(session.id(), session.roomMode(), session.roomUrl(), null);
 		}
 		if (!session.nativeRoom()) {
@@ -396,7 +416,9 @@ public class CallService {
 			// ECA Digital: entrar em chamada (1:1, grupo ou sala aberta) é escrita. Menor sem a
 			// autorização do responsável não entra; a recusa é registrada como qualquer outra.
 			ageGate.requireCanWrite(actorId);
+			sanctionGate.requireNotRestricted(actorId);
 			audience.requireCanJoin(call, actorId);
+			requireDirectReach(call, actorId);
 		}
 		catch (ApiException denied) {
 			calls.logEntry(call.id(), actorId, false, denied.code());
@@ -450,7 +472,10 @@ public class CallService {
 			endOpenCall(call, actorId, "LEFT");
 			return view(call, actorId, null);
 		}
-		calls.leave(callId, actorId, now);
+		if (!calls.leave(callId, actorId, now)) {
+			// Quem não estava na sala não muda nada (nem estende o prazo de uma sala vazia).
+			return view(call, actorId, null);
+		}
 		if (calls.countPresentExcluding(callId, null) == 0) {
 			// Sala vazia não fecha na hora: o prazo vira a tolerância e quem caiu ou recarregou volta.
 			holdEmpty(call, now);
@@ -466,6 +491,13 @@ public class CallService {
 			// Encerrar de novo (outra aba, retry) devolve o mesmo resultado sem erro na tela.
 			calls.leave(callId, actorId, clock.instant());
 			return view(call, actorId, null);
+		}
+		// Encerrar para todos exige estar na sala; no 1:1 o iniciador pode desistir antes de entrar.
+		boolean inRoom = calls.participantState(callId, actorId) == CallParticipantState.JOINED;
+		boolean initiatorDirect = call.modality() == CallModality.DIRECT && call.initiatorId().equals(actorId);
+		if (!inRoom && !initiatorDirect) {
+			throw new ApiException(403, "CALL_PARTICIPANT_NOT_IN_ROOM",
+				"Entre na chamada para encerrar para todos.");
 		}
 		endOpenCall(call, actorId, "ENDED");
 		return view(call, actorId, null);
@@ -485,7 +517,9 @@ public class CallService {
 			return view(call, actorId, null);
 		}
 		if (call.modality() == CallModality.GROUP) {
-			calls.leave(callId, actorId, now);
+			if (!calls.leave(callId, actorId, now)) {
+				return view(call, actorId, null);
+			}
 			if (calls.countPresentExcluding(callId, null) > 0) {
 				publish(call, audienceOf(call));
 				return view(call, actorId, null);
@@ -618,6 +652,24 @@ public class CallService {
 	private void holdEmpty(CallSession call, Instant now) {
 		call.drained(now);
 		calls.extend(call, call.state());
+	}
+
+	/** Bloqueio, conta banida e proteção de menor valem também para entrar ou abrir chamada 1:1. */
+	private void requireDirectReach(String conversationId, String actorId) {
+		if (conversationId == null) {
+			return;
+		}
+		for (String other : audience.participantsOf(conversationId)) {
+			if (!other.equals(actorId)) {
+				reach.requireMayOpenPair("DIRECT", actorId, other);
+			}
+		}
+	}
+
+	private void requireDirectReach(CallSession call, String actorId) {
+		if (call.modality() == CallModality.DIRECT) {
+			requireDirectReach(call.conversationId(), actorId);
+		}
 	}
 
 	private void requireOpenTopic(String groupId, String topicId) {

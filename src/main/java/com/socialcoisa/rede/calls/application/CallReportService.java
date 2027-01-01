@@ -78,6 +78,9 @@ public class CallReportService {
 	public List<ParticipantView> reportable(String callId, String actorId) {
 		CallSession call = requireCall(callId, actorId);
 		List<String> joined = calls.participantsWhoJoined(call.id());
+		if (!joined.contains(actorId)) {
+			throw new ApiException(403, "NOT_IN_CALL", "Entre na chamada para denunciar quem esta nela.");
+		}
 		List<ParticipantView> result = new ArrayList<>();
 		for (String userId : joined) {
 			if (userId.equals(actorId)) {
@@ -100,6 +103,9 @@ public class CallReportService {
 			throw new ApiException(400, "INVALID_REPORTED_USER", "Escolha a pessoa da chamada que voce quer denunciar.");
 		}
 		List<String> joined = calls.participantsWhoJoined(call.id());
+		if (!joined.contains(actorId)) {
+			throw new ApiException(403, "NOT_IN_CALL", "Entre na chamada para denunciar quem esta nela.");
+		}
 		if (!joined.contains(reportedUserId)) {
 			// Não basta ser do vínculo: precisa ter entrado NAQUELA sala.
 			throw new ApiException(400, "NOT_IN_CALL", "Esta pessoa nao entrou nesta chamada.");

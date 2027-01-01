@@ -149,6 +149,9 @@ class CallFlowTests {
 		assertThat(join.at("/call/state").asText()).isEqualTo("ACTIVE");
 
 		// Quem ligou também entra na mesma sala; o primeiro presente segue como host lógico.
+		// Avança o relógio para o host não depender do desempate por id quando os dois entram no
+		// mesmo instante (o banco guarda a entrada em milissegundos).
+		((CallFlowTests.Clock) clock).advance(java.time.Duration.ofSeconds(1));
 		JsonNode joinA = body(mockMvc.perform(post("/calls/" + callId + "/join")
 				.header("X-Session-Token", a.token())).andReturn());
 		assertThat(joinA.get("roomId").asText()).isEqualTo(join.get("roomId").asText());

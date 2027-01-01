@@ -183,6 +183,7 @@ public class UserRateLimiter {
 			case SEND_MESSAGE -> messageWindowMs;
 			case SYNC_GITHUB -> githubSyncWindowMs;
 			case START_CALL -> callStartWindowMs;
+			case CALL_SIGNAL -> callSignalWindowMs;
 			case CREATE_FIGURINHA -> figurinhaWindowMs;
 			default -> 0L;
 		};
@@ -197,6 +198,7 @@ public class UserRateLimiter {
 			case SEND_MESSAGE -> messageLimit;
 			case SYNC_GITHUB -> githubSyncLimit;
 			case START_CALL -> callStartLimit;
+			case CALL_SIGNAL -> callSignalLimit;
 			case CREATE_FIGURINHA -> figurinhaLimit;
 			default -> 0;
 		};
