@@ -1,0 +1,34 @@
+services:
+  libretranslate:
+    image: libretranslate/libretranslate:v1.11.0
+    container_name: enois-libretranslate
+    restart: unless-stopped
+    environment:
+      LT_LOAD_ONLY: pt,en,es
+      LT_DISABLE_WEB_UI: "true"
+      # Um worker gunicorn: o host tem 8 GB e divide RAM com o Epapo; o cache do banco evita
+      # chamadas repetidas, entao a fila de traducao nao precisa de paralelismo no motor.
+      LT_THREADS: "1"
+    volumes:
+      - libretranslate_models:/home/libretranslate/.local
+    networks:
+      epapo-prod_epapo:
+        aliases:
+          - libretranslate
+    mem_limit: 2g
+    mem_reservation: 512m
+    memswap_limit: 2g
+    healthcheck:
+      test: ["CMD-SHELL", "./venv/bin/python scripts/healthcheck.py"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+      start_period: 30s
+    # Sem `ports:`: o motor nao tem porta publica. Quem fala com ele e o Traefik da borda, que
+    # encaminha so a rota HTTPS restrita aos IPs dos backends.
+volumes:
+  libretranslate_models:
+    name: enois-libretranslate-models
+networks:
+  epapo-prod_epapo:
+    external: true

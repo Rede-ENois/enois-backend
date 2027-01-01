@@ -21,6 +21,15 @@ no `Env` do container; a produção só recebe a chave quando a variável de rep
 `{{ if eq (index . "REDE_DECEPTION_ENABLED") "true" }}`). Sem a variável, o container de produção
 sobe com o padrão da imagem (desligada).
 
+### Tradução de posts (LibreTranslate)
+
+Os dois deploys definem `REDE_TRADUCAO_ENABLED=true` e
+`LIBRETRANSLATE_URL=https://meet.enois.ia.br/libretranslate`. O motor roda na `enois-node3`
+(endpoint 12) na rede `epapo-prod_epapo`, sem porta pública; o Traefik de borda publica essa
+rota com TLS e libera apenas os IPs de saída dos backends. Manifestos e operação em
+[`deploy/libretranslate/README.md`](../deploy/libretranslate/README.md) e contrato em
+[`docs/TRADUCAO.md`](TRADUCAO.md).
+
 ### "Novidades" automáticas no deploy de produção
 
 Depois do health check, o job `deploy-prod` de `build-and-push.yml` chama
