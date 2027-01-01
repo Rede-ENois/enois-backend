@@ -27,6 +27,18 @@ public class DailyWordController {
     public DailyWordService.Ranking leaderboard() { return games.leaderboard(); }
     @GetMapping("/categories")
     public DailyWordService.WordCatalog categories() { return games.catalog(); }
+    @GetMapping({"/ache-facil/today", "/today/ache-facil"})
+    public DailyWordService.AcheFacilState acheFacilToday(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestParam(required=false) LocalDate date) {
+        return games.acheFacilState(users.resolve(token).id().value(), date);
+    }
+    @PostMapping({"/ache-facil/today/start", "/today/ache-facil/start"})
+    public DailyWordService.AcheFacilState acheFacilStart(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestParam(required=false) LocalDate date) {
+        return games.startAcheFacil(users.resolve(token).id().value(), date);
+    }
+    @PostMapping({"/ache-facil/today/guesses", "/today/ache-facil/guesses"})
+    public DailyWordService.AcheFacilState acheFacilGuess(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestBody GuessRequest request, @RequestParam(required=false) LocalDate date) {
+        return games.guessAcheFacil(users.resolve(token).id().value(), request.guess(), request.requestId(), date);
+    }
     @GetMapping({"/double/today", "/today/double"})
     public DailyWordService.DoubleState doubleToday(@RequestHeader(value="X-Session-Token",required=false) String token, @RequestParam(required=false) LocalDate date) {
         return games.doubleState(users.resolve(token).id().value(), date);

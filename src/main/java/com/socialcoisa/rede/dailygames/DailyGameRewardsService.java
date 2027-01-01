@@ -244,15 +244,21 @@ public class DailyGameRewardsService {
 			return false;
 		}
 		long amount = prizeFor(rank, rateMicros);
-		boolean doubled = "palavras".equals(game.key()) && words != null && words.doubleBonus(day, userId);
-		if (doubled) {
+		boolean acheFacil = "palavras".equals(game.key()) && words != null && words.acheFacilBonus(day, userId);
+		boolean doubled = !acheFacil && "palavras".equals(game.key()) && words != null
+			&& words.doubleBonus(day, userId);
+		if (acheFacil) {
+			amount *= 4;
+		}
+		else if (doubled) {
 			amount *= 2;
 		}
+		String bonusLabel = acheFacil ? " — Ache Fácil" : doubled ? " — aposta dobrada" : "";
 		coins.reward(userId, amount, ref, "Jogo diário " + game.label() + " de " + day + " (" + rank + "º lugar)"
-			+ (doubled ? " — aposta dobrada" : ""));
+			+ bonusLabel);
 		notifications.create(userId, "JOGO_DIARIO", "", "Faíscas do jogo diário",
 			"Você ficou em " + rank + "º lugar em " + game.label() + " de " + day + " e ganhou "
-				+ formatFaiscas(amount) + " faíscas" + (doubled ? " (aposta dobrada)." : "."),
+				+ formatFaiscas(amount) + " faíscas" + (acheFacil ? " (Ache Fácil)." : doubled ? " (aposta dobrada)." : "."),
 			"/carteira", "Ver carteira");
 		return true;
 	}
