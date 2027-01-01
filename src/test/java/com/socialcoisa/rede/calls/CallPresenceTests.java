@@ -42,35 +42,10 @@ import tools.jackson.databind.ObjectMapper;
  * para; e sala cujo front nunca pingou mantém o critério antigo (presença é gente) — nenhuma
  * chamada viva pode ser derrubada por prazo durante a rolagem do ping.
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://chamadas.example.test",
-		"spring.task.scheduling.enabled=false"
-})
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
 @AutoConfigureMockMvc
 @Import(CallPresenceTests.MovableClock.class)
 class CallPresenceTests {
-
-	private static final int GATEWAY_PORT = freePort();
-
-	static final FakeEpapoGateway GATEWAY = startGateway(GATEWAY_PORT);
-
-	static final String BRIDGE = java.util.UUID.randomUUID() + "" + java.util.UUID.randomUUID();
-
-	static {
-		System.setProperty("call.test.bridge", BRIDGE);
-	}
-
-	@DynamicPropertySource
-	static void gateway(DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> GATEWAY.url());
-		registry.add("rede.calls.epapo.internal-token", () -> "epapo-" + BRIDGE);
-		registry.add("rede.calls.gateway.authorize-token", () -> "${call.test.bridge}");
-	}
-
-	@AfterAll
-	static void shutGateway() {
-		GATEWAY.stop();
-	}
 
 	static final class Clock extends java.time.Clock {
 		private volatile Instant now = Instant.parse("2026-11-16T12:00:00Z");
@@ -122,26 +97,24 @@ class CallPresenceTests {
 	}
 
 	@Test
-	void entradaQueFalhaNaEmissaoDoTokenNaoDeixaFantasma() throws Exception {
+	void tentativaDeEntradaNegadaNaoDeixaFantasma() throws Exception {
 		var owner = auth().authenticate("call-pres-a");
+		var outsider = auth().authenticate("call-pres-a-out");
 		String groupId = createGroup(owner, "Tamo Junto Presença 1", "OPEN", "call-pres-1");
 		String callId = startGroupCall(owner, groupId);
 
 		// Quem abre já entra: nasce com 1 presente.
 		assertThat(openCall(owner, groupId).get("participantCount").asInt()).isEqualTo(1);
 
-		// O gateway recusa a emissão: a entrada gravou presença e o token não saiu.
-		GATEWAY.respond("/auth/token", 403, "{\"error\":\"entry_denied\"}");
-		mockMvc.perform(post("/calls/" + callId + "/join").header("X-Session-Token", owner.token()))
-			.andExpect(status().isConflict())
-			.andExpect(jsonPath("$.code").value("CALL_ENTRY_DENIED"));
+		// Quem não é membro é recusado e não vira participante.
+		mockMvc.perform(post("/calls/" + callId + "/join").header("X-Session-Token", outsider.token()))
+			.andExpect(status().isForbidden())
+			.andExpect(jsonPath("$.code").value("NOT_GROUP_MEMBER"));
+		assertThat(openCall(owner, groupId).get("participantCount").asInt()).isEqualTo(1);
 
-		// A presença foi desfeita: a pessoa não conta como presente — sem fantasma sustentando
-		// a sala para sempre.
-		assertThat(openCall(owner, groupId).get("participantCount").asInt()).isZero();
-		GATEWAY.reset("/auth/token");
-
-		// Sala esvaziada pela tentativa que falhou segue o rito da sala vazia: tolerância e fecha.
+		// O único presente sai; a sala esvaziada fecha pela tolerância com NO_CONNECTION.
+		mockMvc.perform(post("/calls/" + callId + "/leave").header("X-Session-Token", owner.token()))
+			.andExpect(status().isOk());
 		clock.advance(Duration.ofMinutes(2));
 		worker.sweepOnce();
 		JsonNode closed = body(mockMvc.perform(get("/calls/" + callId)
@@ -233,21 +206,4 @@ class CallPresenceTests {
 		return body(result).get("id").asText();
 	}
 
-	private static int freePort() {
-		try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
-			return socket.getLocalPort();
-		}
-		catch (java.io.IOException failure) {
-			throw new IllegalStateException("sem porta livre para o gateway falso", failure);
-		}
-	}
-
-	private static FakeEpapoGateway startGateway(int port) {
-		try {
-			return new FakeEpapoGateway(port);
-		}
-		catch (java.io.IOException failure) {
-			throw new IllegalStateException("gateway falso nao subiu", failure);
-		}
-	}
 }

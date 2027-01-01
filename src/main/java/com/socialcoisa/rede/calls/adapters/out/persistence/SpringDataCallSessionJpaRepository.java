@@ -38,6 +38,16 @@ interface SpringDataCallSessionJpaRepository extends JpaRepository<CallSessionJp
 	List<CallSessionJpaEntity> findOpenByTable(@Param("tableId") String tableId,
 			@Param("states") Collection<CallState> states);
 
+	/** Salas abertas da sessão de mentoria. */
+	@Query("SELECT c FROM CallSessionJpaEntity c WHERE c.mentoringSessionId = :sessionId AND c.state IN :states")
+	List<CallSessionJpaEntity> findOpenByMentoringSession(@Param("sessionId") String sessionId,
+			@Param("states") Collection<CallState> states);
+
+	/** Salas abertas da sala permanente do mentor. */
+	@Query("SELECT c FROM CallSessionJpaEntity c WHERE c.mentoringMentorId = :mentorId AND c.state IN :states")
+	List<CallSessionJpaEntity> findOpenByMentoringMentor(@Param("mentorId") String mentorId,
+			@Param("states") Collection<CallState> states);
+
 	@Query("SELECT c FROM CallSessionJpaEntity c WHERE c.state IN :states AND c.expiresAt < :now ORDER BY c.expiresAt")
 	List<CallSessionJpaEntity> expired(@Param("states") Collection<CallState> states, @Param("now") Instant now,
 			Pageable pageable);

@@ -1,8 +1,8 @@
 # Tradução de publicações (LibreTranslate)
 
 A tradução de posts é opcional e desligada por padrão. Quando habilitada, o backend chama um
-LibreTranslate **interno** (sidecar na mesma rede privada); o navegador nunca fala com o motor
-nem baixa modelo, e não há script, banner ou widget de terceiro na página.
+LibreTranslate **interno** (serviço na `enois-node3` atrás do Traefik); o navegador nunca fala com
+o motor nem baixa modelo, e não há script, banner ou widget de terceiro na página.
 
 ## Como funciona
 
@@ -85,24 +85,21 @@ rede.security.rate-limit.translation.limit=${TRANSLATION_RATE_LIMIT:60}
 rede.security.rate-limit.translation.window-minutes=15
 ```
 
-O padrão desligado mantém deploys existentes intactos. Para ligar, suba um LibreTranslate na
-mesma rede privada do backend (o modelo baixa no primeiro uso ou em build da imagem) e defina
-`REDE_TRADUCAO_ENABLED=true` e `LIBRETRANSLATE_URL`. Sem `REDE_TRADUCAO_ENABLED=true`, o endpoint
-responde `503` e o front mostra o aviso de indisponibilidade no lugar do resultado — nada quebra.
+O padrão desligado mantém deploys existentes intactos. No deploy atual o motor roda na
+`enois-node3` (endpoint `12` do Portainer), na rede `libretranslate`, com a imagem fixa
+`libretranslate/libretranslate:v1.11.0` e o volume `enois-libretranslate-models`. O contêiner não
+publica porta: o Traefik de borda publica `https://meet.enois.ia.br/libretranslate` (TLS Let's
+Encrypt, prefixo removido) e só aceita os IPs de saída `154.12.230.222` (backend de QA) e
+`13.140.233.25` (backend de produção). Os deploys de QA e de produção definem
+`REDE_TRADUCAO_ENABLED=true` e
+`LIBRETRANSLATE_URL=https://meet.enois.ia.br/libretranslate` no
+`.github/workflows/build-and-push.yml`; manifestos e passo a passo em
+[`deploy/libretranslate/`](../deploy/libretranslate/README.md).
 
-Exemplo de sidecar (rede interna, sem porta pública):
-
-```yaml
-services:
-  libretranslate:
-    image: libretranslate/libretranslate:latest
-    restart: unless-stopped
-    environment:
-      - LT_LOAD_ONLY=pt,en,es
-    expose:
-      - "5000"
-    # Sem `ports:`: só o backend fala com o motor.
-```
+Sem `REDE_TRADUCAO_ENABLED=true`, o endpoint responde `503` e o front mostra o aviso de
+indisponibilidade no lugar do resultado — nada quebra. O modelo de cada idioma é baixado no
+primeiro uso com o volume vazio e pode demorar mais que o timeout padrão de 20 s; depois fica
+guardado no volume.
 
 ## Limites conhecidos
 

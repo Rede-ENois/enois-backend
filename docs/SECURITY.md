@@ -67,18 +67,18 @@ O detalhamento está em [`CHAMADAS.md`](CHAMADAS.md); aqui fica o resumo para o 
 
 | Item | Estado real | Onde |
 | --- | --- | --- |
-| Entrada na sala | Token JWT (HS256) emitido pelo gateway da Epapo **só** após autorização do Énóis; `ENABLE_AUTH=1`, `ENABLE_GUESTS=0`, `JWT_ALLOW_EMPTY=0` | `EpapoMeetingTokenIssuer`, `deploy/auth-gateway/server.js` |
+| Entrada na sala | Autorização no próprio Énóis pelo vínculo (conversa/grupo/evento/mesa/mentoria) + presença `JOINED` conferida em cada sinal; mídia P2P (DTLS-SRTP), TURN opcional com credencial efêmera HMAC-SHA1 | `CallService`, `CallAudience`, `CallSignalService`, `CallMediaSettings` |
 | Criptografia | TLS no proxy de borda + SRTP no trecho de mídia. **Sem E2EE**: o JVB (SFU) recebe as mídias para retransmitir | `deploy/docker-compose.yml`, `deploy/runtime/config.js` |
 | Gravação | Desligada por configuração e por token (`ENABLE_RECORDING=0`, `context.features.recording=false`) | `deploy/docker-compose.yml` |
 | STUN/TURN | Só STUN; **sem TURN/coturn** | `deploy/runtime/config.js` |
-| Evidência da denúncia | Uma imagem JPEG estática (até 4 vídeos, lado maior 1280 px), gerada no momento da denúncia | `custom.js` do Epapo, `call-report-dialog.tsx` |
-| Aviso ao participante | **Nenhum**: a captura é silenciosa e o Epapo não a registra em log | `custom.js` |
+| Evidência da denúncia | Uma imagem JPEG estática (até 4 vídeos, lado maior 1280 px), gerada localmente no navegador no momento da denúncia | `call-capture.ts`, `call-report-dialog.tsx` |
+| Aviso ao participante | **Nenhum**: a captura é silenciosa, local e o servidor não recebe mídia | `call-capture.ts` |
 | Triagem por IA | A triagem recebe o relato e a imagem (no máximo 2) no provedor externo configurado em `MODERATION_LLM_*` (NVIDIA por padrão) | `ModerationAiService.reportImages` |
 | Decisão | **Humana**: `AiVerdictApplicationService` ignora alvo `CALL` na penalidade automática | `AiVerdictApplicationService` |
 | Retenção da evidência | **Não há retenção automática**: `REPORT_CAPTURE` não gera `media_deletion_job`, e não há purge temporal de `reports`/`call_reports`/`call_sessions` | `MediaDeletionWorker`, `ModerationCleanupWorker` |
 | Acesso à evidência | Binário servido só a moderador (`private, no-store`), **mas** `GET /media/{mediaId}` é público e expõe `objectKey`/`cdnUrl` do asset | `MediaStorageProxyController`, `MediaContractController` |
 | Trilha de auditoria | Não há registro de quem abriu a evidência nem de quem registrou a denúncia | `MediaStorageProxyController.read` |
-| Consentimento de menor | **Aplicado desde 2026-11-09**: `AgeGate.requireCanWrite` nas entradas de chamada (abrir, atender, entrar, caminho do gateway) — menor de 18 sem autorização parental ativa recebe `PARENTAL_CONSENT_REQUIRED`. Regra de idade: cadastro a partir de 16, supervisão até os 18 (`shared/age/AgePolicy`) | `CallService` |
+| Consentimento de menor | **Aplicado desde 2026-11-09**: `AgeGate.requireCanWrite` nas entradas de chamada (abrir, atender, entrar, sala de mentoria) — menor de 18 sem autorização parental ativa recebe `PARENTAL_CONSENT_REQUIRED`. Regra de idade: cadastro a partir de 16, supervisão até os 18 (`shared/age/AgePolicy`) | `CallService` |
 
 A linha "Consentimento de menor" era uma lacuna registrada na auditoria original; foi fechada.
 As outras três linhas de lacuna (metadados públicos de mídia, sem trilha de auditoria de acesso,

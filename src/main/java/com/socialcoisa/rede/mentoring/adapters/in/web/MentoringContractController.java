@@ -23,7 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.socialcoisa.rede.idempotency.application.CommandResponse;
 import com.socialcoisa.rede.idempotency.application.IdempotencyApplicationService;
 import com.socialcoisa.rede.mentoring.application.MentorService;
-import com.socialcoisa.rede.mentoring.application.MentoringRoomAuthorization;
+import com.socialcoisa.rede.calls.application.CallService;
 import com.socialcoisa.rede.mentoring.domain.Mentor;
 import com.socialcoisa.rede.mentoring.domain.MentorAvailability;
 import com.socialcoisa.rede.mentoring.domain.MentorSession;
@@ -46,17 +46,16 @@ class MentoringContractController {
 	private final MentorService mentorService;
 	private final CursorCodec cursorCodec;
 	private final UserProfileRepository profiles;
-	private final MentoringRoomAuthorization roomAccess;
+	private final CallService calls;
 
 	MentoringContractController(IdempotencyApplicationService idempotency, CurrentUserResolver currentUserResolver,
-			MentorService mentorService, CursorCodec cursorCodec, UserProfileRepository profiles,
-			MentoringRoomAuthorization roomAccess) {
+			MentorService mentorService, CursorCodec cursorCodec, UserProfileRepository profiles, CallService calls) {
 		this.idempotency = idempotency;
 		this.currentUserResolver = currentUserResolver;
 		this.mentorService = mentorService;
 		this.cursorCodec = cursorCodec;
 		this.profiles = profiles;
-		this.roomAccess = roomAccess;
+		this.calls = calls;
 	}
 
 	@GetMapping
@@ -365,8 +364,11 @@ class MentoringContractController {
 	record MentorSlotView(String id, String startsAt, String endsAt, boolean available) {
 	}
 
-	/** Entrada na sala: {@code jwt} nulo quando a sala é externa (o link já é a entrada). */
-	record SessionJoinView(String sessionId, String roomUrl, String jwt, long tokenTtlSeconds) {
+	/**
+	 * Entrada na sala: {@code call} traz os parâmetros P2P quando a sala é nativa e {@code roomUrl}
+	 * traz o link externo quando o mentor escolheu {@code CUSTOM}. Nunca leva token de terceiro.
+	 */
+	record SessionJoinView(String sessionId, String roomMode, String roomUrl, CallService.JoinView call) {
 	}
 
 	record MySessionView(String id, String mentorId, String mentorUsername, String mentorName, String mentorAvatar,
@@ -401,22 +403,21 @@ class MentoringContractController {
 	}
 
 	/**
-	 * Entrada na sala da sessão: só quem participa. Sala do Epapo vem com token curto, emitido
-	 * depois de o servidor de reunião confirmar a autorização; sala própria do mentor vem só com o
-	 * link, porque o link externo já é a entrada.
+	 * Entrada na sala da sessão: só quem participa, e só com a sessão aberta. Nas salas nativas
+	 * devolve a entrada P2P da chamada; na sala própria do mentor devolve só o link externo.
 	 */
 	@PostMapping("/{mentorId}/sessions/{sessionId}/join")
 	SessionJoinView join(@RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
 			@PathVariable String mentorId, @PathVariable String sessionId) {
 		CurrentUser user = currentUserResolver.resolve(sessionToken);
-		MentoringRoomAuthorization.MentoringAccess access = roomAccess.join(sessionId, user.id().value());
-		return new SessionJoinView(access.sessionId(), access.roomUrl(), access.jwt(), access.tokenTtlSeconds());
+		CallService.MentoringJoinView access = calls.joinMentoring(mentorId, sessionId, user.id().value());
+		return new SessionJoinView(access.sessionId(), access.roomMode(), access.roomUrl(), access.call());
 	}
 
 	/**
 	 * O modo vem como texto da tela. Ausente (tela antiga ou integração que não manda o campo) fica
 	 * {@code null}: o serviço deduz pelo link informado, para não trocar a sala de quem já tinha uma
-	 * configurada. Valor desconhecido cai no padrão (sala do Epapo por sessão).
+	 * configurada. Valor desconhecido cai no padrão (sala nativa por sessão).
 	 */
 	private static com.socialcoisa.rede.mentoring.domain.RoomMode roomMode(CreateMentorRequest request) {
 		if (request == null || request.roomMode() == null || request.roomMode().isBlank()) {

@@ -135,7 +135,27 @@ public class MessageStreamHub {
 		if (change.tableId() != null) {
 			data.put("tableId", change.tableId());
 		}
+		if (change.mentoringSessionId() != null) {
+			data.put("mentoringSessionId", change.mentoringSessionId());
+		}
+		if (change.mentoringMentorId() != null) {
+			data.put("mentoringMentorId", change.mentoringMentorId());
+		}
+		if (change.hostUserId() != null) {
+			data.put("hostUserId", change.hostUserId());
+		}
 		deliver(change.userIds(), "call", Map.copyOf(data));
+	}
+
+	/**
+	 * "Tem sinal P2P novo para você": leva só ids e tipo, nunca o payload SDP/ICE. O destinatário
+	 * busca os sinais pelo endpoint autorizado, que confere de novo o vínculo com a chamada.
+	 */
+	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+	void onCallSignalPosted(com.socialcoisa.rede.calls.application.CallSignalPosted signal) {
+		Map<String, String> data = Map.of("callId", signal.callId(), "signalId", String.valueOf(signal.signalId()),
+			"fromUserId", signal.fromUserId(), "kind", signal.kind().name());
+		deliver(java.util.List.of(signal.toUserId()), "call-signal", data);
 	}
 
 	/**

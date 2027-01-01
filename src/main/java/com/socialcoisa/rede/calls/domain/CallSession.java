@@ -10,8 +10,9 @@ import com.socialcoisa.rede.shared.web.ApiException;
  * persiste o que o domínio já aceitou.
  *
  * <p>O identificador da sala é gerado pelo servidor e nunca contém o @ nem o nome de ninguém:
- * adivinhar o apelido de uma pessoa não pode dar acesso à conversa dela. Quem entra recebe um
- * token assinado para ESTA sala, e o servidor confere o vínculo (conversa/grupo) a cada entrada.
+ * adivinhar o apelido de uma pessoa não pode dar acesso à conversa dela. A mídia vai direto entre
+ * os navegadores; o servidor confere o vínculo (conversa/grupo/evento/mesa/mentoria) a cada entrada
+ * e a cada sinal trocado.
  */
 public class CallSession {
 
@@ -37,6 +38,10 @@ public class CallSession {
 	private final String eventId;
 	/** Mesa do Éroleplay dona da sala de voz da campanha; nulo nas outras modalidades. */
 	private final String tableId;
+	/** Sessão de mentoria dona da sala nativa; nula nas chamadas comuns. */
+	private final String mentoringSessionId;
+	/** Sala permanente do mentor (reutilizada entre sessões); nula nas demais chamadas. */
+	private final String mentoringMentorId;
 	private final String initiatorId;
 	private final String roomId;
 	private final String displayName;
@@ -50,9 +55,9 @@ public class CallSession {
 	private Instant lastActivityAt;
 
 	public CallSession(String id, CallKind kind, CallModality modality, String conversationId, String groupId,
-			String topicId, String eventId, String tableId, String initiatorId, String roomId, String displayName,
-			CallState state, Instant createdAt, Instant answeredAt, Instant endedAt, String endedBy, String endReason,
-			Instant expiresAt, Instant lastActivityAt) {
+			String topicId, String eventId, String tableId, String mentoringSessionId, String mentoringMentorId,
+			String initiatorId, String roomId, String displayName, CallState state, Instant createdAt, Instant answeredAt,
+			Instant endedAt, String endedBy, String endReason, Instant expiresAt, Instant lastActivityAt) {
 		this.id = id;
 		this.kind = kind;
 		this.modality = modality;
@@ -61,6 +66,8 @@ public class CallSession {
 		this.topicId = topicId;
 		this.eventId = eventId;
 		this.tableId = tableId;
+		this.mentoringSessionId = mentoringSessionId;
+		this.mentoringMentorId = mentoringMentorId;
 		this.initiatorId = initiatorId;
 		this.roomId = roomId;
 		this.displayName = displayName;
@@ -76,14 +83,14 @@ public class CallSession {
 
 	public static CallSession start(String id, CallKind kind, CallModality modality, String conversationId,
 			String groupId, String initiatorId, String roomId, String displayName, Instant now) {
-		return start(id, kind, modality, conversationId, groupId, null, null, null, initiatorId, roomId, displayName,
-			now);
+		return start(id, kind, modality, conversationId, groupId, null, null, null, null, null, initiatorId, roomId,
+			displayName, now);
 	}
 
 	/** Mesma abertura, com o tópico do grupo quando a sala é de um tópico. */
 	public static CallSession start(String id, CallKind kind, CallModality modality, String conversationId,
 			String groupId, String topicId, String initiatorId, String roomId, String displayName, Instant now) {
-		return start(id, kind, modality, conversationId, groupId, topicId, null, null, initiatorId, roomId,
+		return start(id, kind, modality, conversationId, groupId, topicId, null, null, null, null, initiatorId, roomId,
 			displayName, now);
 	}
 
@@ -93,8 +100,8 @@ public class CallSession {
 	 */
 	public static CallSession forEvent(String id, CallKind kind, String eventId, String initiatorId, String roomId,
 			String displayName, Instant now) {
-		return start(id, kind, CallModality.GROUP, null, null, null, eventId, null, initiatorId, roomId, displayName,
-			now);
+		return start(id, kind, CallModality.GROUP, null, null, null, eventId, null, null, null, initiatorId, roomId,
+			displayName, now);
 	}
 
 	/**
@@ -103,18 +110,39 @@ public class CallSession {
 	 */
 	public static CallSession forTable(String id, CallKind kind, String tableId, String initiatorId, String roomId,
 			String displayName, Instant now) {
-		return start(id, kind, CallModality.GROUP, null, null, null, null, tableId, initiatorId, roomId, displayName,
-			now);
+		return start(id, kind, CallModality.GROUP, null, null, null, null, tableId, null, null, initiatorId, roomId,
+			displayName, now);
+	}
+
+	/**
+	 * Sala nativa de uma sessão de mentoria: aberta como sala de grupo (ninguém recebe toque; cada
+	 * participante entra pelo próprio painel), presa à sessão para sobreviver a recarregar a página.
+	 */
+	public static CallSession forMentoringSession(String id, CallKind kind, String sessionId, String initiatorId,
+			String roomId, String displayName, Instant now) {
+		return start(id, kind, CallModality.GROUP, null, null, null, null, null, sessionId, null, initiatorId, roomId,
+			displayName, now);
+	}
+
+	/**
+	 * Sala permanente do mentor: a mesma sala entre sessões. Nasce aberta quando a primeira pessoa
+	 * entra e se sustenta enquanto houver gente, como o "Tamo junto".
+	 */
+	public static CallSession forMentoringRoom(String id, CallKind kind, String mentorId, String initiatorId,
+			String roomId, String displayName, Instant now) {
+		return start(id, kind, CallModality.GROUP, null, null, null, null, null, null, mentorId, initiatorId, roomId,
+			displayName, now);
 	}
 
 	private static CallSession start(String id, CallKind kind, CallModality modality, String conversationId,
-			String groupId, String topicId, String eventId, String tableId, String initiatorId, String roomId,
-			String displayName, Instant now) {
+			String groupId, String topicId, String eventId, String tableId, String mentoringSessionId,
+			String mentoringMentorId, String initiatorId, String roomId, String displayName, Instant now) {
 		CallState initial = modality == CallModality.DIRECT ? CallState.RINGING : CallState.CONNECTING;
 		Instant expiresAt = modality == CallModality.DIRECT ? now.plus(RING_TIMEOUT)
 			: now.plus(EMPTY_GROUP_TIMEOUT);
-		return new CallSession(id, kind, modality, conversationId, groupId, topicId, eventId, tableId, initiatorId,
-			roomId, displayName, initial, now, null, null, null, null, expiresAt, now);
+		return new CallSession(id, kind, modality, conversationId, groupId, topicId, eventId, tableId,
+			mentoringSessionId, mentoringMentorId, initiatorId, roomId, displayName, initial, now, null, null, null,
+			null, expiresAt, now);
 	}
 
 	/**
@@ -232,6 +260,14 @@ public class CallSession {
 
 	public String tableId() {
 		return tableId;
+	}
+
+	public String mentoringSessionId() {
+		return mentoringSessionId;
+	}
+
+	public String mentoringMentorId() {
+		return mentoringMentorId;
 	}
 
 	public String initiatorId() {

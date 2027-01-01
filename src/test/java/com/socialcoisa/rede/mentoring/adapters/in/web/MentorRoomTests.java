@@ -7,51 +7,35 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.hamcrest.Matchers;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 
 import com.socialcoisa.rede.shared.web.TestAuthHelper;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Sala da sessão de mentoria: o padrão é uma sala do Epapo criada por sessão (sem configuração), e
- * o mentor pode escolher uma sala permanente ou uma sala própria (Meet e afins). O endereço é
- * congelado no agendamento e só quem participa vê; a entrada na sala do Epapo passa por token.
+ * Sala da sessão de mentoria: o padrão é uma chamada P2P nativa do próprio Énóis criada por sessão,
+ * o mentor pode escolher uma sala permanente nativa (reaproveitada entre sessões) ou um link
+ * externo ({@code CUSTOM}). O endereço externo é congelado no agendamento e só quem participa vê;
+ * a entrada nas salas nativas devolve a configuração P2P da chamada.
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://meet.example.test",
-		"rede.calls.gateway.authorize-token=segredo-de-teste-da-ponte"
-})
+@SpringBootTest
 @AutoConfigureMockMvc
 class MentorRoomTests {
-
-	private static final String GATEWAY_SECRET = "segredo-interno-do-gateway";
-	private static final AtomicInteger TOKENS = new AtomicInteger();
-	private static final HttpServer GATEWAY = startGateway();
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -59,19 +43,8 @@ class MentorRoomTests {
 	@Autowired
 	private ObjectMapper objectMapper;
 
-	@DynamicPropertySource
-	static void gatewayProperties(DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> "http://127.0.0.1:" + GATEWAY.getAddress().getPort());
-		registry.add("rede.calls.epapo.internal-token", () -> GATEWAY_SECRET);
-	}
-
-	@AfterAll
-	static void stopGateway() {
-		GATEWAY.stop(0);
-	}
-
 	@Test
-	void defaultIsAnEpapoRoomCreatedPerSession() throws Exception {
+	void defaultIsANativeEnóisRoomCreatedPerSession() throws Exception {
 		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_default_owner");
 		String mentorId = createMentor(owner, Map.of("expertise", List.of("Java"), "price", "Gratuito"));
 		String firstSlot = slot(owner, mentorId);
@@ -84,18 +57,26 @@ class MentorRoomTests {
 
 		JsonNode mineA = mySessions(menteeA);
 		JsonNode mineB = mySessions(menteeB);
-		String roomA = mineA.get(0).get("roomUrl").asText();
-		String roomB = mineB.get(0).get("roomUrl").asText();
+		assertThat(mineA.get(0).get("roomMode").asText()).isEqualTo("ENOIS_SESSION");
+		assertThat(mineB.get(0).get("roomMode").asText()).isEqualTo("ENOIS_SESSION");
+		assertThat(mineA.get(0).get("roomUrl").isNull()).isTrue();
+		assertThat(mineB.get(0).get("roomUrl").isNull()).isTrue();
 
-		assertThat(roomA).startsWith("https://meet.example.test/rede-mentoria-");
-		assertThat(roomB).startsWith("https://meet.example.test/rede-mentoria-");
-		// Uma sala por sessão: dois mentorados nunca caem na mesma sala.
-		assertThat(roomA).isNotEqualTo(roomB);
-		assertThat(mineA.get(0).get("roomMode").asText()).isEqualTo("EPAPO_SESSION");
-
-		// O mentor vê o mesmo link que o mentorado.
+		// O mentor vê o mesmo modo que o mentorado.
 		String sessionA = mineA.get(0).get("id").asText();
-		assertThat(roomOf(mentorSessions(owner, mentorId), sessionA)).isEqualTo(roomA);
+		assertThat(sessionOf(mentorSessions(owner, mentorId), sessionA).get("roomMode").asText())
+			.isEqualTo("ENOIS_SESSION");
+
+		// Uma sala P2P por sessão: dois mentorados nunca caem na mesma chamada.
+		JsonNode joinA = join(menteeA, mentorId, sessionA);
+		JsonNode joinB = join(menteeB, mentorId, mineB.get(0).get("id").asText());
+		assertThat(joinA.get("roomMode").asText()).isEqualTo("ENOIS_SESSION");
+		assertThat(joinA.get("roomUrl").isNull()).isTrue();
+		assertThat(joinA.at("/call/roomId").asText()).hasSize(32);
+		assertThat(joinA.at("/call/hostUserId").asText()).isEqualTo(menteeA.userId());
+		assertThat(joinA.at("/call/iceServers").size()).isGreaterThanOrEqualTo(1);
+		assertThat(joinA.at("/call/callId").asText())
+			.isNotEqualTo(joinB.at("/call/callId").asText());
 	}
 
 	@Test
@@ -112,7 +93,7 @@ class MentorRoomTests {
 	}
 
 	@Test
-	void ownRoomIsALinkAndJoinDoesNotAskTheServerForAToken() throws Exception {
+	void ownRoomIsALinkAndJoinReturnsNoNativeCall() throws Exception {
 		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_link_owner");
 		String mentorId = createMentor(owner, Map.of(
 			"expertise", List.of("Java"),
@@ -128,43 +109,44 @@ class MentorRoomTests {
 		assertThat(mine.get(0).get("roomUrl").asText()).isEqualTo("https://meet.google.com/abc-defg-hij");
 		assertThat(mine.get(0).get("roomMode").asText()).isEqualTo("CUSTOM");
 
-		MvcResult joined = mockMvc.perform(post("/mentors/" + mentorId + "/sessions/" + sessionId + "/join")
-				.header("X-Session-Token", mentee.token()))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.roomUrl").value("https://meet.google.com/abc-defg-hij"))
-			.andReturn();
-		JsonNode access = objectMapper.readTree(joined.getResponse().getContentAsString());
-		assertThat(access.get("jwt").isNull()).isTrue();
+		JsonNode access = join(mentee, mentorId, sessionId);
+		assertThat(access.get("roomMode").asText()).isEqualTo("CUSTOM");
+		assertThat(access.get("roomUrl").asText()).isEqualTo("https://meet.google.com/abc-defg-hij");
+		assertThat(access.get("call").isNull()).isTrue();
 	}
 
 	@Test
-	void permanentRoomIsTheSameForEverySessionAndOnlyTheOwnerSeesIt() throws Exception {
+	void permanentRoomIsTheSameNativeCallForEverySessionAndOnlyTheOwnerSeesIt() throws Exception {
 		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_perm_owner");
 		String mentorId = createMentor(owner, Map.of(
 			"expertise", List.of("Java"),
 			"price", "Gratuito",
-			"roomMode", "EPAPO_PERMANENT"));
+			"roomMode", "ENOIS_PERMANENT"));
 
-		MvcResult panel = panel(owner, mentorId)
+		panel(owner, mentorId)
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.roomMode").value("EPAPO_PERMANENT"))
+			.andExpect(jsonPath("$.roomMode").value("ENOIS_PERMANENT"))
 			.andExpect(jsonPath("$.roomSlug").value(Matchers.startsWith("rede-mentor-")))
-			.andExpect(jsonPath("$.roomUrl").value(Matchers.startsWith("https://meet.example.test/rede-mentor-")))
-			.andReturn();
-		String room = objectMapper.readTree(panel.getResponse().getContentAsString()).get("roomUrl").asText();
+			.andExpect(jsonPath("$.roomUrl").doesNotExist());
 
 		var menteeA = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_perm_a");
 		var menteeB = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_perm_b");
 		book(menteeA, mentorId, slot(owner, mentorId)).andExpect(status().isCreated());
 		book(menteeB, mentorId, slot(owner, mentorId)).andExpect(status().isCreated());
 
-		assertThat(mySessions(menteeA).get(0).get("roomUrl").asText()).isEqualTo(room);
-		assertThat(mySessions(menteeB).get(0).get("roomUrl").asText()).isEqualTo(room);
+		String sessionA = mySessions(menteeA).get(0).get("id").asText();
+		String sessionB = mySessions(menteeB).get(0).get("id").asText();
+		JsonNode joinA = join(menteeA, mentorId, sessionA);
+		JsonNode joinB = join(menteeB, mentorId, sessionB);
+		// Sessões diferentes da sala permanente caem na MESMA chamada nativa.
+		assertThat(joinA.at("/call/callId").asText()).isEqualTo(joinB.at("/call/callId").asText());
+		assertThat(joinB.at("/call/roster").size()).isEqualTo(2);
+		assertThat(joinA.get("roomMode").asText()).isEqualTo("ENOIS_PERMANENT");
 
 		// O link permanente não vai para a vitrine pública nem para quem não é dono.
 		mockMvc.perform(get("/mentors/" + mentorId))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.roomMode").value("EPAPO_PERMANENT"))
+			.andExpect(jsonPath("$.roomMode").value("ENOIS_PERMANENT"))
 			.andExpect(jsonPath("$.roomUrl").doesNotExist());
 		panel(menteeA, mentorId).andExpect(status().isForbidden());
 		mockMvc.perform(get("/mentors/" + mentorId + "/room"))
@@ -177,7 +159,9 @@ class MentorRoomTests {
 		String mentorId = createMentor(owner, Map.of("expertise", List.of("Java"), "price", "Gratuito"));
 		var mentee = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_freeze_mentee");
 		book(mentee, mentorId, slot(owner, mentorId)).andExpect(status().isCreated());
-		String bookedRoom = mySessions(mentee).get(0).get("roomUrl").asText();
+		JsonNode booked = mySessions(mentee).get(0);
+		assertThat(booked.get("roomMode").asText()).isEqualTo("ENOIS_SESSION");
+		assertThat(booked.get("roomUrl").isNull()).isTrue();
 
 		// O mentor troca a sala do perfil depois do agendamento.
 		updateMentor(owner, mentorId, Map.of(
@@ -186,16 +170,20 @@ class MentorRoomTests {
 			"roomMode", "CUSTOM",
 			"meetingUrl", "https://meet.google.com/nova-sala")).andExpect(status().isOk());
 
-		// A sessão já marcada continua na sala antiga; a próxima nasce na nova.
-		assertThat(mySessions(mentee).get(0).get("roomUrl").asText()).isEqualTo(bookedRoom);
+		// A sessão já marcada continua na sala nativa antiga; a próxima nasce no link novo.
+		JsonNode stillBooked = mySessions(mentee).get(0);
+		assertThat(stillBooked.get("roomMode").asText()).isEqualTo("ENOIS_SESSION");
+		assertThat(stillBooked.get("roomUrl").isNull()).isTrue();
 
 		var other = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_freeze_other");
 		book(other, mentorId, slot(owner, mentorId)).andExpect(status().isCreated());
-		assertThat(mySessions(other).get(0).get("roomUrl").asText()).isEqualTo("https://meet.google.com/nova-sala");
+		JsonNode next = mySessions(other).get(0);
+		assertThat(next.get("roomMode").asText()).isEqualTo("CUSTOM");
+		assertThat(next.get("roomUrl").asText()).isEqualTo("https://meet.google.com/nova-sala");
 	}
 
 	@Test
-	void switchingBackToEpapoDropsTheExternalLink() throws Exception {
+	void switchingBackToNativeDropsTheExternalLink() throws Exception {
 		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_switch_owner");
 		String mentorId = createMentor(owner, Map.of(
 			"expertise", List.of("Java"),
@@ -206,24 +194,24 @@ class MentorRoomTests {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.meetingUrl").value("https://meet.google.com/velha-sala"));
 
-		// Volta para o Epapo com um nome escolhido: o Meet antigo não pode continuar no perfil.
+		// Volta para a sala nativa permanente com um nome escolhido: o Meet antigo some do perfil.
 		updateMentor(owner, mentorId, Map.of(
 			"expertise", List.of("Java"),
 			"price", "Gratuito",
-			"roomMode", "EPAPO_PERMANENT",
+			"roomMode", "ENOIS_PERMANENT",
 			"roomSlug", "Sala Da Mel")).andExpect(status().isOk());
 
-		// O nome pedido é normalizado para o formato que o servidor de reunião aceita.
+		// O nome pedido é normalizado para o formato aceito pela sala nativa.
 		panel(owner, mentorId)
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.roomMode").value("EPAPO_PERMANENT"))
+			.andExpect(jsonPath("$.roomMode").value("ENOIS_PERMANENT"))
 			.andExpect(jsonPath("$.meetingUrl").doesNotExist())
 			.andExpect(jsonPath("$.roomSlug").value("sala-da-mel"))
-			.andExpect(jsonPath("$.roomUrl").value("https://meet.example.test/sala-da-mel"));
+			.andExpect(jsonPath("$.roomUrl").doesNotExist());
 	}
 
 	@Test
-	void joinIsOnlyForParticipantsAndComesWithAToken() throws Exception {
+	void joinIsOnlyForParticipantsAndComesWithANativeRoom() throws Exception {
 		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_join_owner");
 		String mentorId = createMentor(owner, Map.of("expertise", List.of("Java"), "price", "Gratuito"));
 		var mentee = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_join_mentee");
@@ -237,49 +225,48 @@ class MentorRoomTests {
 		mockMvc.perform(post(joinPath))
 			.andExpect(status().isUnauthorized());
 
-		// Quem participa recebe o token do gateway; o segredo de assinatura nunca sai do servidor.
-		MvcResult joined = mockMvc.perform(post(joinPath).header("X-Session-Token", mentee.token()))
+		mockMvc.perform(post(joinPath).header("X-Session-Token", mentee.token()))
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.sessionId").value(sessionId))
-			.andExpect(jsonPath("$.roomUrl").value(Matchers.startsWith("https://meet.example.test/rede-mentoria-")))
-			.andExpect(jsonPath("$.jwt").value(Matchers.startsWith("epapo-token-")))
-			.andExpect(jsonPath("$.tokenTtlSeconds").value(Matchers.greaterThan(0)))
-			.andReturn();
-		assertThat(joined.getResponse().getContentAsString()).doesNotContain(GATEWAY_SECRET);
+			.andExpect(jsonPath("$.roomMode").value("ENOIS_SESSION"))
+			.andExpect(jsonPath("$.roomUrl").doesNotExist())
+			.andExpect(jsonPath("$.call.callId").isNotEmpty())
+			.andExpect(jsonPath("$.call.roomId").isNotEmpty())
+			.andExpect(jsonPath("$.call.hostUserId").value(mentee.userId()))
+			.andExpect(jsonPath("$.call.iceServers").isArray())
+			.andExpect(jsonPath("$.call.signalPollIntervalMs").value(Matchers.greaterThan(0)));
+
+		// O mentor entra na mesma chamada criada pelo mentorado.
+		JsonNode mentorJoin = join(owner, mentorId, sessionId);
+		assertThat(mentorJoin.at("/call/call/state").asText()).isEqualTo("ACTIVE");
+		assertThat(mentorJoin.at("/call/roster").size()).isEqualTo(2);
 	}
 
 	@Test
-	void gatewayEntryRequiresTheSharedSecretAndAnswersForParticipants() throws Exception {
-		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_gate_owner");
+	void cancelledSessionDoesNotOpenTheNativeRoom() throws Exception {
+		var owner = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_cancel_owner");
 		String mentorId = createMentor(owner, Map.of("expertise", List.of("Java"), "price", "Gratuito"));
-		var mentee = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_gate_mentee");
+		var mentee = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_cancel_mentee");
 		book(mentee, mentorId, slot(owner, mentorId)).andExpect(status().isCreated());
-		JsonNode session = mySessions(mentee).get(0);
-		String room = session.get("roomUrl").asText().substring("https://meet.example.test/".length());
-		String path = "/mentoring/" + session.get("id").asText() + "/gateway/entry/";
-		String secret = "segredo-de-teste-da-ponte";
+		String sessionId = mySessions(mentee).get(0).get("id").asText();
 
-		// Sem o segredo da ponte nada é autorizado, nem com o id certo.
-		mockMvc.perform(post(path + mentee.userId())).andExpect(status().isUnauthorized());
-		mockMvc.perform(post(path + mentee.userId()).header("X-Enois-Authorize", "errado"))
-			.andExpect(status().isUnauthorized());
+		mockMvc.perform(post("/mentors/" + mentorId + "/sessions/" + sessionId + "/cancel")
+				.header("X-Session-Token", mentee.token())
+				.header("Idempotency-Key", "mentor-room-cancel-" + UUID.randomUUID()))
+			.andExpect(status().isOk());
 
-		// Quem participa é autorizado, com a sala e o nome vindo do servidor.
-		mockMvc.perform(post(path + mentee.userId()).header("X-Enois-Authorize", secret))
+		mockMvc.perform(post("/mentors/" + mentorId + "/sessions/" + sessionId + "/join")
+				.header("X-Session-Token", mentee.token()))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("SESSION_CANCELLED"));
+	}
+
+	private JsonNode join(TestAuthHelper.AuthSession who, String mentorId, String sessionId) throws Exception {
+		MvcResult joined = mockMvc.perform(post("/mentors/" + mentorId + "/sessions/" + sessionId + "/join")
+				.header("X-Session-Token", who.token()))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.room").value(room))
-			.andExpect(jsonPath("$.state").value("SCHEDULED"))
-			.andExpect(jsonPath("$.moderator").value(false));
-
-		// O mentor é moderador da própria sala.
-		mockMvc.perform(post(path + owner.userId()).header("X-Enois-Authorize", secret))
-			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.room").value(room))
-			.andExpect(jsonPath("$.moderator").value(true));
-
-		var stranger = new TestAuthHelper(mockMvc, objectMapper).authenticate("mentor_room_gate_stranger");
-		mockMvc.perform(post(path + stranger.userId()).header("X-Enois-Authorize", secret))
-			.andExpect(status().isForbidden());
+			.andReturn();
+		return objectMapper.readTree(joined.getResponse().getContentAsString());
 	}
 
 	private String createMentor(TestAuthHelper.AuthSession owner, Map<String, Object> payload) throws Exception {
@@ -344,42 +331,12 @@ class MentorRoomTests {
 		return objectMapper.readTree(result.getResponse().getContentAsString());
 	}
 
-	private String roomOf(JsonNode sessions, String sessionId) {
+	private JsonNode sessionOf(JsonNode sessions, String sessionId) {
 		for (JsonNode session : sessions) {
 			if (sessionId.equals(session.get("id").asText())) {
-				return session.get("roomUrl").asText();
+				return session;
 			}
 		}
 		throw new AssertionError("sessao " + sessionId + " nao apareceu na lista");
 	}
-
-	/** Gateway do Epapo falso: aqui só o contrato de {@code /auth/token} importa. */
-	private static HttpServer startGateway() {
-		try {
-			HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-			server.createContext("/auth/token", exchange -> {
-				String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-				boolean authorized = GATEWAY_SECRET.equals(exchange.getRequestHeaders().getFirst("X-Epapo-Internal"))
-						&& body.contains("\"sessionId\"");
-				reply(exchange, authorized ? 200 : 401,
-					authorized ? "{\"jwt\":\"epapo-token-" + TOKENS.incrementAndGet() + "\"}"
-							: "{\"error\":\"unauthorized\"}");
-			});
-			server.start();
-			return server;
-		}
-		catch (IOException failure) {
-			throw new IllegalStateException("nao foi possivel subir o gateway falso", failure);
-		}
-	}
-
-	private static void reply(HttpExchange exchange, int status, String body) throws IOException {
-		byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-		exchange.getResponseHeaders().set("Content-Type", "application/json");
-		exchange.sendResponseHeaders(status, bytes.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(bytes);
-		}
-	}
-
 }

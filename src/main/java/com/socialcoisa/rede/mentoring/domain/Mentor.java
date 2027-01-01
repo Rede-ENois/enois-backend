@@ -15,9 +15,9 @@ public class Mentor {
 	private final String meetingUrl;
 	/** Preço de uma sessão em milésimos de faísca; null quando o mentor não aceita faíscas. */
 	private final Long sparksPrice;
-	/** De onde vem a sala da sessão; o padrão é uma sala do Epapo criada por sessão. */
+	/** De onde vem a sala da sessão; o padrão é uma chamada P2P nativa criada por sessão. */
 	private final RoomMode roomMode;
-	/** Nome da sala permanente no Epapo; só existe em {@link RoomMode#EPAPO_PERMANENT}. */
+	/** Nome da sala permanente do mentor; só existe em {@link RoomMode#ENOIS_PERMANENT}. */
 	private final String roomSlug;
 	private final Instant createdAt;
 	private final Instant updatedAt;
@@ -34,24 +34,24 @@ public class Mentor {
 		this.banner = banner;
 		this.meetingUrl = meetingUrl;
 		this.sparksPrice = sparksPrice;
-		this.roomMode = roomMode == null ? RoomMode.EPAPO_SESSION : roomMode;
+		this.roomMode = roomMode == null ? RoomMode.ENOIS_SESSION : roomMode;
 		this.roomSlug = roomSlug;
 		this.createdAt = createdAt;
 		this.updatedAt = updatedAt;
 	}
 
 	public static Mentor create(String id, String userId, List<String> expertise, String price, Instant now) {
-		return create(id, userId, expertise, price, null, null, null, RoomMode.EPAPO_SESSION, null, now);
+		return create(id, userId, expertise, price, null, null, null, RoomMode.ENOIS_SESSION, null, now);
 	}
 
 	public static Mentor create(String id, String userId, List<String> expertise, String price, String banner,
 			String meetingUrl, Instant now) {
-		return create(id, userId, expertise, price, banner, meetingUrl, null, RoomMode.EPAPO_SESSION, null, now);
+		return create(id, userId, expertise, price, banner, meetingUrl, null, RoomMode.ENOIS_SESSION, null, now);
 	}
 
 	public static Mentor create(String id, String userId, List<String> expertise, String price, String banner,
 			String meetingUrl, Long sparksPrice, Instant now) {
-		return create(id, userId, expertise, price, banner, meetingUrl, sparksPrice, RoomMode.EPAPO_SESSION, null, now);
+		return create(id, userId, expertise, price, banner, meetingUrl, sparksPrice, RoomMode.ENOIS_SESSION, null, now);
 	}
 
 	public static Mentor create(String id, String userId, List<String> expertise, String price, String banner,
@@ -62,20 +62,20 @@ public class Mentor {
 
 	public static Mentor restore(String id, String userId, List<String> expertise, double rating, int sessionsCount,
 			String price, Instant createdAt, Instant updatedAt) {
-		return restore(id, userId, expertise, rating, sessionsCount, price, null, null, null, RoomMode.EPAPO_SESSION,
+		return restore(id, userId, expertise, rating, sessionsCount, price, null, null, null, RoomMode.ENOIS_SESSION,
 			null, createdAt, updatedAt);
 	}
 
 	public static Mentor restore(String id, String userId, List<String> expertise, double rating, int sessionsCount,
 			String price, String banner, String meetingUrl, Instant createdAt, Instant updatedAt) {
 		return restore(id, userId, expertise, rating, sessionsCount, price, banner, meetingUrl, null,
-			RoomMode.EPAPO_SESSION, null, createdAt, updatedAt);
+			RoomMode.ENOIS_SESSION, null, createdAt, updatedAt);
 	}
 
 	public static Mentor restore(String id, String userId, List<String> expertise, double rating, int sessionsCount,
 			String price, String banner, String meetingUrl, Long sparksPrice, Instant createdAt, Instant updatedAt) {
 		return restore(id, userId, expertise, rating, sessionsCount, price, banner, meetingUrl, sparksPrice,
-			RoomMode.EPAPO_SESSION, null, createdAt, updatedAt);
+			RoomMode.ENOIS_SESSION, null, createdAt, updatedAt);
 	}
 
 	public static Mentor restore(String id, String userId, List<String> expertise, double rating, int sessionsCount,

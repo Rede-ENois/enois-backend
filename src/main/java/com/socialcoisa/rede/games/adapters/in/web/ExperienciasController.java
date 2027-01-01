@@ -35,7 +35,7 @@ import com.socialcoisa.rede.shared.web.ApiException;
 import com.socialcoisa.rede.shared.web.CurrentUserResolver;
 
 /**
- * Resultado das brincadeiras de /experiencias: prêmio diário pequeno em faíscas, perda devolvida
+ * Resultado das brincadeiras de /experiencias: prêmio pequeno em faíscas por partida, perda devolvida
  * ao cofre nos jogos com risco, rodada emitida pelo servidor e ranking com ordenação estável.
  *
  * <p>Cada partida começa em {@code POST /rodada}: o servidor cria a rodada com horário próprio e
@@ -215,7 +215,7 @@ class ExperienciasController {
 			jdbc.update("update experiencia_runs set lost_mf = ? where id = ?", lostMf, runId);
 		}
 		long rewardMf = rewardPerDay(jogo);
-		String status = grantDailyReward(userId, jogo, score, rewardMf, day);
+		String status = grantMatchReward(userId, jogo, score, rewardMf, day, runId);
 		jdbc.update("update experiencia_runs set reward_status = ? where id = ?", status, runId);
 		int bestScore = updateScore(userId, jogo.id(), score, now);
 		int rank = rankOf(jogo.id(), userId);
@@ -246,7 +246,27 @@ class ExperienciasController {
 			}
 			return effectiveMs + ECO_MIN_TIME_TOLERANCE_MS >= ecoMinimumMs(levels);
 		}
-		long ratePerSecond = jogo == Experiencia.EMPILHA ? 600L : 1_200L;
+		if (jogo == Experiencia.PARES) {
+			// Memória de pares: 100 por par + 20 de bônus por combo + 200 ao completar; ritmo generoso
+			// para impedir salto instantâneo no ranking.
+			long cap = 300L + (effectiveMs * 400L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.GATOS) {
+			// Gatos: 10 por peça encaixada + linhas (100/300/500/800) + 50 por combo; o teto
+			// teórico com hard drops encadeados fica abaixo de ~450 pts/s, então 500 + 250 pts/s
+			// cobre jogo rápido de verdade e barra saltos instantâneos no ranking.
+			long cap = 500L + (effectiveMs * 250L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		if (jogo == Experiencia.DESVIA) {
+			// Desvia soma 16 pts/s de distância, 60 por estrela (uma a cada 1,7 s ou mais) e 25 por
+			// rasante (meteoro a cada 0,42 s no mínimo): o teto teórico fica abaixo de 140 pts/s.
+			long cap = 500L + (effectiveMs * 180L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
+		long ratePerSecond = jogo == Experiencia.EMPILHA || jogo == Experiencia.RITMO
+				|| jogo == Experiencia.ANZOL ? 600L : 1_200L;
 		long cap = 500L + (effectiveMs * ratePerSecond) / 1_000L;
 		return score <= Math.min(jogo.maxScore(), cap);
 	}
@@ -403,7 +423,13 @@ class ExperienciasController {
 		}
 	}
 
-	private String grantDailyReward(String userId, Experiencia jogo, int score, long rewardMf, LocalDate day) {
+	/**
+	 * Prêmio POR PARTIDA: cada rodada validada que bate a meta paga uma vez (ref com o runId), e
+	 * erros da mesma rodada continuam custando faíscas devolvidas ao cofre. O limite de 80 rodadas
+	 * em 24 h por pessoa/jogo é o teto antiabuso dessa torneira.
+	 */
+	private String grantMatchReward(String userId, Experiencia jogo, int score, long rewardMf, LocalDate day,
+			String runId) {
 		if (score < jogo.goal()) {
 			return "BELOW_GOAL";
 		}
@@ -413,16 +439,16 @@ class ExperienciasController {
 				|| !RewardEligibility.isEstablished(profile.get().createdAt(), dayStart)) {
 			return "INELIGIBLE";
 		}
-		String ref = "experiencias:" + jogo.id() + ":" + day + ":" + userId;
+		String ref = "experiencias:" + jogo.id() + ":partida:" + userId + ":" + runId;
 		if (coins.hasReward(ref)) {
-			return "ALREADY_CLAIMED";
+			return "GRANTED";
 		}
 		try {
-			coins.reward(userId, rewardMf, ref, "Brincadeira " + jogo.id() + " de " + day + " (meta atingida)");
+			coins.reward(userId, rewardMf, ref, "Partida de " + jogo.id() + " em " + day + " (meta atingida)");
 			return "GRANTED";
 		}
 		catch (DataIntegrityViolationException raced) {
-			return "ALREADY_CLAIMED";
+			return "GRANTED";
 		}
 	}
 

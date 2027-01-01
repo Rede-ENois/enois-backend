@@ -44,45 +44,15 @@ import tools.jackson.databind.ObjectMapper;
  * Chamadas de áudio/vídeo de ponta a ponta: 1:1 e "Tamo junto" (grupo), com o relógio do app
  * movido à mão para os prazos.
  *
- * <p>O que este teste tranca: a sala é aleatória e nunca o @ de ninguém; o token é assinado no
- * servidor e só vale para aquela sala; quem não participa da conversa/grupo não entra; o 1:1
- * toca, recusa, cancela e vence; o grupo não toca, avisa uma vez e continua vivo quando alguém
- * sai; atender/recusar ao mesmo tempo não deixa a chamada em dois estados; e sem infraestrutura
- * de chamadas a API responde 503 em vez de abrir uma sala sem controle de acesso.
+ * <p>O que este teste tranca: a sala é aleatória e nunca o @ de ninguém; quem não participa da
+ * conversa/grupo não entra; o 1:1 toca, recusa, cancela e vence; o grupo não toca, avisa uma vez e
+ * continua vivo quando alguém sai; atender/recusar ao mesmo tempo não deixa a chamada em dois
+ * estados; e o `join` devolve os parâmetros P2P (ICE, host lógico, roster e polling de sinais).
  */
-@SpringBootTest(properties = {
-		"rede.calls.epapo.url=https://chamadas.example.test",
-		"spring.task.scheduling.enabled=false"
-})
+@SpringBootTest(properties = "spring.task.scheduling.enabled=false")
 @AutoConfigureMockMvc
 @Import(CallFlowTests.MovableClock.class)
 class CallFlowTests {
-
-	/**
-	 * Porta livre para o gateway falso e o segredo descartável da ponte — gerados na carga da
-	 * classe (antes do contexto) e fornecidos por propriedade, como no deploy.
-	 */
-	private static final int GATEWAY_PORT = freePort();
-
-	static final FakeEpapoGateway GATEWAY = startGateway(GATEWAY_PORT);
-
-	static final String BRIDGE = java.util.UUID.randomUUID() + "" + java.util.UUID.randomUUID();
-
-	static {
-		System.setProperty("call.test.bridge", BRIDGE);
-	}
-
-	@DynamicPropertySource
-	static void gateway(DynamicPropertyRegistry registry) {
-		registry.add("rede.calls.epapo.gateway-url", () -> GATEWAY.url());
-		registry.add("rede.calls.epapo.internal-token", () -> "epapo-" + BRIDGE);
-		registry.add("rede.calls.gateway.authorize-token", () -> "${call.test.bridge}");
-	}
-
-	@AfterAll
-	static void shutGateway() {
-		GATEWAY.stop();
-	}
 
 	static final class Clock extends java.time.Clock {
 		private volatile Instant now = Instant.parse("2026-11-03T12:00:00Z");
@@ -166,31 +136,25 @@ class CallFlowTests {
 		assertThat(answered.get("state").asText()).isEqualTo("CONNECTING");
 		assertThat(answered.get("participantCount").asInt()).isEqualTo(1);
 
-		// Entrar devolve o endereço do servidor de reunião, a sala aleatória e o token do gateway.
+		// Entrar devolve a configuração P2P: sala aleatória, ICE, host lógico e quem já está dentro.
 		JsonNode join = body(mockMvc.perform(post("/calls/" + callId + "/join")
 				.header("X-Session-Token", b.token())).andReturn());
-		assertThat(join.get("host").asText()).isEqualTo("https://chamadas.example.test");
-		assertThat(join.get("room").asText()).hasSize(32);
-		assertThat(join.get("room").asText()).doesNotContain("call-b1").doesNotContain("call-a1");
+		assertThat(join.get("roomId").asText()).hasSize(32);
+		assertThat(join.get("roomId").asText()).doesNotContain("call-b1").doesNotContain("call-a1");
+		assertThat(join.get("hostUserId").asText()).isEqualTo(b.userId());
+		assertThat(join.get("iceServers").isArray()).isTrue();
+		assertThat(join.get("iceServers").size()).isGreaterThanOrEqualTo(1);
+		assertThat(join.get("signalPollIntervalMs").asLong()).isPositive();
+		assertThat(join.get("roster").size()).isEqualTo(1);
 		assertThat(join.at("/call/state").asText()).isEqualTo("ACTIVE");
 
-		// O token vem do gateway do Epapo e é pedido só com o id da chamada e o id de quem entra:
-		// o gateway confere a autorização sozinho antes de assinar. Quem valida a assinatura do JWT
-		// é a sonda de ponta a ponta, contra o servidor de verdade.
-		assertThat(join.get("jwt").asText()).startsWith("epapo-token-");
-		FakeEpapoGateway.Received mint = GATEWAY.last("/auth/token");
-		assertThat(mint).isNotNull();
-		JsonNode pedido = objectMapper.readTree(mint.body());
-		assertThat(pedido.get("callId").asText()).isEqualTo(callId);
-		assertThat(pedido.get("userId").asText()).isEqualTo(b.userId());
-		assertThat(mint.body()).doesNotContain("chamadas.example.test").doesNotContain(BRIDGE);
-		assertThat(mint.header("X-Epapo-Internal")).isEqualTo("epapo-" + BRIDGE);
-
-		// Quem ligou também entra na mesma sala (e é moderador, por ser de quem partiu a chamada).
+		// Quem ligou também entra na mesma sala; o primeiro presente segue como host lógico.
 		JsonNode joinA = body(mockMvc.perform(post("/calls/" + callId + "/join")
 				.header("X-Session-Token", a.token())).andReturn());
-		assertThat(joinA.get("room").asText()).isEqualTo(join.get("room").asText());
+		assertThat(joinA.get("roomId").asText()).isEqualTo(join.get("roomId").asText());
+		assertThat(joinA.get("hostUserId").asText()).isEqualTo(b.userId());
 		assertThat(joinA.at("/call/participantCount").asInt()).isEqualTo(2);
+		assertThat(joinA.get("roster").size()).isEqualTo(2);
 
 		// Encerrar por um lado fecha para os dois.
 		mockMvc.perform(post("/calls/" + callId + "/end").header("X-Session-Token", a.token()))
@@ -200,7 +164,7 @@ class CallFlowTests {
 				.header("X-Session-Token", b.token())).andReturn());
 		assertThat(closedForB.get("state").asText()).isEqualTo("ENDED");
 
-		// Encerrada não aceita mais entrada, e o token não é mais emitido.
+		// Encerrada não aceita mais entrada.
 		mockMvc.perform(post("/calls/" + callId + "/join").header("X-Session-Token", b.token()))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value("CALL_ENDED"));
@@ -568,24 +532,6 @@ class CallFlowTests {
 	}
 
 	// ------------------------------------------------------------------ utilidades
-
-	private static int freePort() {
-		try (java.net.ServerSocket socket = new java.net.ServerSocket(0)) {
-			return socket.getLocalPort();
-		}
-		catch (java.io.IOException failure) {
-			throw new IllegalStateException("sem porta livre para o gateway falso", failure);
-		}
-	}
-
-	private static FakeEpapoGateway startGateway(int port) {
-		try {
-			return new FakeEpapoGateway(port);
-		}
-		catch (java.io.IOException failure) {
-			throw new IllegalStateException("gateway falso nao subiu", failure);
-		}
-	}
 
 	/** Mesma porta do worker, sem esperar o agendador (desligado no teste). */
 	private void expireNow() {
