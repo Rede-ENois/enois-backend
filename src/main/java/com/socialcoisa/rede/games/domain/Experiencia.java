@@ -24,7 +24,8 @@ public enum Experiencia {
 	CESTA("cesta", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
 	PULA("pula", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
 	BALANCA("balanca", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
-	TRACO("traco", 10_000, 800, 2_000L, 120_000L, 5, 1, 3);
+	TRACO("traco", 10_000, 800, 2_000L, 120_000L, 5, 1, 3),
+	QUEBRA_CABECA("quebra_cabeca", 10_000, 800, 2_000L, 120_000L, 5, 1, 3);
 
 	private final String id;
 	private final int maxScore;
