@@ -252,6 +252,13 @@ class ExperienciasController {
 			long cap = 300L + (effectiveMs * 400L) / 1_000L;
 			return score <= Math.min(jogo.maxScore(), cap);
 		}
+		if (jogo == Experiencia.GATOS) {
+			// Gatos: 10 por peça encaixada + linhas (100/300/500/800) + 50 por combo; o teto
+			// teórico com hard drops encadeados fica abaixo de ~450 pts/s, então 500 + 250 pts/s
+			// cobre jogo rápido de verdade e barra saltos instantâneos no ranking.
+			long cap = 500L + (effectiveMs * 250L) / 1_000L;
+			return score <= Math.min(jogo.maxScore(), cap);
+		}
 		if (jogo == Experiencia.DESVIA) {
 			// Desvia soma 16 pts/s de distância, 60 por estrela (uma a cada 1,7 s ou mais) e 25 por
 			// rasante (meteoro a cada 0,42 s no mínimo): o teto teórico fica abaixo de 140 pts/s.
