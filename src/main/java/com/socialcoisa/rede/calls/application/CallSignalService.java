@@ -16,6 +16,7 @@ import com.socialcoisa.rede.calls.domain.CallParticipantState;
 import com.socialcoisa.rede.calls.domain.CallSession;
 import com.socialcoisa.rede.calls.domain.CallSignal;
 import com.socialcoisa.rede.calls.domain.CallSignalKind;
+import com.socialcoisa.rede.shared.sanctions.SanctionGate;
 import com.socialcoisa.rede.shared.security.UserRateLimiter;
 import com.socialcoisa.rede.shared.web.ApiException;
 
@@ -36,16 +37,19 @@ public class CallSignalService {
 	private final CallAudience audience;
 	private final CallMediaSettings media;
 	private final UserRateLimiter rateLimiter;
+	private final SanctionGate sanctionGate;
 	private final ApplicationEventPublisher events;
 	private final Clock clock;
 
 	public CallSignalService(CallRepository calls, CallSignalRepository signals, CallAudience audience,
-			CallMediaSettings media, UserRateLimiter rateLimiter, ApplicationEventPublisher events, Clock clock) {
+			CallMediaSettings media, UserRateLimiter rateLimiter, SanctionGate sanctionGate,
+			ApplicationEventPublisher events, Clock clock) {
 		this.calls = calls;
 		this.signals = signals;
 		this.audience = audience;
 		this.media = media;
 		this.rateLimiter = rateLimiter;
+		this.sanctionGate = sanctionGate;
 		this.events = events;
 		this.clock = clock;
 	}
@@ -67,6 +71,8 @@ public class CallSignalService {
 			throw new ApiException(413, "SIGNAL_TOO_LARGE",
 				"Sinal excede o tamanho maximo permitido (" + CallMediaSettings.SIGNAL_MAX_BYTES + " bytes).");
 		}
+		sanctionGate.requireNotRestricted(fromUserId);
+		rateLimiter.require(fromUserId, UserRateLimiter.CALL_SIGNAL);
 		CallSession call = requireCall(callId);
 		audience.requireMember(call, fromUserId);
 		audience.requireMember(call, recipient);
@@ -78,7 +84,6 @@ public class CallSignalService {
 			throw new ApiException(409, "CALL_PARTICIPANT_NOT_IN_ROOM",
 				"Os dois lados precisam estar na sala para trocar sinais.");
 		}
-		rateLimiter.require(fromUserId, UserRateLimiter.CALL_SIGNAL);
 		Instant now = clock.instant();
 		CallSignal signal = signals.create(callId, fromUserId, recipient, kind, payload, now);
 		events.publishEvent(new CallSignalPosted(callId, signal.id(), fromUserId, recipient, kind));

@@ -1300,7 +1300,8 @@ em [`CHAMADAS.md`](CHAMADAS.md).
 | POST | `/api/events/{eventId}/calls` | Abre (ou entra n)o "Tamo junto" do encontro | Sim |
 | GET | `/api/events/{eventId}/calls/open` | Chamada aberta do encontro | Sim |
 
-A denúncia de chamada só aceita quem **entrou** na sala (`NOT_IN_CALL`), recusa apontar a si mesmo
+A denúncia de chamada exige que quem denuncia também **tenha entrado** na sala (`NOT_IN_CALL`) e
+só aceita apontar quem entrou (`NOT_IN_CALL`), recusa apontar a si mesmo
 (`INVALID_REPORTED_USER`) e a repetição (`409 ALREADY_REPORTED`). O `mediaId` é a captura do momento,
 enviada antes com propósito `REPORT_CAPTURE`; ela não é publicada e só é servida a moderadores.
 
