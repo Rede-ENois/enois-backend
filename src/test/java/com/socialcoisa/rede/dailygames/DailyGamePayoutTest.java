@@ -86,7 +86,7 @@ class DailyGamePayoutTest {
 
     @Test void wordPayoutRanksByAttemptsAndExcludesThoseWhoMissed() {
 		JdbcTemplate jdbc = jdbc("db/migration/V118__daily_word_games.sql", "db/migration/V119__daily_maze_games.sql",
-			"db/migration/V247__daily_games_integrity_flag.sql");
+			"db/migration/V247__daily_games_integrity_flag.sql", "db/migration/V412__daily_word_double_bet.sql");
         MutableClock clock = new MutableClock(T0);
         DailyWordService service = new DailyWordService(jdbc, clock, org.mockito.Mockito.mock(com.socialcoisa.rede.coin.application.CoinService.class));
         jdbc.update("insert into daily_word_challenges values (?,?)", Date.valueOf(DAY), "AMORA");

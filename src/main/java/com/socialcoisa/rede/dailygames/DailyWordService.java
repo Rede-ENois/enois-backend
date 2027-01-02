@@ -705,22 +705,49 @@ public class DailyWordService {
 		return stateFor(day, user);
 	}
 
+	/** Linha do ranking do dia antes de anexar os dados do Dobrar aposta. */
+	private record Ranked(String userId, String username, String name, int attempts, String completedAt,
+			boolean doubled) {
+	}
+
+	/**
+	 * Fonte unica do ranking do Palavras para um dia: vitorias validas (sem flag de integridade),
+	 * ordenadas por menor numero de tentativas na palavra principal, depois menor horario de
+	 * conclusao no servidor, depois username e id. O Dobrar aposta nao entra nas tentativas nem no
+	 * horario: ganhar so marca o bonus; perder muda a sessao principal para LOST e ela sai daqui.
+	 */
+	private List<Ranked> ranked(LocalDate day) {
+		return jdbc.query("select s.user_id,u.username,u.name,count(g.attempt_no) as attempts,"
+			+ "s.completed_at,s.double_bonus " + RANKED_WINS
+			+ "group by s.user_id,u.username,u.name,s.completed_at,s.double_bonus "
+			+ "order by count(g.attempt_no) asc,min(s.completed_at) asc,u.username asc,s.user_id asc",
+			(r, n) -> new Ranked(r.getString(1), r.getString(2), r.getString(3), r.getInt(4),
+				r.getTimestamp(5).toInstant().toString(), r.getBoolean(6)),
+			Date.valueOf(day));
+	}
+
 	@Transactional(readOnly = true)
 	public Ranking leaderboard() {
-		Date day = Date.valueOf(today());
-		Map<String, int[]> doubleSolved = solvedDoubleAttempts(day);
-		List<Entry> items = jdbc.query("select u.username,u.name,count(g.attempt_no) as attempts,s.completed_at,"
-			+ "s.double_bonus,s.user_id " + RANKED_WINS
-			+ "group by u.username,u.name,s.completed_at,s.double_bonus,s.user_id "
-			+ "order by attempts asc,s.completed_at asc,u.username asc limit 100",
-			(r, n) -> {
-				boolean doubled = r.getBoolean(5);
-				int[] solved = doubled ? doubleSolved.get(r.getString(6)) : null;
-				return new Entry(r.getString(1), r.getString(2), r.getInt(3),
-					r.getTimestamp(4).toInstant().toString(), doubled,
-					solved != null && solved[0] > 0 ? solved[0] : null,
-					solved != null && solved[1] > 0 ? solved[1] : null);
-			}, day);
+		return leaderboard(null);
+	}
+
+	/**
+	 * Ranking publico do dia pedido (sem data = hoje; o historico aceita qualquer dia passado, mas
+	 * nunca o futuro). A fila de premiacao e a notificacao usam exatamente a mesma ordem.
+	 */
+	@Transactional(readOnly = true)
+	public Ranking leaderboard(LocalDate requestedDate) {
+		LocalDate day = requestedDate == null ? today() : requestedDate;
+		if (day.isAfter(today())) {
+			throw new ApiException(400, "INVALID_CHALLENGE_DATE", "Ranking de um dia futuro nao existe.");
+		}
+		Map<String, int[]> doubleSolved = solvedDoubleAttempts(Date.valueOf(day));
+		List<Entry> items = ranked(day).stream().limit(100).map(row -> {
+			int[] solved = row.doubled() ? doubleSolved.get(row.userId()) : null;
+			return new Entry(row.username(), row.name(), row.attempts(), row.completedAt(), row.doubled(),
+				solved != null && solved[0] > 0 ? solved[0] : null,
+				solved != null && solved[1] > 0 ? solved[1] : null);
+		}).toList();
 		return new Ranking(items);
 	}
 
@@ -745,8 +772,6 @@ public class DailyWordService {
 	/** Accounts in the day's ranking order, without the 100 cap and without who missed: the prize queue. */
 	@Transactional(readOnly = true)
 	public List<String> payoutOrder(LocalDate day) {
-		return jdbc.query("select s.user_id " + RANKED_WINS + "group by s.user_id,u.username "
-			+ "order by count(g.attempt_no) asc,min(s.completed_at) asc,u.username asc",
-			(r, n) -> r.getString(1), Date.valueOf(day));
+		return ranked(day).stream().map(Ranked::userId).toList();
 	}
 }
