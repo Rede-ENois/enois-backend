@@ -184,6 +184,19 @@ public class RbuDistributor {
 
 	/** Comando do admin (e dos testes): tenta fechar UM dia específico. */
 	public DayOutcome closeDay(LocalDate day) {
+		// Serializa também as chamadas diretas (painel/admin, testes e o agendador): sem isso duas
+		// execuções simultâneas leem o ciclo como ausente e ambas tentam reservar/pagar o mesmo dia.
+		// O lock é reentrante, então runRecovery pode continuar chamando closeDay dentro dele.
+		running.lock();
+		try {
+			return closeDaySerializado(day);
+		}
+		finally {
+			running.unlock();
+		}
+	}
+
+	private DayOutcome closeDaySerializado(LocalDate day) {
 		if (day.isAfter(clock.today())) {
 			throw new ApiException(400, "RBU_FUTURE_DAY", "Não dá para pagar o RBU de um dia que ainda não aconteceu.");
 		}
