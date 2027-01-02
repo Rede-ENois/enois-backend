@@ -122,3 +122,67 @@ estado inicial e prévia sem gravar, teto offline de 8 h, virada de dia/reset de
 primeiras melhorias/objetivos com pagamento idempotente na carteira, funcionários/receitas com
 requisitos e bônus, nível máximo, bloqueio por orçamento de emissão sem perder o objetivo,
 validação de requisições/401 e concorrência otimista cobrando uma única vez.
+
+# Mina Infinita (R8 — backend)
+
+Jogo persistente nº 17 (clicker incremental de mineração). Estado em
+`experiencia_persistent_states` (game `mina`) com concorrência otimista pela versão, relógio só do
+servidor, minério e cristais como recursos internos não transferíveis e não convertíveis em
+Faíscas. Faíscas só saem pelos **marcos de profundidade**, pagos pelo orçamento oficial de emissão.
+
+## Endpoints (sessão obrigatória)
+
+- `GET /experiencias/mina`: cria o estado na primeira leitura (versão 1) e devolve a prévia do tick
+  sem gravar. Resposta: `game`, `version`, `servidorEm`, `ultimaSincronizacao`, `minerio`,
+  `minerioPorHora`, `cristais`, `profundidade`, `profundidadeMax` (50), `poderPorClique`,
+  `bonusPercentual`, `producaoLimitadaOffline`, `chefeHp`, `chefeMaxHp`, `melhorias[]` (`id`,
+  `nivel`, `nivelMax`, `proximoCusto`, `usaCristais`, `desbloqueada`, `requisitoProfundidade`,
+  `producaoPorHora`), `reliquias[]` e `marcos[]` (`id`, `profundidade`, `recompensaMf`,
+  `alcancado`, `resgatado`).
+- `POST /experiencias/mina/minerar` `{ expectedVersion, cliques }` (cliques 1..25): soma
+  `cliques × poderPorClique` de minério.
+- `POST /experiencias/mina/melhorar` `{ expectedVersion, melhoriaId }`: compra o próximo nível de
+  `picareta`, `aprendiz`, `duende` ou `forja` (ver catálogo).
+- `POST /experiencias/mina/escavar` `{ expectedVersion }`: paga o custo da próxima profundidade e
+  avança; quando a próxima profundidade é múltipla de 5 (5, 10, …, 50), ela para numa
+  **rocha-chefe** com `chefeHp = 25 × profundidade` sem avançar até ser quebrada.
+- `POST /experiencias/mina/golpear` `{ expectedVersion, cliques }` (1..25): causa
+  `cliques × poderPorClique` na rocha-chefe ativa; ao zerar, avança para a profundidade do chefe e
+  concede cristais (`1 + profundidade/10`) e a relíquia daquele andar (`reliquia_<profundidade>`).
+- `POST /experiencias/mina/resgatar` `{ expectedVersion, marcoId }`: resgata um marco de
+  profundidade já alcançado, pagando Faíscas via `ExperienciaEmissionService` (ref idempotente
+  `marco:<id>`); devolve `{ amountMf, alreadyGranted, mina }`. Retry devolve
+  `alreadyGranted: true` sem nova cobrança nem mudança de versão.
+
+## Catálogo e fórmulas
+
+- **Picareta** (nível 1..20, custo em minério `round(15 × 1,55^(nível−1))`): +1 de poder base por
+  nível; `poderPorClique = max(1, floor(nível × percentual / 100))`.
+- **Aprendiz** (0..25, custo `round(30 × 1,55^nível)`): +180 minério/h por nível.
+- **Duende** (0..15, exige profundidade ≥ 5, custo `round(300 × 1,65^nível)`): +720 minério/h por
+  nível.
+- **Forja** (0..10, custo `nível + 1` cristais): +25% de bônus por nível.
+- **Relíquias:** uma a cada chefe vencido (`profundidade / 5`, até 10), +5% cada.
+- `percentual = 100 + 25 × forja + 5 × relíquias`; `minerioPorHora = floor((180×aprendiz +
+  720×duende) × percentual / 100)`.
+- **Profundidade:** custo em minério `round(20 × 1,32^(profundidade−1))`; máximo 50.
+  `chefeHp` máximo 1250 no andar 50.
+- **Tick offline:** acumula desde `lastTickAt` com resto inteiro em ms e **teto de 8 h** por
+  sincronização (`producaoLimitadaOffline`), sem andar para trás; ações materializam o tick.
+- **Marcos:** `profundidade_5` (2 faíscas), `profundidade_10` (3 faíscas) e `profundidade_20`
+  (5 faíscas), uma vez por conta; o resgate respeita o orçamento oficial (10 faíscas/dia e 40/semana
+  por jogador; 2.000/dia globais por jogo). Estouro → `429 EXPERIENCIA_ORCAMENTO_ESGOTADO` sem
+  gravar estado nem creditar.
+- **Erros:** `400 MINA_REQUISICAO_INVALIDA`, `MINA_CLIQUES_INVALIDOS`,
+  `MINA_MELHORIA_DESCONHECIDA`, `MINA_MINERIO_INSUFICIENTE`, `MINA_CRISTAIS_INSUFICIENTES`,
+  `MINA_MARCO_DESCONHECIDO`; `409 EXPERIENCIA_ESTADO_CONFLITO`, `MINA_MELHORIA_MAXIMA`,
+  `MINA_MELHORIA_BLOQUEADA`, `MINA_CHEFE_ATIVO`, `MINA_SEM_CHEFE`, `MINA_PROFUNDIDADE_MAXIMA`,
+  `MINA_MARCO_NAO_ALCANCADO`; `401` sem sessão.
+
+## Testes
+
+`MinaIdleTests` (5 testes de integração com relógio mutável e H2/Flyway): estado inicial e
+primeiros cliques/melhorias; teto offline de 8 h sobre a produção do aprendiz; escavação até o
+chefe do andar 5, golpes, relíquia, cristais, forja e bloqueio do duende; marcos pagando Faíscas
+pelo ledger oficial com retry idempotente e orçamento apertado (429 sem perder o marco); validação
+de requisições/401 e concorrência otimista cobrando uma única vez.
