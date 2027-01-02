@@ -107,11 +107,24 @@ conta da pessoa:
   qualquer resposta usada nos 180 dias anteriores.
 - `GET /daily-games/words/categories` devolve apenas contagens por categoria/dificuldade, sem
   expor as respostas. A mecânica de 6 tentativas, marcas, streaks, ranking e prêmios permanece.
+- **Classificação do dia:** o ranking considera só a palavra principal. Entram as sessões
+  `WON` sem `integrity_flag`, em ordem por **menor número de tentativas** na palavra principal,
+  depois **menor `completed_at`** registrado no servidor, depois `username` e, por fim, `user_id`
+  (id interno estável). Quem não completou ou perdeu fica fora. `leaderboard(date)` e
+  `payoutOrder(day)` leem a mesma ordenação (`ranked(day)`): a notificação de fechamento usa a
+  posição entre as contas elegíveis (as mesmas do prêmio, então a posição só melhora em relação
+  ao ranking público); o ranking público nunca diverge da fila do prêmio na ordem relativa.
+- `GET /daily-games/words/leaderboard` aceita `date` opcional (`YYYY-MM-DD`, hoje por padrão;
+  qualquer dia passado para histórico, nunca o futuro) para o ranking ser exatamente o do
+  desafio exibido, inclusive na retomada de ontem.
 - **Dobrar aposta (Duetto):** depois de vencer o desafio normal, a pessoa pode iniciar uma
   aposta dupla com duas respostas do dia e 6 tentativas compartilhadas; cada palpite é avaliado
-  nos dois quadros. Acertar as duas até a 6ª tentativa marca a sessão principal como
-  `double_bonus` e dobra o prêmio de faíscas do dia; falhar em uma delas muda a sessão principal
-  para `LOST`, tirando a pessoa do ranking e do prêmio. Endpoints:
+  nos dois quadros. As tentativas e o `completed_at` do duetto ficam em tabelas próprias e
+  **nunca alteram a classificação da palavra principal**. Acertar as duas até a 6ª tentativa
+  marca a sessão principal como `double_bonus` e dobra o prêmio de faíscas do dia (o nome ganha o
+  selo "Dobrou a aposta" com as tentativas de cada palavra); falhar em uma delas muda a sessão
+  principal para `LOST`, tirando a pessoa do ranking e do prêmio. Quem não participa ou começa e
+  não termina mantém posição e prêmio normais. Endpoints:
   `GET /daily-games/words/double/today`, `POST /daily-games/words/double/today/start` e
   `POST /daily-games/words/double/today/guesses` (com `date` opcional para retomada do dia
   anterior). As respostas das duas palavras só são reveladas após o fim da aposta.

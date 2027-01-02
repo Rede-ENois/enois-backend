@@ -24,7 +24,7 @@ public class DailyWordController {
         return games.guess(users.resolve(token).id().value(),request.guess(),request.requestId(),date);
     }
     @GetMapping("/leaderboard")
-    public DailyWordService.Ranking leaderboard() { return games.leaderboard(); }
+    public DailyWordService.Ranking leaderboard(@RequestParam(required=false) LocalDate date) { return games.leaderboard(date); }
     @GetMapping("/categories")
     public DailyWordService.WordCatalog categories() { return games.catalog(); }
     @GetMapping({"/ache-facil/today", "/today/ache-facil"})
