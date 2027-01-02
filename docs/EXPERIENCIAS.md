@@ -60,3 +60,65 @@ estado persistente (401, 400, 409 de concorrência, limite de tamanho, isolament
 loja cosmética (catálogo, posse, compra, retry idempotente, saldo insuficiente, item inválido)
 e orçamento de emissão (idempotência, teto diário do jogador, semanal com reabertura após 7 dias,
 global diário por jogo, orçamento separado por jogo e limites por concessão).
+
+# Taverna Idle (R6 — backend)
+
+Jogo persistente nº 16 (gerenciamento incremental). O estado vive em
+`experiencia_persistent_states` (game `taverna`), com concorrência otimista pela versão e todo o
+progresso calculado no **relógio do servidor** (nada de confiar no relógio do cliente). Moedas e
+reputação da taverna são recursos internos de jogo: não são transferíveis nem convertíveis em
+Faíscas; a única saída em Faíscas são os objetivos diários, pagos pelo orçamento oficial de
+emissão.
+
+## Endpoints
+
+- `GET /experiencias/taverna` (sessão): cria o estado na primeira leitura (versão 1) e devolve a
+  prévia do tick sem gravar nem mudar a versão. Resposta: `game`, `version`, `servidorEm`,
+  `ultimaSincronizacao`, `moedas`, `moedasPorHora`, `reputacao`, `reputacaoPorHora`,
+  `producaoLimitadaOffline`, `melhorias[]` (`id`, `nivel`, `nivelMax`, `proximoCusto`,
+  `producaoPorHora`), `funcionarios[]` (`id`, `contratado`, `custo`, `requisitoMelhoria`,
+  `requisitoNivel`, `bonusProducaoPercentual`, `bonusReputacaoPorHora`), `receitas[]` (`id`,
+  `desbloqueada`, `requisitoCozinha`, `bonusProducaoPercentual`), `dia` e `objetivos[]` (`id`,
+  `progresso`, `alvo`, `recompensaMf`, `concluido`, `resgatado`).
+- `POST /experiencias/taverna/melhorar` `{ "expectedVersion", "melhoriaId" }` (sessão): compra a
+  próxima melhoria com moedas da taverna; devolve o snapshot atualizado.
+- `POST /experiencias/taverna/contratar` `{ "expectedVersion", "funcionarioId" }` (sessão):
+  contrata um funcionário se o requisito e as moedas permitirem; devolve o snapshot.
+- `POST /experiencias/taverna/resgatar` `{ "expectedVersion", "objetivoId" }` (sessão): resgata
+  um objetivo diário concluído e credita Faíscas via `ExperienciaEmissionService` (ledger
+  oficial); devolve `{ amountMf, alreadyGranted, taverna }`. Repetir o resgate devolve
+  `alreadyGranted: true` sem cobrar orçamento de novo.
+
+## Regras
+
+- **Tick offline:** acumula `produção/hora × tempo decorrido` desde `lastTickAt` (com resto
+  inteiro em milissegundos para não perder frações entre requisições), com **teto de 8 h** por
+  sincronização (`producaoLimitadaOffline: true` quando o tempo excedeu o teto; o relógio não
+  anda para trás e timestamp futuro é tratado como zero). Reputação acumula
+  `12/h` base + `6/h` com o bardo. Ações materializam o tick e gravam `lastTickAt = agora`.
+- **Melhorias:** `mesas` (inicial 1, máx 25, custo base 15 × 1,6^nível, +60/h por nível),
+  `cozinha` (inicial 0, máx 20, custo base 40 × 1,7^nível, +45/h por nível) e
+  `adega` (inicial 0, máx 20, custo base 60 × 1,75^nível, +30/h por nível).
+- **Funcionários:** `criado` (120 moedas, +15% produção), `cozinheira` (260 moedas, exige
+  cozinha ≥ 2, +25% produção) e `bardo` (600 moedas, exige mesas ≥ 3, +10% produção e +2
+  reputação/h). Bônus de produção são aditivos sobre a produção base.
+- **Receitas:** desbloqueadas por cozinha ≥ 1 (`sopa_raizes`), ≥ 3 (`ensopado_viajante`) e ≥ 5
+  (`assado_casa`), cada uma +5% de produção.
+- **Objetivos diários** (dia no fuso `America/Sao_Paulo`, resetam na virada): `melhorias` (2
+  melhorias → 2 faíscas), `moedas` (300 moedas produzidas → 2 faíscas) e `reputacao` (4 de
+  reputação → 1 faísca), totalizando 5 faíscas/dia dentro dos tetos de emissão (10/dia,
+  40/semana). Ref idempotente `experiencias:taverna:emissao:<userId>:obj:<dia>:<objetivo>`.
+- **Erros:** `401` sem sessão; `400 TAVERNA_REQUISICAO_INVALIDA`,
+  `TAVERNA_MELHORIA_DESCONHECIDA`, `TAVERNA_FUNCIONARIO_DESCONHECIDO`,
+  `TAVERNA_OBJETIVO_DESCONHECIDO`, `TAVERNA_MOEDAS_INSUFICIENTES`; `409
+  EXPERIENCIA_ESTADO_CONFLITO` (versão velha), `TAVERNA_MELHORIA_MAXIMA`,
+  `TAVERNA_FUNCIONARIO_BLOQUEADO`, `TAVERNA_FUNCIONARIO_CONTRATADO`,
+  `TAVERNA_OBJETIVO_INCOMPLETO`; `429 EXPERIENCIA_ORCAMENTO_ESGOTADO` (orçamento de emissão).
+
+## Testes
+
+`TavernaIdleTests` (5 testes de integração com relógio mutável no contexto Spring e H2/Flyway):
+estado inicial e prévia sem gravar, teto offline de 8 h, virada de dia/reset de objetivos,
+primeiras melhorias/objetivos com pagamento idempotente na carteira, funcionários/receitas com
+requisitos e bônus, nível máximo, bloqueio por orçamento de emissão sem perder o objetivo,
+validação de requisições/401 e concorrência otimista cobrando uma única vez.
