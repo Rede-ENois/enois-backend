@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.socialcoisa.rede.coin.application.CoinService;
 import com.socialcoisa.rede.coin.application.port.out.CoinLedgerRepository;
 import com.socialcoisa.rede.coin.domain.RewardEligibility;
+import com.socialcoisa.rede.games.application.ExperienciasAchievementsService;
 import com.socialcoisa.rede.games.domain.Experiencia;
 import com.socialcoisa.rede.profile.application.port.out.UserProfileRepository;
 import com.socialcoisa.rede.profile.domain.UserProfile;
@@ -62,14 +63,17 @@ class ExperienciasController {
 	private final CurrentUserResolver currentUserResolver;
 	private final JdbcTemplate jdbc;
 	private final Clock clock;
+	private final ExperienciasAchievementsService achievements;
 
 	ExperienciasController(CoinService coins, UserProfileRepository profiles,
-			CurrentUserResolver currentUserResolver, JdbcTemplate jdbc, Clock clock) {
+			CurrentUserResolver currentUserResolver, JdbcTemplate jdbc, Clock clock,
+			ExperienciasAchievementsService achievements) {
 		this.coins = coins;
 		this.profiles = profiles;
 		this.currentUserResolver = currentUserResolver;
 		this.jdbc = jdbc;
 		this.clock = clock;
+		this.achievements = achievements;
 	}
 
 	record RodadaRequest(String game) {
@@ -102,6 +106,7 @@ class ExperienciasController {
 
 	record PerfilView(int streakDays, int longestStreak, boolean playedToday, List<PerfilJogoView> games) {
 	}
+
 
 	private record RunRow(String userId, String game, String status, Instant startedAt, Integer score, Long durationMs,
 			Integer mistakes, long lostMf, String rewardStatus, boolean lossWaived, long recordBonusMf) {
@@ -237,6 +242,7 @@ class ExperienciasController {
 			where id = ?
 			""", status, lossWaived, recordBonusMf, runId);
 		int bestScore = updateScore(userId, jogo.id(), score, now);
+		achievements.evaluate(userId, jogo, score, now);
 		int rank = rankOf(jogo.id(), userId);
 		return new ResultadoView(jogo.id(), score, jogo.goal(), rewardMf, status, lostMf, lossWaived,
 			recordBonusMf, bestScore, rank);
@@ -414,6 +420,12 @@ class ExperienciasController {
 			games.add(new PerfilJogoView(jogo.id(), bestScore, bestScore > 0 ? rankOf(jogo.id(), userId) : 0));
 		}
 		return new PerfilView(streak, longest, playedToday, games);
+	}
+
+	@GetMapping("/conquistas")
+	ExperienciasAchievementsService.ConquistasView conquistas(
+			@RequestHeader(value = "X-Session-Token", required = false) String token) {
+		return achievements.view(currentUserResolver.resolve(token).id().value());
 	}
 
 	@GetMapping("/ranking")
