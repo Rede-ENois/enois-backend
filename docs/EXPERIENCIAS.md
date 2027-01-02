@@ -320,3 +320,139 @@ missões idempotentes; risco opcional em ouro (confirmação obrigatória, fuga,
 derrota com perda da aposta e meia vida, bloqueios); orçamento de emissão apertado com retry
 idempotente e 429 sem marcar conquista, diária com reset de dia e concorrência otimista em ação
 de combate.
+
+# Última Fortaleza (R13 — backend)
+
+Jogo persistente nº 19 (tower defense estratégico por ondas, com simulação autoritativa no
+servidor). Estado em `experiencia_persistent_states` (game `fortaleza`), concorrência otimista pela
+versão. Ouro de partida, torres e pontuação são internos do jogo e não convertíveis em Faíscas.
+Faíscas só saem pelo **orçamento oficial de emissão**: conquistas de campanha (7 faíscas no
+total, uma vez por conta) e prêmio do desafio diário (2 faíscas; entrada opcional de 1 faísca
+confirmada antes, perdida em derrota/abandono). Migração aditiva `V435__fortaleza_scores.sql`
+(tabela `experiencia_fortaleza_scores` para o ranking por mapa/dificuldade).
+
+## Endpoints (sessão obrigatória, exceto o ranking)
+
+- `GET /experiencias/fortaleza`: cria o estado na primeira leitura (v1) e devolve a view:
+  `game`, `version`, `servidorEm`, `situacao` (`ocioso`/`ativa`/`vitoria`/`derrota`), `partida`
+  (`mapa`, `dificuldade`, `modo` `campanha`/`desafio`, `vida`, `vidaMax`, `ouro`, `onda`
+  concluídas, `ondasTotais`, `proximaOnda`, `pontuacao`, `entradaPaga`, `torres[]` com `id`,
+  `tipo`, `x`, `y`, `nivel`, `nivelMax`, `especializacao`, `custoMelhoria`,
+  `custoEspecializacao`, `especializacoesDisponiveis[]`, `dano`, `tipoDano`, `cadenciaTicks`,
+  `alcance`, `areaRaio`, `slowPercent`, `bonusDanoPercent`, `bonusCadenciaPercent`, `vendaValor`),
+  `ultimoResultado` (`mapa`, `dificuldade`, `modo`, `pontuacao`, `ondas`, `ondasTotais`, `vida`,
+  `vitoria`, `recorde`), `mapas[]` (`id`, `ondas`, `vidaBase`, `ouroBase`, `colunas` 9, `linhas` 9,
+  `caminho[{x,y}]`), `desafio` (`dia`, `mapa`, `dificuldade`, `ondas` 8, `entradaMf` 1000,
+  `premioMf` 2000, `entradaPaga`, `venceu`, `resgatado`), `conquistas[]` (`id`, `recompensaMf`,
+  `alcancada`, `resgatada`) e `melhorOnda`.
+- `POST /experiencias/fortaleza/partida` `{ expectedVersion, mapa, dificuldade }`: inicia partida
+  de campanha (exige nenhuma partida ativa → 409 `FORTALEZA_PARTIDA_ATIVA`). Sorteia a seed da
+  onda com o RNG persistido do estado; vida e ouro iniciais vêm do mapa × dificuldade.
+- `POST /experiencias/fortaleza/desafio/iniciar` `{ expectedVersion, entradaFaiscas?,
+  confirmarEntrada? }`: inicia o desafio diário (mapa `serpentina`, dificuldade `normal`, seed
+  fixa do dia em São Paulo, 8 ondas, 20 de vida, 180 de ouro). `entradaFaiscas` aceita 0 (treino
+  grátis, sem prêmio) ou 1 (paga 1 faísca via `CoinService.loseToTreasury`, ref
+  `experiencias:fortaleza:desafio:<dia>:entrada:<userId>`, exige `confirmarEntrada: true`; saldo
+  insuficiente → 400 `FORTALEZA_FAISCAS_INSUFICIENTES`). A entrada é cobrada uma vez por dia;
+  repetir no mesmo dia não cobra de novo. Derrota ou abandono não devolvem a entrada.
+- `POST /experiencias/fortaleza/onda/iniciar` `{ expectedVersion }`: simula a próxima onda no
+  servidor e devolve `{ relatorio, fortaleza }`. `relatorio`: `onda`, `abates`, `vazamentos`,
+  `ouroGanho`, `pontuacaoGanha`, `danoTotal`, `curas`, `invocacoes`, `vidaRestante`,
+  `ondaConcluida`, `vitoria`, `derrota`, `eventos[]` (`tick`, `tipo`, `ref`, `valor`; tipos
+  `abate`, `vazamento`, `cura`, `invocacao`, limitado a 300). Onda limpa não final avança `onda`
+  e mantém a partida ativa; a última onda vira `vitoria` (bônus de pontuação `vida × 30`);
+  vazamentos até zerar a vida viram `derrota`. Ambos registram o resultado no ranking e limpam
+  `partida`.
+- `POST /experiencias/fortaleza/torre` `{ expectedVersion, tipo, x, y }`: constrói torre no
+  tabuleiro 9×9 (célula fora do caminho, livre e dentro do grid; máximo 40 torres).
+- `POST /experiencias/fortaleza/torre/melhorar` `{ expectedVersion, torreId }`: sobe o nível
+  (1→2→3) pagando o custo do nível atual.
+- `POST /experiencias/fortaleza/torre/especializar` `{ expectedVersion, torreId, especializacao }`:
+  no nível 3 e sem especialização, escolhe uma das duas especializações da torre.
+- `POST /experiencias/fortaleza/torre/vender` `{ expectedVersion, torreId }`: remove a torre e
+  devolve 60% do total investido (base + melhorias + especialização).
+- `POST /experiencias/fortaleza/abandonar` `{ expectedVersion }`: encerra a partida ativa sem
+  registrar resultado (entrada do desafio, se paga, é perdida).
+- `POST /experiencias/fortaleza/conquista/resgatar` `{ expectedVersion, conquistaId }`: paga a
+  conquista alcançada pelo `ExperienciaEmissionService` (ref `conquista:<id>`); devolve
+  `{ amountMf, alreadyGranted, fortaleza }`. Retry é idempotente; 429 não marca nem grava.
+- `POST /experiencias/fortaleza/desafio/resgatar` `{ expectedVersion }`: paga 2 faíscas se o
+  desafio do dia foi vencido com entrada paga (ref `desafio:<dia>`); devolve o mesmo formato.
+  Sem entrada paga → 409 `FORTALEZA_DESAFIO_SEM_ENTRADA`; sem vitória → 409
+  `FORTALEZA_DESAFIO_NAO_VENCIDO`. O dia vira no fuso de São Paulo e zera entrada/vitória/resgate.
+- `GET /experiencias/fortaleza/ranking?mapa=&dificuldade=` (público): top 20 por
+  `pontuacao desc, achieved_at asc, user_id asc` com `rank`, `username`, `name`, `pontuacao`,
+  `ondas`, `vitoria`; mapa/dificuldade inválidos → 400.
+
+## Catálogo e regras
+
+- **Mapas (9×9):** `vau_do_rio` (12 ondas, 20 de vida, 120 de ouro, chefe `chefe_capitao`),
+  `serpentina` (14 ondas, 18 de vida, 130 de ouro, chefe `chefe_colosso`) e `ultima_muralha`
+  (15 ondas, 16 de vida, 140 de ouro, chefe `chefe_arquimago`), cada um com um caminho próprio de
+  células adjacentes.
+- **Dificuldades:** `facil` (+5 vida, 120% ouro, 80% vida inimiga, 90% velocidade, 110%
+  recompensa), `normal` (100%) e `dificil` (−4 vida, 90% ouro, 135% vida inimiga, 110%
+  velocidade, 90% recompensa).
+- **Torres (nível 1→2→3, especialização no nível 3):**
+  - `arqueira` (custo 50, melhorias 45/70, especialização 85, dano físico único; dano 14/19/25,
+    cadência 8/8/7 ticks de 100 ms, alcance 26/27/28): `arqueira_precisa` (dano ×1,6, alcance +4)
+    ou `arqueira_rajada` (dano ×0,8, cadência ×0,57).
+  - `morteiro` (custo 80, melhorias 65/95, especialização 110, dano físico em área; dano
+    26/34/44, cadência 20/20/19, alcance 34/35/36, área 12/12/13): `morteiro_metralha` (dano
+    ×1,15, cadência ×0,95, área +4) ou `morteiro_pesado` (dano ×1,7, cadência ×1,37, alcance +1,
+    área +1).
+  - `gelo` (custo 60, melhorias 50/75, especialização 95, dano mágico em área com lentidão;
+    dano 6/9/12, cadência 14/13/12, alcance 28/29/30, área 14/15/16, lentidão 35%/40%/45% por 20
+    ticks): `gelo_permafrost` (lentidão 60% por 26 ticks, área +1) ou `gelo_fragmentos` (dano
+    ×2,3, cadência ×0,9, área −1).
+  - `estandarte` (custo 70, melhorias 55/80, especialização 100, suporte sem ataque; alcance
+    25/27/30, bônus de dano +20%/28%/36% para torres de ataque no alcance): `estandarte_guerra`
+    (+55% dano) ou `estandarte_tambor` (+25% dano e −25% cadência). Bônus acumulam entre
+    estandartes com teto de +100% dano e −60% cadência.
+- **Inimigos comuns:** `batedor` (45 vida, velocidade 30, 5 ouro, 10 pts), `soldado` (90, 20,
+  resistência física 15% e mágica 10%, 8 ouro, 15 pts), `espectral` (110, 24, 70% físico, imune a
+  lentidão, 13 ouro, 22 pts), `blindado` (160, 13, 60% físico, 14 ouro, 25 pts), `curandeiro`
+  (120, 16, 20%/20%, cura 10 de vida a cada 12 ticks em aliados num raio de 1,8 célula, 15 ouro,
+  25 pts) e `brutamontes` (260, 12, 30%/30%, 22 ouro, 40 pts). Desbloqueio por onda: batedor 1,
+  soldado 2, espectral 3, blindado 4, curandeiro 5, brutamontes 7.
+- **Chefes (onda final):** `chefe_capitao` (900 vida, 14 vel., 25%/15%, invoca 2 batedores ao
+  chegar a 50% da vida, 60 ouro, 150 pts), `chefe_colosso` (1600, 10, 60%/10%, imune a lentidão,
+  80 ouro, 200 pts) e `chefe_arquimago` (1300, 13, 15%/55%, cura 14 a cada 10 ticks num raio de
+  2 células, 75 ouro, 180 pts).
+- **Ondas:** composição determinística por mapa/dificuldade/onda/seed; orçamento de peso cresce
+  `3 + 2×onda + onda/3` (chefe à parte, com adds `6 + onda`), intervalo de spawn
+  `max(6, 18 − onda)` ticks (+ jitter 0..3), vida dos inimigos `100% + 5%×(onda−1)` (até +80%)
+  vezes o percentual da dificuldade, velocidade e recompensa conforme a dificuldade.
+- **Combate simulado:** ticks de 100 ms; torre ataca o inimigo mais avançado no alcance; área
+  atinge todos num raio ao redor do alvo; dano `danoEfetivo × (100 − resistência)/100` mínimo 1;
+  lentidão aplicada por dano mágico em quem não é imune; suporte amplia dano/cadência das torres
+  de ataque no seu alcance; `curandeiro`/`arquimago` curam aliados periodicamente; `capitao`
+  invoca batedores ao cruzar 50%; vazamentos tiram 1 de vida; fim de onda quando todos os spawns
+  saíram e não restam inimigos vivos.
+- **Conquistas (Faíscas):** `conquista_onda_10` (concluir 10 ondas em qualquer partida de
+  campanha, 1 faísca), `conquista_vitoria_vau` (2), `conquista_vitoria_serpentina` (2),
+  `conquista_vitoria_muralha` (2) e `conquista_lenda` (vencer no `dificil`, 1) — total 7 faíscas
+  uma vez por conta. O desafio diário paga 2 faíscas (entrada de 1), então o máximo diário é 10
+  faíscas (teto do orçamento oficial).
+- **Erros:** `400 FORTALEZA_REQUISICAO_INVALIDA`, `FORTALEZA_MAPA_DESCONHECIDO`,
+  `FORTALEZA_DIFICULDADE_DESCONHECIDA`, `FORTALEZA_TORRE_DESCONHECIDA`,
+  `FORTALEZA_ESPECIALIZACAO_DESCONHECIDA`, `FORTALEZA_POSICAO_INVALIDA`,
+  `FORTALEZA_OURO_INSUFICIENTE`, `FORTALEZA_LIMITE_TORRES`, `FORTALEZA_ENTRADA_INVALIDA`,
+  `FORTALEZA_ENTRADA_NAO_CONFIRMADA`, `FORTALEZA_FAISCAS_INSUFICIENTES`,
+  `FORTALEZA_CONQUISTA_DESCONHECIDA`; `409 EXPERIENCIA_ESTADO_CONFLITO`,
+  `FORTALEZA_PARTIDA_ATIVA`, `FORTALEZA_SEM_PARTIDA`, `FORTALEZA_TORRE_NAO_ENCONTRADA`,
+  `FORTALEZA_TORRE_NIVEL_MAXIMO`, `FORTALEZA_TORRE_SEM_NIVEL`,
+  `FORTALEZA_TORRE_JA_ESPECIALIZADA`, `FORTALEZA_CONQUISTA_NAO_ALCANCADA`,
+  `FORTALEZA_DESAFIO_SEM_ENTRADA`, `FORTALEZA_DESAFIO_NAO_VENCIDO`; `429
+  EXPERIENCIA_ORCAMENTO_ESGOTADO`; `401` sem sessão.
+
+## Testes
+
+`FortalezaTests` (5 testes de integração com relógio mutável, H2/Flyway e `TestAuthHelper`):
+estado inicial/HTTP/validação de caminhos, partida, construção, melhorias, especialização e venda
+com reembolso, abandono; ondas simuladas com vitória contra o chefe invocador (eventos, bônus,
+conquistas, ranking público), derrota com abates e registro sem vitória e onda intermediária
+limpa; conquistas com emissão idempotente e orçamento apertado (429 sem marcar); desafio diário
+com treino grátis, entrada confirmada de 1 faísca debitada no ledger, retry sem cobrança, prêmio
+de 2 faíscas idempotente, exclusão das conquistas de campanha e virada de dia no fuso de São
+Paulo; validações 401/400, fluxo HTTP completo e concorrência otimista em construção simultânea.
