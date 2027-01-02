@@ -48,6 +48,7 @@ class ExperienciasTests {
 	@BeforeEach
 	void setUp() {
 		auth = new TestAuthHelper(mockMvc, objectMapper);
+		jdbc.update("delete from experiencia_achievements");
 		jdbc.update("delete from experiencia_scores");
 		jdbc.update("delete from experiencia_runs");
 	}
@@ -1191,4 +1192,64 @@ class ExperienciasTests {
 			.andExpect(jsonPath("$.games[0].bestScore").value(1400))
 			.andExpect(jsonPath("$.games[0].rank").value(2));
 	}
+	@Test
+	void conquistasSaoAvaliadasNoResultadoComEndpointAutenticadoEIdempotente() throws Exception {
+		var session = auth.authenticate("exp_conquistas");
+		mockMvc.perform(get("/experiencias/conquistas")).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/experiencias/conquistas").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.unlocked").value(0))
+			.andExpect(jsonPath("$.total").value(5))
+			.andExpect(jsonPath("$.items.length()").value(5))
+			.andExpect(jsonPath("$.items[0].code").value("PRIMEIRA_PARTIDA"))
+			.andExpect(jsonPath("$.items[0].unlocked").value(false))
+			.andExpect(jsonPath("$.items[4].code").value("DEZ_PARTIDAS"));
+
+		String firstRun = iniciarRodada(session, "na_mosca", 10_000);
+		String firstPayload = body("na_mosca", 100, 10_000L, 0, firstRun);
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(firstPayload))
+			.andExpect(status().isOk());
+		mockMvc.perform(get("/experiencias/conquistas").header("X-Session-Token", session.token()))
+			.andExpect(jsonPath("$.unlocked").value(1))
+			.andExpect(jsonPath("$.items[0].unlocked").value(true))
+			.andExpect(jsonPath("$.items[0].achievedAt").isNumber())
+			.andExpect(jsonPath("$.items[1].unlocked").value(false));
+
+		submit(session, "eco", 600, 30_000, 0, iniciarRodada(session, "eco", 30_000));
+		submit(session, "pares", 600, 10_000, 0, iniciarRodada(session, "pares", 10_000));
+		submit(session, "empilha", 800, 10_000, 0, iniciarRodada(session, "empilha", 10_000));
+		submit(session, "gatos", 0, 5_000, 0, iniciarRodada(session, "gatos", 5_000));
+		for (int index = 0; index < 5; index++) {
+			submit(session, "na_mosca", 100, 10_000, 0, iniciarRodada(session, "na_mosca", 10_000));
+		}
+
+		mockMvc.perform(get("/experiencias/conquistas").header("X-Session-Token", session.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.unlocked").value(5))
+			.andExpect(jsonPath("$.total").value(5))
+			.andExpect(jsonPath("$.items[0].unlocked").value(true))
+			.andExpect(jsonPath("$.items[1].unlocked").value(true))
+			.andExpect(jsonPath("$.items[2].unlocked").value(true))
+			.andExpect(jsonPath("$.items[3].unlocked").value(true))
+			.andExpect(jsonPath("$.items[4].unlocked").value(true));
+		Integer rows = jdbc.queryForObject(
+			"select count(*) from experiencia_achievements where user_id = ?", Integer.class, session.userId());
+		assertThat(rows).isEqualTo(5);
+
+		// Retry do mesmo resultado não duplica conquistas nem linhas.
+		mockMvc.perform(post("/experiencias/resultado").header("X-Session-Token", session.token())
+				.contentType(MediaType.APPLICATION_JSON).content(firstPayload))
+			.andExpect(status().isOk());
+		Integer rowsAfterRetry = jdbc.queryForObject(
+			"select count(*) from experiencia_achievements where user_id = ?", Integer.class, session.userId());
+		assertThat(rowsAfterRetry).isEqualTo(5);
+
+		var other = auth.authenticate("exp_conquistas_outra");
+		mockMvc.perform(get("/experiencias/conquistas").header("X-Session-Token", other.token()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.unlocked").value(0))
+			.andExpect(jsonPath("$.items[0].unlocked").value(false));
+	}
+
 }
