@@ -186,3 +186,137 @@ primeiros cliques/melhorias; teto offline de 8 h sobre a produção do aprendiz;
 chefe do andar 5, golpes, relíquia, cristais, forja e bloqueio do duende; marcos pagando Faíscas
 pelo ledger oficial com retry idempotente e orçamento apertado (429 sem perder o marco); validação
 de requisições/401 e concorrência otimista cobrando uma única vez.
+
+# Crônicas de Énóis (R10 — backend)
+
+Jogo persistente nº 18 (RPG de aventura com combate por turnos resolvido no servidor). Estado em
+`experiencia_persistent_states` (game `cronicas`) com concorrência otimista pela versão. Ouro,
+itens, materiais e equipamentos são recursos **internos do jogo**, não transferíveis e não
+convertíveis em Faíscas. Faíscas só saem pelas **conquistas de chefe** (2+2+2+3 = 9 faíscas, uma
+vez por conta) e pela **caçada diária** (1 faísca/dia), sempre pelo orçamento oficial de emissão:
+teto de 10 faíscas/dia por jogador, então o total máximo diário é exatamente o teto.
+
+## Endpoints (sessão obrigatória)
+
+- `GET /experiencias/cronicas`: cria o documento na primeira leitura (versão 1, ainda sem classe) e
+  devolve a view. Campos: `game`, `version`, `servidorEm`, `classe` (`guerreiro`/`arcanista`/
+  `ladino` ou `null`), `iniciado`, `nivel` (1..20), `nivelMax` (20), `xp`, `xpProximo`,
+  `pontosAtributo`, `atributos { forca, agilidade, intelecto, vitalidade }`, `hp/hpMax`, `mp/mpMax`,
+  `ataque`, `defesa`, `criticoPercent`, `esquivaPercent`, `ouro`, `equipamento { arma, armadura,
+  acessorio }`, `inventario[{ id, qtd }]`, `habilidades[{ id, custoMp }]`, `zonas[{ id,
+  desbloqueada, chefeDerrotado, requisitoChefeId, chefeId }]`, `expedicao` (ou `null`),
+  `veneno { turnos, dano }` (ou `null`), `missoes[{ id, tipo, progresso, alvo, concluida,
+  resgatada, recompensaOuro, recompensaItemId, recompensaItemQtd }]`, `conquistas[{ id,
+  recompensaMf, alcancada, resgatada }]`, `receitas[{ id, itemId, ouro, materiais[{ id, qtd }],
+  disponivel }]`, `loja[{ id, precoOuro }]`, `diaria { dia, abates, alvo, concluida, resgatada,
+  recompensaMf }` e `log[]` (eventos estruturados das ações; vazio no GET).
+- `POST /experiencias/cronicas/iniciar` `{ expectedVersion, classe }`: escolha única de classe;
+  define atributos-base, HP/MP cheios, 15 de ouro, `arma_graveto` equipada e 2 `pocao_pequena`.
+- `POST /experiencias/cronicas/atributo` `{ expectedVersion, atributo }`: gasta 1 ponto de
+  atributo ganho ao subir de nível (`409 CRONICAS_SEM_PONTO_ATRIBUTO` se não houver).
+- `POST /experiencias/cronicas/expedicao/iniciar` `{ expectedVersion, zona, apostaOuro?,
+  confirmarRisco? }`: abre uma expedição na zona desbloqueada com 4 passos (3 monstros sorteados
+  + chefe). `apostaOuro` é opcional, entre 10 e 100, exige `confirmarRisco: true` e é descontada
+  do ouro interno no início; vencer o chefe paga 2× a aposta, derrota ou fuga perdem a aposta.
+  Nunca envolve Faíscas; bloqueada em zona trancada (`409 CRONICAS_ZONA_BLOQUEADA`).
+- `POST /experiencias/cronicas/acao` `{ expectedVersion, acao, itemId? }`: resolve um turno
+  completo no servidor. Ações: `atacar`, `habilidade` (custa mana da classe), `defender` (reduz o
+  próximo dano inimigo em 60% e recupera +2 de mana), `item` (consumível do inventário) e `fugir`
+  (só fora de chefe; encerra a expedição). A resposta traz o novo estado e o `log` do turno.
+- `POST /experiencias/cronicas/descansar` `{ expectedVersion }`: restaura HP/MP cheios fora de
+  expedição (bloqueado durante expedição).
+- `POST /experiencias/cronicas/equipar` `{ expectedVersion, itemId }` e
+  `POST /experiencias/cronicas/desequipar` `{ expectedVersion, slot }`: troca equipamento fora de
+  expedição; o item substituído volta ao inventário.
+- `POST /experiencias/cronicas/loja/comprar` `{ expectedVersion, itemId }`: compra item vendido na
+  loja com o ouro interno.
+- `POST /experiencias/cronicas/forjar` `{ expectedVersion, receitaId }`: consome materiais + ouro
+  e cria o item da receita (conta para a missão de artesão).
+- `POST /experiencias/cronicas/missao/resgatar` `{ expectedVersion, missaoId }`: paga a recompensa
+  (ouro e item) de missão concluída; devolve `{ alreadyGranted, ouroGanho, itemId, itemQtd,
+  cronicas }` e é idempotente no retry.
+- `POST /experiencias/cronicas/conquista/resgatar` `{ expectedVersion, conquistaId }`: paga
+  Faíscas pelo orçamento oficial (ref `conquista:<id>`); devolve `{ amountMf, alreadyGranted,
+  cronicas }`; `429 EXPERIENCIA_ORCAMENTO_ESGOTADO` não marca a conquista.
+- `POST /experiencias/cronicas/diaria/resgatar` `{ expectedVersion }`: paga 1 faísca quando a
+  caçada do dia (3 criaturas abatidas) foi cumprida (ref `diaria:<AAAA-MM-DD>` no fuso de São
+  Paulo); retry idempotente; vira o dia zera abates e resgate.
+
+## Catálogo e regras
+
+- **Classes:** `guerreiro` (força 6, agilidade 3, intelecto 2, vitalidade 6; `golpe_firme`, 3 MP,
+  dano físico ×1,8); `arcanista` (2/3/7/4; `faisca_arcana`, 4 MP, `round((intelecto×2 + nível) ×
+  1,3)` ignorando defesa e esquiva, sem crítico); `ladino` (3/7/3/4; `punhal_sombrio`, 3 MP,
+  `round(ataque×1,3) + agilidade` ignorando metade da defesa).
+- **Derivados:** `ataque = 2 + forca + nivel + bônus de equipamento`; `defesa = vitalidade/2 +
+  bônus`; `hpMax = 18 + vitalidade×3 + nivel×2 + bônus`; `mpMax = 4 + intelecto×2 + nivel +
+  bônus`; `critico% = min(45, 5 + agilidade×2 + bônus)` (dano ×1,5); `esquiva% = min(30,
+  agilidade + bônus)`. XP para o próximo nível `40 + (nível−1)×35`; subir de nível concede +1 ponto
+  de atributo e restaura HP/MP; nível máximo 20.
+- **Combate por turnos:** o jogador age, depois o inimigo (se vivo) e o veneno (3 de dano por 2
+  turnos) causa dano no fim do turno. Dano básico `max(1, ataque − defesa inimiga)`; dano inimigo
+  `max(1, round(ataque × mult) − defesa)` e, se o jogador defendeu, `max(1, round(dano × 0,4))`.
+  Cada inimigo publica `intencao` para o próximo turno:
+  - `basico`: ataca sempre;
+  - `investida`: turno 2 `carregando` (sem dano), turno 3 `golpe_pesado` (×1,8), repetindo;
+  - `regenerador`: a cada 3º turno cura 10% do HP máximo em vez de atacar (`curando`);
+  - `furia`: abaixo de 50% de HP ataca com ×1,5 (`enfurecido: true`);
+  - `venenoso`: a cada 2º turno ataca e aplica veneno (`veneno`);
+  - `esquivo`: 25% de chance de esquivar ataques do jogador (`esquivo: true`, exceto
+    `faisca_arcana`).
+- **Zonas e progressão:** `clareira` (livre; `slime_verde`, `javali_bravo`; chefe
+  `guardiao_clareira` 60 HP, regenerador) → `bosque` (libera após o 1º chefe; `lobo_cinzento`,
+  `aranha_teia`; `loba_alfa` 130 HP, fúria) → `ruinas` (libera após a loba; `esqueleto_guardiao`,
+  `espectro_faminto`; `golem_escoria` 200 HP, investida) → `forja` (libera após o golem;
+  `constructo_falho`, `demonio_brasa`; `senhor_forja` 300 HP, venenoso). Cada passo normal sorteia
+  um monstro da zona (RNG xorshift64 persistido no estado) e o 4º passo é o chefe; vitória em
+  passo normal avança para o próximo encontro, vitória no chefe encerra a expedição. Derrota
+  encerra a expedição, perde a aposta e devolve o jogador com metade do HP máximo.
+- **Itens:** 4 armas, 4 armaduras, 3 acessórios, 4 consumíveis (poção pequena 15 HP, média 35 HP,
+  grande 70 HP, tônico de mana 8 MP) e 11 materiais; 13 itens na loja (ouro interno). Equipamento
+  soma ataque/defesa/HP/MP/crítico/esquiva. Pilha máxima 99, até 60 tipos no inventário.
+- **Receitas:** `receita_cota_malha` (2 pele_curtida + 1 teia_seda + 25 ouro), `receita_adagas_
+  sombrias` (osso_antigo + teia_seda + 30), `receita_cajado_arcano` (essencia_arcana + osso_antigo
+  + 30), `receita_amuleto_faisca` (essencia_arcana + broto_radiante + 20), `receita_pocao_grande`
+  (nucleo_brasa + essencia_arcana + 15), `receita_armadura_forjada` (2 lingote_escoria +
+  nucleo_golem + 40) e `receita_lamina_forjada` (2 lingote_escoria + nucleo_brasa + 40).
+- **Missões:** principais por chefe (`principal_guardiao` 30 ouro + poção pequena,
+  `principal_loba` 60 + poção média, `principal_golem` 100 + tônico de mana, `principal_senhor` 180
+  + poção média) e secundárias (`secundaria_cacada` 5 abates → 25 ouro, `secundaria_artesao` 1
+  item forjado → 20 ouro, `secundaria_veterano` nível 5 → 40 ouro).
+- **Conquistas (Faíscas):** `conquista_guardiao` (2 faíscas), `conquista_loba` (2),
+  `conquista_golem` (2), `conquista_senhor` (3) — uma vez por conta, ref `conquista:<id>`.
+- **Diária (Faíscas):** 3 abates no dia → 1 faísca, ref `diaria:<dia>`.
+- **Eventos do `log`:** `inicio`, `expedicao`, `encontro`, `dano` (`atacar`/`habilidade`/`inimigo`/
+  `golpe_pesado`/`furia`, com `critico`/`esquiva`), `habilidade`, `defesa`, `item`, `cura`, `mana`,
+  `veneno` (`aplicado`/`dano`), `carregando`, `vitoria`, `nivel`, `atributo`, `equipar`,
+  `desequipar`, `compra`, `forja`, `missao`, `conquista`, `diaria`, `fuga`, `derrota`,
+  `aposta_ganha`, `aposta_perdida` e `descanso`. Todo evento é `{ tipo, alvo, valor,
+  valorSecundario, critico, esquiva, ref }`.
+- **Erros:** `400 CRONICAS_REQUISICAO_INVALIDA`, `CRONICAS_CLASSE_DESCONHECIDA`,
+  `CRONICAS_ATRIBUTO_DESCONHECIDO`, `CRONICAS_ZONA_DESCONHECIDA`, `CRONICAS_APOSTA_INVALIDA`,
+  `CRONICAS_RISCO_NAO_CONFIRMADO`, `CRONICAS_OURO_INSUFICIENTE`, `CRONICAS_ACAO_INVALIDA`,
+  `CRONICAS_MP_INSUFICIENTE`, `CRONICAS_ITEM_DESCONHECIDO`, `CRONICAS_ITEM_NAO_USAVEL`,
+  `CRONICAS_ITEM_NAO_EQUIPAVEL`, `CRONICAS_ITEM_NAO_VENDIDO`, `CRONICAS_SLOT_DESCONHECIDO`,
+  `CRONICAS_RECEITA_DESCONHECIDA`, `CRONICAS_MATERIAIS_INSUFICIENTES`,
+  `CRONICAS_MISSAO_DESCONHECIDA`, `CRONICAS_CONQUISTA_DESCONHECIDA`; `409
+  EXPERIENCIA_ESTADO_CONFLITO`, `CRONICAS_JA_INICIADO`, `CRONICAS_NAO_INICIADO`,
+  `CRONICAS_EM_EXPEDICAO`, `CRONICAS_SEM_EXPEDICAO`, `CRONICAS_ZONA_BLOQUEADA`,
+  `CRONICAS_SEM_PONTO_ATRIBUTO`, `CRONICAS_ATRIBUTO_MAXIMO`, `CRONICAS_ITEM_AUSENTE`,
+  `CRONICAS_INVENTARIO_CHEIO`, `CRONICAS_SLOT_VAZIO`,
+  `CRONICAS_FUGA_BLOQUEADA`, `CRONICAS_MISSAO_NAO_CONCLUIDA`,
+  `CRONICAS_CONQUISTA_NAO_ALCANCADA`, `CRONICAS_DIARIA_INCOMPLETA`; `429
+  EXPERIENCIA_ORCAMENTO_ESGOTADO`; `401` sem sessão.
+- Sem migração nova: reusa `V433` (`experiencia_persistent_states`) e `V434`
+  (`experiencia_emissions`).
+
+## Testes
+
+`CronicasRpgTests` (5 testes de integração com relógio mutável e H2/Flyway): estado inicial,
+escolha de classe, expedição e ação por HTTP (401 em todos os endpoints, 400/409, habilidade
+arcana); combate por turnos contra o chefe regenerador com níveis/XP/loot/conquista e atributos,
+além dos padrões investida, fúria, veneno e esquivo; inventário/equipamento/loja/forja/descanso e
+missões idempotentes; risco opcional em ouro (confirmação obrigatória, fuga, aposta ganha 2×,
+derrota com perda da aposta e meia vida, bloqueios); orçamento de emissão apertado com retry
+idempotente e 429 sem marcar conquista, diária com reset de dia e concorrência otimista em ação
+de combate.
